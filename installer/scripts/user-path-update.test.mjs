@@ -121,3 +121,43 @@ test('#384 安裝器回 reason=background ⇒ 只按一次、不再按，標成�
   assert.equal(r.background, true);
   assert.match(r.detail[0], /只按了 1 次/);
 });
+
+// ---- #403：背景換版要等到安裝器接力做完，撞上限才紅燈並說出原因 ----
+import { DEFAULT_BACKGROUND_WAIT_MS, BACKGROUND_CHAIN_MAX_MS } from './user-path-update.mjs';
+
+test('#403 等待上限比安裝器接力上限（20 分鐘）長', () => {
+  assert.ok(DEFAULT_BACKGROUND_WAIT_MS > BACKGROUND_CHAIN_MAX_MS);
+});
+
+test('#403 背景接力：/health 過了好幾分鐘才換好 ⇒ 站照樣綠，只按一次，報告寫按幾次與花多久', async () => {
+  let clock = 0; let presses = 0; let healthReads = 0;
+  const f = async (u) => {
+    if (u.endsWith('/portal/login')) return resp(200, { session_token: 't' });
+    if (u.includes('/auth/start')) return resp(200, '<h1>你已經裝好了</h1>');
+    if (u.endsWith('/portal/admin/update')) { presses++; return resp(200, { ok: true, state: 'busy', reason: 'background', message: '背景' }); }
+    healthReads++;
+    // 假時鐘：每讀一次 /health 過 10 秒；18 分鐘（108 次）之後才換好——舊的 90 次（15 分鐘）會在這之前就紅燈
+    return resp(200, healthReads > 108 ? { bundle_version: '1.4.344', bundle_commit: 'f0ac1d193e82' } : { bundle_version: '1.4.343', bundle_commit: '0ed0807d941d' });
+  };
+  const r = await userPathUpdateStation({ cfg, expect: { version: '1.4.344', commit: 'f0ac1d193e82' }, fetchImpl: f, now: () => clock, sleep: async (ms) => { clock += ms; } });
+  assert.equal(presses, 1);
+  assert.equal(r.status, 'done');
+  const text = r.detail.join('\n');
+  assert.match(text, /按 1 次，從按下到 \/health 換成目標版共 1[89] 分/);
+});
+
+test('#403 背景接力超過等待上限還沒換好 ⇒ 紅燈，說出等了多久、安裝器接力上限、Portal 更新狀態；仍然只按一次', async () => {
+  let clock = 0; let presses = 0;
+  const f = async (u) => {
+    if (u.endsWith('/portal/login')) return resp(200, { session_token: 't' });
+    if (u.includes('/auth/start')) return resp(200, '<h1>你已經裝好了</h1>');
+    if (u.endsWith('/portal/admin/update')) { presses++; return resp(200, { ok: true, state: 'busy', reason: 'background' }); }
+    if (u.endsWith('/portal/admin/update-status')) return resp(200, { available: true, prepared: true, preparing: false, prepared_workers: 3 });
+    return resp(200, { bundle_version: '1.4.343', bundle_commit: '0ed0807d941d' });
+  };
+  await assert.rejects(
+    () => userPathUpdateStation({ cfg: { ...cfg, backgroundWaitMs: 60000 }, expect: { version: '1.4.344', commit: 'f0ac1d193e82' }, fetchImpl: f, now: () => clock, sleep: async (ms) => { clock += ms; } }),
+    (e) => /背景接力：按了 1 次後讀回等了 1 分 0 秒/.test(e.message) && /接力上限是 20 分鐘／30 棒/.test(e.message) && /prepared_workers/.test(e.message) && /updatelog/.test(e.message),
+  );
+  assert.equal(presses, 1);
+});

@@ -96,18 +96,44 @@ export async function pressUpdate({ cfg, fetchImpl, now = () => Date.now(), slee
     throw err;
   }
   if (uj.state === 'busy' && uj.reason === 'background') {
-    return { ms, presses, state: 'background', switched: 0, deployed: Number(uj.deployed || 0), background: true,
+    return { ms, presses, state: 'background', switched: 0, deployed: Number(uj.deployed || 0), background: true, token: lj.session_token,
       detail: [`Portal「立即更新」：只按了 ${presses} 次，安裝器回「${uj.message || ''}」，之後由安裝器背景接力，這一站不再按、只讀回 /health`] };
   }
   if (uj.state === 'busy') throw new Error(`按了 ${presses} 次「立即更新」還在分批更新中（state=busy）：${uj.message || ''}`);
   const switched = Number(uj.switched || 0);
-  return { ms, presses, state: uj.state, switched, deployed: Number(uj.deployed || 0),
+  return { ms, presses, state: uj.state, switched, deployed: Number(uj.deployed || 0), token: lj.session_token,
     detail: [`Portal「立即更新」：${ms} ms｜${switched > 0 ? `用背景準備好的版本，只切換了 ${switched} 個服務` : '沒有準備好的版本，走直接部署'}｜按了 ${presses} 次｜state=${uj.state}`] };
 }
 
-/** ③ 讀回實例 /health，版號要對上。有界重試（只在本站內，不是背景輪詢）。 */
-export async function readBack({ cfg, expect, fetchImpl, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 6, gapMs = 5000 }) {
+/**
+ * 安裝器背景接力的上限（installer/oauth-prototype/worker.js：UPDATE_CHAIN_MAX_MS = 20 分鐘、UPDATE_CHAIN_MAX = 30 棒）。
+ * 讀回要等得比它久一點，否則「接力其實還在跑、只是比我們等的久」會被判成紅燈（inkstone/arcrun-rag#403：
+ * 1.4.343、1.4.344 兩班都在實例過一陣子自己換好之前亮紅燈）。超過上限安裝器自己會停手，這時才算真的沒換成。
+ */
+export const BACKGROUND_CHAIN_MAX_MS = 20 * 60 * 1000;
+export const DEFAULT_BACKGROUND_WAIT_MS = BACKGROUND_CHAIN_MAX_MS + 5 * 60 * 1000;
+const BACKGROUND_GAP_MS = 10000;
+
+/** 讀 Portal 的更新狀態（只讀，給失敗時說出原因用；不是觸發、不是再按）。讀不到就回 null。 */
+export async function readUpdateStatus({ cfg, fetchImpl, token }) {
+  if (!token) return null;
+  try {
+    const r = await fetchImpl(`${need(cfg, 'cypherUrl')}/portal/admin/update-status`, { headers: { authorization: `Bearer ${token}`, 'cache-control': 'no-cache' } });
+    const j = await r.json().catch(() => null);
+    return r.ok && j ? j : { http: r.status };
+  } catch (_) { return null; }
+}
+
+function fmtDuration(ms) {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  return sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`;
+}
+
+/** ③ 讀回實例 /health，版號要對上。有界重試（只在本站內，不是背景輪詢）。
+ *  failHint：讀不到目標版時，附在錯誤後面的補充說明（背景接力用它說出「等了多久、安裝器接力上限、Portal 更新狀態」）。 */
+export async function readBack({ cfg, expect, fetchImpl, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now(), tries = 6, gapMs = 5000, failHint }) {
   const url = `${need(cfg, 'cypherUrl')}/health`;
+  const t0 = now();
   let last = null;
   for (let i = 1; i <= tries; i++) {
     try {
@@ -116,11 +142,15 @@ export async function readBack({ cfg, expect, fetchImpl, sleep = (ms) => new Pro
       last = { version: j.bundle_version || '', commit: j.bundle_commit || '' };
       const okVer = !expect.version || last.version === expect.version;
       const okCommit = !expect.commit || !last.commit || sameCommit(last.commit, expect.commit);
-      if (okVer && okCommit) return { detail: [`讀回 /health：${last.version}／${String(last.commit).slice(0, 7)}（第 ${i}/${tries} 次讀到）`] };
+      if (okVer && okCommit) {
+        const ms = now() - t0;
+        return { ms, detail: [`讀回 /health：${last.version}／${String(last.commit).slice(0, 7)}（第 ${i}/${tries} 次讀到，讀回等了 ${fmtDuration(ms)}）`] };
+      }
     } catch (e) { last = { error: String(e && e.message || e) }; }
     if (i < tries) await sleep(gapMs);
   }
-  throw new Error(`按了「立即更新」之後，實例 /health 還不是這一版：期望 ${expect.version}／${expect.commit}，讀到 ${JSON.stringify(last)}`);
+  const hint = failHint ? await failHint({ waitedMs: now() - t0, tries, last }) : '';
+  throw new Error(`按了「立即更新」之後，實例 /health 還不是這一版：期望 ${expect.version}／${expect.commit}，讀到 ${JSON.stringify(last)}${hint ? `\n     ${hint}` : ''}`);
 }
 
 /**
@@ -189,8 +219,26 @@ export async function userPathUpdateStation({ cfg, expect, fetchImpl = fetch, no
       throw new Error(`${e.message}\n     而且實例讀回也還不是這一版：${e2.message}`);
     }
   }
-  // 背景接力：最多等 15 分鐘（90 次 × 10 秒），中間沒有任何人再按。
-  const back = press.softBack || await readBack({ cfg, expect, fetchImpl, sleep, ...(press.background ? { tries: 90, gapMs: 10000 } : {}) });
+  // 背景接力：等到安裝器接力的上限之後再多留 5 分鐘（#403），中間沒有任何人再按。
+  // 撞到上限還沒換好 ⇒ 紅燈，並把等了多久、安裝器接力上限、Portal 更新狀態一起說出來（不是固定等一下就判紅燈）。
+  let back;
+  if (press.softBack) back = press.softBack;
+  else if (press.background) {
+    const waitMs = Math.max(Number(cfg.backgroundWaitMs) || DEFAULT_BACKGROUND_WAIT_MS, BACKGROUND_GAP_MS);
+    const tries = Math.ceil(waitMs / BACKGROUND_GAP_MS) + 1;
+    back = await readBack({
+      cfg, expect, fetchImpl, sleep, now, tries, gapMs: BACKGROUND_GAP_MS,
+      failHint: async ({ waitedMs }) => {
+        const st = await readUpdateStatus({ cfg, fetchImpl, token: press.token });
+        return `安裝器背景接力：按了 ${press.presses || 1} 次後讀回等了 ${fmtDuration(waitedMs)}（上限 ${fmtDuration(waitMs)}；安裝器自己的接力上限是 ${BACKGROUND_CHAIN_MAX_MS / 60000} 分鐘／30 棒，超過它會停手）。`
+          + `Portal 更新狀態：${st ? JSON.stringify(st).slice(0, 200) : '讀不到'}。原因要看安裝器的 updatelog（要 ADMIN_LOG_KEY）。`;
+      },
+    });
+  } else back = await readBack({ cfg, expect, fetchImpl, sleep, now });
+  if (press.background) {
+    const total = (press.ms || 0) + (back.ms || 0);
+    back.detail.push(`背景換版：按 ${press.presses || 1} 次，從按下到 /health 換成目標版共 ${fmtDuration(total)}`);
+  }
   let secretDetail = [];
   if (secretSnapshot) {
     const after = await secretSnapshot();
