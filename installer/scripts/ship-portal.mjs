@@ -19,9 +19,9 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertMarketDeclared, appendMarketLedger, readMarketLedger } from './market-line.mjs';
-import { packVersionOf, samePortal, planPortalPack, publishPortalPack, readLivePortal, verifyLivePortal } from './portal-pack-line.mjs';
-import { cloudflareDeployEnv } from './cf-credential.mjs';
+import { assertMarketDeclared } from './market-line.mjs';
+import { samePortal } from './portal-pack-line.mjs';
+import { inspectPortal, publishInspected } from './portal-pack-sync.mjs';
 import { checkTicketArmed, resolveArmTicket } from './ticket-arm-guard.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -42,15 +42,9 @@ async function main() {
   const packScript = join(source, 'scripts', 'build-portal-pack.mjs');
   if (!existsSync(packScript)) { console.error(`來源沒有 scripts/build-portal-pack.mjs：${packScript}（Arcrun 要先含 inkstone/arcrun-rag#398 的那一版）`); return 2; }
 
-  // ① 在 Arcrun 打包（同一個 buildUiWorker、同三道閘；本 repo 不 build）
-  const dir = mkdtempSync(join(tmpdir(), 'portal-pack-'));
-  const packPath = join(dir, 'pack.json');
-  const out = execFileSync('node', [realpathSync(packScript), '--out', packPath], { cwd: source, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  const info = JSON.parse(out.trim().split('\n').pop());
-
-  // ② 跟線上比
-  const live = await readLivePortal({ installerBase: T.market.installerBase });
-  const version = packVersionOf(info.ui_fingerprint);
+  // ① 在 Arcrun 打包並 ② 跟線上比（打包／比對／上架與 ship.mjs 共用 portal-pack-sync.mjs，inkstone/arcrun-rag#406）
+  const inspected = await inspectPortal({ T, source });
+  const { info, live, version } = inspected;
   const floor = arg('--floor') || JSON.parse(readFileSync(join(REPO_ROOT, 'installer', 'release-state.json'), 'utf8')).release;
   console.log(`Portal 畫面包｜目標 ${targetName}｜${T.market.installerBase}/portal`);
   console.log(`線上現在：${live ? `${live.version}（floor ${live.floor_bundle_version}）` : '（還沒有畫面包，用戶用 worker 內嵌的畫面）'}`);
@@ -68,29 +62,10 @@ async function main() {
   }
   if (!confirm) { console.log(`\n（預演，沒有放任何東西。${needSign ? `請在簽核單 ${ticket || '<票>'} 為版本 ${version} 請簽。` : '加 --confirm 上架。'}）`); return 0; }
 
-  // ④ 放上去：包 → 指標最後
-  const cred = cloudflareDeployEnv({ cfg, accountId: T.market.accountId, startDir: REPO_ROOT });
-  const plan = planPortalPack({ packPath, uiFingerprint: info.ui_fingerprint, fileCount: info.file_count, version, floor, ticket, previous: live ? live.version : null });
-  const run = (args, { label }) => {
-    for (let i = 1; i <= 8; i++) {
-      try { execFileSync('npx', args, { cwd: tmpdir(), env: { ...process.env, ...cred.env }, stdio: 'pipe' }); return; }
-      catch (e) { if (i === 8) throw new Error(`上傳 ${label} 失敗：${String(e.stderr || e.message).slice(0, 300)}`); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15000); }
-    }
-  };
-  const r = publishPortalPack({ plan, market: T.market, run, writePointer: (j) => { const p = join(dir, 'current.json'); writeFileSync(p, JSON.stringify(j, null, 2)); return p; } });
+  // ④ 放上去（包 → 指標最後）⑤ 從用戶實例會走的那條路讀回來 ⑥ 落帳（與市集同一本帳，kind=portal）
+  const r = await publishInspected({ inspected, cfg, T, targetName, repoRoot: REPO_ROOT, floor, ticket });
   console.log(`已放 ${r.packKey}＋指標 ${r.pointerKey}`);
-
-  // ⑤ 從用戶實例會走的那條路讀回來
-  await verifyLivePortal({ installerBase: T.market.installerBase, expect: plan.pointer });
   console.log(`✔ 從 ${T.market.installerBase}/portal 讀回：畫面包 ${version}`);
-
-  // ⑥ 落帳（與市集同一本帳，kind=portal）
-  const ledgerPath = join(REPO_ROOT, 'installer', 'market-ledger.json');
-  const ledger = appendMarketLedger(readMarketLedger(REPO_ROOT), {
-    kind: 'portal', version, target: targetName, at: plan.pointer.published_at, ticket, previous: plan.pointer.previous,
-    floor_bundle_version: floor, ui_fingerprint: info.ui_fingerprint,
-  });
-  writeFileSync(ledgerPath, JSON.stringify(ledger, null, 2) + '\n');
   console.log('落帳：installer/market-ledger.json（記得 commit；主程式版號沒動、worker 沒重推）');
   return 0;
 }

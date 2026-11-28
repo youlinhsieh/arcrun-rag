@@ -514,6 +514,31 @@
           "kind": "updated"
         }
       ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.11.28-9662c5a",
+      "target": "stage",
+      "at": "2026-11-28T22:09:15.985Z",
+      "ticket": null,
+      "previous": "2026.11.28-977c294",
+      "floor_bundle_version": "1.4.351",
+      "ui_fingerprint": "9662c5a10cbc340be77747d131235310064ff9c0e4ccc4cf115b23b096322f9a"
+    },
+    {
+      "version": "2026.11.28-e3681fb",
+      "target": "stage",
+      "at": "2026-11-28T22:09:23.673Z",
+      "ticket": null,
+      "previous": "2026.11.28-dcb04ff",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.80.0",
+          "to": "0.84.0",
+          "kind": "updated"
+        }
+      ]
     }
   ]
 }

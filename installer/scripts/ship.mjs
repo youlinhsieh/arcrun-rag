@@ -161,6 +161,7 @@ import { githubSlugOf, httpsUrlOf, probeGithubPush, pushProbeError } from './git
 import { releaseForgeApi } from './release-forge.mjs';
 
 import { pruneStrayDaemon, pendingPushBytes, describePushFailure, formatMB } from './bundle-push-scope.mjs';
+import { inspectPortal, publishInspected, decidePortalSync, portalNeedsSignoff } from './portal-pack-sync.mjs';
 import { requireStations, arcrunWorkflows, STATIONS_REL } from './ship-stations.mjs';
 import { assertWorkflowsExist, checkLive, describeChecks, runWorkflow, fillInstanceNamespaces, maskNamespace } from './ship-arcrun.mjs';
 import { machineId } from './ship-machine.mjs';
@@ -2111,6 +2112,25 @@ const STEPS = [
     `${m.core.length} 顆｜built ${m.built}｜source ${m.source}｜daemon ${ctx.daemonVersion}`,
   ];
 
+  // ── 畫面包要跟這一版內嵌的畫面對齊（inkstone/arcrun-rag#406）──────────────
+  // 病：UI worker 每 60 秒讀安裝站畫面包，實例版本 ≥ floor 就整份蓋過內嵌畫面；ship.mjs 從不更新畫面包
+  //   ⇒ 舊畫面包把新版內嵌畫面蓋回去（stage 1.4.350／1.4.351：版號換了、tree-view.js 還是舊的）。
+  // 這裡只「看」：在任何東西被推之前，比線上指標的畫面指紋與這一版來源打出的指紋。
+  //   不一樣＋要簽核（prod）⇒ 當場擋下（沒簽的畫面包不能翻指標，放行就是讓舊畫面蓋新版）；
+  //   不一樣＋stage 班車 ⇒ 記下，deploy 站順手把這一版的畫面包上架。
+  if (T.market) {
+    const insp = await inspectPortal({ T, source: ctx.arcrunRepo });
+    const decision = decidePortalSync({ live: insp.live, uiFingerprint: insp.info.ui_fingerprint, needSign: portalNeedsSignoff(TARGET_NAME, T) });
+    if (decision === 'blocked') {
+      throw new Error(`安裝站的畫面包（${insp.live ? insp.live.version : '無'}）與這一版內嵌的畫面不同（畫面包 ${insp.version}），而 ${TARGET_NAME} 的畫面包要簽核——`
+        + `不先換畫面包就出，舊畫面包會把這一版的新畫面蓋回去（inkstone/arcrun-rag#406）。\n`
+        + `       先跑：node installer/scripts/ship-portal.mjs --target ${TARGET_NAME} --confirm --ticket <簽核單> --floor ${release}（簽的是畫面包版號 ${insp.version}），再重跑本出貨。`);
+    }
+    ctx.portalSync = { decision, inspected: insp };
+    detail.push(decision === 'same' ? `畫面包 ${insp.live.version} 與這一版內嵌畫面同一份 ⇒ 不動`
+      : `畫面包與這一版內嵌畫面不同（線上 ${insp.live ? insp.live.version : '無'}、這版 ${insp.version}）⇒ deploy 站會順手上架`);
+  }
+
   // ── ticket-arm 核對（ISEP#30 comment 10739，2026-09-22）───────────────────
   // 🔴 這裡才是真正核對「leo 簽的版本」的地方——preflight 只確認有沒有配置
   //   `armTicket`，因為那時候 `ctx.release` 還不存在。這一站算出版本號之後
@@ -2496,6 +2516,13 @@ const STEPS = [
 //   自己 import 的常數**，不是部署腳本宣告的期望值 ⇒ 這一道從「大致可信」變成「精確」。
 { id: 'deploy', title: '部署安裝器（帳號由登錄簿釘死）', mutates: true, async run() {
   if (!T.installer) return { status: 'skip', detail: ['本目標沒有安裝器（登錄簿宣告）'] };
+  // inkstone/arcrun-rag#406：畫面包落後於這一版內嵌畫面（version 站記下的）⇒ 順手把這一版的畫面包上架，
+  //   floor＝這一版；從用戶實例會走的路讀回來才算數。不靠人記得補跑 ship-portal。
+  const portalLines = [];
+  if (ctx.portalSync && ctx.portalSync.decision === 'publish') {
+    const r = await publishInspected({ inspected: ctx.portalSync.inspected, cfg, T, targetName: TARGET_NAME, repoRoot: REPO_ROOT, floor: ctx.release });
+    portalLines.push(`畫面包已對齊這一版：${ctx.portalSync.inspected.version}（floor ${ctx.release}），從 ${T.market.installerBase}/portal 讀回相符；落帳 installer/market-ledger.json（要 commit）`);
+  }
   ctx.installerSrcHash = ctx.installerSrcHash
     || installerSourceHash(join(REPO_ROOT, T.installer.cwd)); // --verify-only 等模式沒跑過 pin 站
   const srcOk = ctx.liveBefore && ctx.liveBefore.installerSrcHash === ctx.installerSrcHash;
@@ -2504,7 +2531,7 @@ const STEPS = [
     && ctx.headSha && String(ctx.liveBefore.pin || '').startsWith(ctx.headSha.slice(0, 7))
     && srcOk;
   if (!ctx.pinChanged && !ctx.installerSrcChanged && liveOk) {
-    return { status: 'skip', detail: [`線上已是 ${ctx.release}／pin ${ctx.liveBefore.pin}／安裝器原始碼 ${ctx.installerSrcHash.slice(0, 12)} 未變，且釘子沒動 ⇒ 不重複部署`] };
+    return { status: portalLines.length ? 'done' : 'skip', detail: [`線上已是 ${ctx.release}／pin ${ctx.liveBefore.pin}／安裝器原始碼 ${ctx.installerSrcHash.slice(0, 12)} 未變，且釘子沒動 ⇒ 不重複部署`, ...portalLines] };
   }
   // 走到這裡＝要部署。三種情況都會落到這裡：pin 站已經宣告釘子動了（ctx.pinChanged）、
   // version 站算出安裝器原始碼指紋動了（ctx.installerSrcChanged），
@@ -2517,7 +2544,7 @@ const STEPS = [
   const cred = cloudflareDeployEnv({ cfg, accountId: T.installer.accountId, startDir: REPO_ROOT });
   shLive('npx', args, join(REPO_ROOT, T.installer.cwd), cred.env);
   return { status: 'done', detail: [`帳號 ${T.installer.accountId}（${T.installer.accountNote}）`,
-    `env ${T.installer.wranglerEnv || '(prod 預設環境)'}`, ...cred.lines] };
+    `env ${T.installer.wranglerEnv || '(prod 預設環境)'}`, ...cred.lines, ...portalLines] };
 }},
 
 // ── 7.5 docsSite：文件站 stage 版（s2，2026-08-09）。目標沒宣告 docsSite 就跳過 ──
