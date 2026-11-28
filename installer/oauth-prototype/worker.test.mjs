@@ -6142,3 +6142,33 @@ test('#405 modules 順序不影響指紋；worker.mjs 變也要變', () => {
   assert.equal(entryContentSha(a), entryContentSha(b));
   assert.notEqual(entryContentSha(a), entryContentSha({ ...a, sha256: 'y' }));
 });
+
+// ── #405 二修：已準備好的顆不吃每輪額度 ───────────────────────────────────────
+test('#405 背景準備：已準備好的顆 ≥ 每輪額度、排在前面，一輪內仍要前進到後面沒準備的（不准卡在原地）', async () => {
+  const env = { INSTALLER_KV: makeKV() };
+  const sid = 'sid-prep-budget';
+  await seedInstallSession(env, sid, 'prep@test.example');
+  const PREPARED = DEPLOY_BUDGET_PER_RUN + 2;
+  const total = PREPARED + 2;
+  const names = t26Names(total);
+  const preparedVersions = {};
+  names.slice(0, PREPARED).forEach((n, i) => { preparedVersions[n] = { id: `ver-${i}`, sha: '' }; });
+  await env.INSTALLER_KV.put(`prog:${sid}`, JSON.stringify({
+    state: 'paused_continue', startedAt: 111, updateMode: 'prepare', preparedVersions,
+    steps: [{ id: 'account', state: 'done' }],
+    result: { deployedNames: [], accountId: 'acct-1' }, error: null,
+  }));
+  const { calls } = installStallFixFetch({ coreCount: total });
+  try {
+    await startInstallAndDrain(env, sid, { restart: false });
+  } finally {
+    restoreFetch();
+  }
+  const progress = await env.INSTALLER_KV.get(`prog:${sid}`, 'json');
+  const done = progress.result.deployedNames;
+  assert.ok(done.length > PREPARED,
+    `已準備的 ${PREPARED} 顆（> 額度 ${DEPLOY_BUDGET_PER_RUN}）不該把額度吃光；游標應走過它們（實得 ${done.length}）`);
+  assert.deepEqual(done.slice(0, PREPARED), names.slice(0, PREPARED));
+  const already = calls.filter(isScriptDeployPut).filter((c) => names.slice(0, PREPARED).some((n) => new RegExp(n + '(?![0-9])').test(c.url)));
+  assert.equal(already.length, 0, '已準備好的顆不該重傳');
+});

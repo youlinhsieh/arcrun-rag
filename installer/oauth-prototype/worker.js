@@ -5072,6 +5072,18 @@ async function runInstallSteps(env, sid, progress, force) {
         // 絕不冒險開始一個可能被砍在中途的工作。RETRY_WORST_MS 涵蓋
         // 重試 3 次(0.3+0.9+2.7s)＋備援一次＋上傳，抓 12 秒。
         const RETRY_WORST_MS = 12000;
+        // #405 二修（出貨線 1.4.349 實測卡在 prepared_workers=13）：prepare 模式下「上一輪已準備過同一份內容」
+        // 的顆**沒碰 Cloudflare**，跟 canSkipWorker 那條一樣不該吃額度、也不該觸發接力暫停。
+        // 游標每輪從第 1 顆重走 ⇒ 已準備好的 ≥ 額度（6）時，光確認這些就把額度吃光、永遠到不了後面沒準備的。
+        // 所以放在額度/牆鐘判斷之前，且跟略過那條一樣每 5 顆才回寫一次進度。
+        if (progress.updateMode === 'prepare') {
+          const prepDone = progress.preparedVersions && progress.preparedVersions[entry.name];
+          if (prepDone && prepDone.id && prepDone.sha === entryContentSha(entry)) {
+            progress.result.deployedNames.push(entry.name);
+            if ((i % 5 === 4) || i === manifest.core.length - 1) await writeProgress(env, sid, progress);
+            continue;
+          }
+        }
         if (budget <= 0 || (Date.now() - runStart) > (DEPLOY_TIME_BUDGET_MS - RETRY_WORST_MS)) {
           // 本輪額度（顆數／牆鐘，雙保險）用完——不是失敗，存游標讓下一輪接著裝
           progress.state = 'paused_continue';
@@ -5097,13 +5109,7 @@ async function runInstallSteps(env, sid, progress, force) {
         //   switch ：這顆已有同內容的準備版 ⇒ 只切換；沒有（或內容對不上）就走原本的直接部署。
         const prepRec = progress.preparedVersions && progress.preparedVersions[entry.name];
         const prepReady = !!(prepRec && prepRec.id && prepRec.sha === entryContentSha(entry));
-        if (progress.updateMode === 'prepare' && prepReady) {
-          // 上一輪已經準備過同一份內容——不重傳。
-          progress.result.deployedNames.push(entry.name);
-          budget--;
-          await writeProgress(env, sid, progress);
-          continue;
-        }
+        // （prepare 且已準備過同一份內容的顆，已在上面額度判斷之前處理掉。）
         const versionOnly = progress.updateMode === 'prepare';
         if (versionOnly) {
           const cg = await prepareChainGuard(token, accountId, entry.name);
