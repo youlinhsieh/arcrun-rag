@@ -90,7 +90,7 @@ func (f *fakeInstance) server(t *testing.T) *httptest.Server {
 	mux.HandleFunc("/portal/data/apps", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authed(r) {
 			w.WriteHeader(401)
-			_ = json.NewEncoder(w).Encode(map[string]any{"error": "reconnect_required","code":"reconnect_required"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "reconnect_required", "code": "reconnect_required"})
 			return
 		}
 		if f.listStatus != 0 {
@@ -103,7 +103,7 @@ func (f *fakeInstance) server(t *testing.T) *httptest.Server {
 	mux.HandleFunc("/portal/data/apps/", func(w http.ResponseWriter, r *http.Request) {
 		if !f.authed(r) {
 			w.WriteHeader(401)
-			_ = json.NewEncoder(w).Encode(map[string]any{"error": "reconnect_required","code":"reconnect_required"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "reconnect_required", "code": "reconnect_required"})
 			return
 		}
 		rest := strings.TrimPrefix(r.URL.Path, "/portal/data/apps/")

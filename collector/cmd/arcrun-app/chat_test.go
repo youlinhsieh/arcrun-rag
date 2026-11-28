@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	collector "arcrun-rag/collector"
 )
 
 type fakeChat struct {
@@ -207,5 +209,56 @@ func TestAsk_RejectedKeySaysReconnectNotPassword(t *testing.T) {
 		if strings.Contains(r.Error, bad) {
 			t.Fatalf("不該提 %q：%s", bad, r.Error)
 		}
+	}
+}
+
+// 在假雲端前面掛一支 /portal/daemon/key（舊租戶金鑰換 dk1，#402；形狀見 collector.ExchangeLegacyKey）。
+func withKeyExchange(f *fakeChat, status int, body string) {
+	collector.ForgetKeyExchangeSupport() // 測試伺服器的埠會被重用，別讓前一個測試記下的「沒有端點」擋住這個
+	inner := f.server.Config.Handler
+	f.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/portal/daemon/key" {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		inner.ServeHTTP(w, r)
+	})
+}
+
+// 驗收（#402 補充）：舊租戶金鑰 → 背景換 dk1，問答照常、零個重新連線鈕、新憑證存回 config。
+func TestAsk_LegacyTenantKeyIsExchangedSilently(t *testing.T) {
+	tempHome(t)
+	a := newFakeChat(t, "dk1.new.sig")
+	withKeyExchange(a, 200, `{"kbdb_key":"dk1.new.sig","scope":"tenant"}`)
+	acc := accountCfg{InstanceName: "A", Email: "leo@x.io", CypherURL: a.server.URL, Namespace: "ns", KbdbKey: "LEGACY-TENANT-KEY"}
+	if err := saveCfg(&directConfig{Accounts: []accountCfg{acc}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := loadCfg()
+	r := askCore(cfg, "問", nil)
+	if r.NeedsReconnect || r.Error != "" || r.Answer == "" || a.asks != 1 {
+		t.Fatalf("該背景換好並照常問答：%+v asks=%d", r, a.asks)
+	}
+	if c, _ := loadCfg(); c.Accounts[0].KbdbKey != "dk1.new.sig" {
+		t.Fatalf("換到的 dk1 要存回 config：%q", c.Accounts[0].KbdbKey)
+	}
+}
+
+// 帳號停用（account_inactive）才是唯一請重新連線的情況；暫時換不到不准叫人重連。
+func TestAsk_InactiveAsksReconnect_TransientDoesNot(t *testing.T) {
+	tempHome(t)
+	a := newFakeChat(t, "dk1.new.sig")
+	withKeyExchange(a, 401, `{"code":"reconnect_required","reason":"account_inactive"}`)
+	cfg := &directConfig{Accounts: []accountCfg{{InstanceName: "A", Email: "leo@x.io", CypherURL: a.server.URL, Namespace: "ns", KbdbKey: "LEGACY"}}}
+	if r := askCore(cfg, "問", nil); !r.NeedsReconnect || a.asks != 0 {
+		t.Fatalf("停用該請重新連線：%+v", r)
+	}
+	b := newFakeChat(t, "dk1.new.sig")
+	withKeyExchange(b, 503, `{"code":"auth_store_propagating"}`)
+	cfg = &directConfig{Accounts: []accountCfg{{InstanceName: "B", Email: "leo@x.io", CypherURL: b.server.URL, Namespace: "ns", KbdbKey: "LEGACY"}}}
+	r := askCore(cfg, "問", nil)
+	if r.NeedsReconnect || r.Error == "" || strings.Contains(r.Error, "重新連線一次") || b.asks != 0 {
+		t.Fatalf("暫時錯誤不准叫人重連，也不該去打 Portal：%+v", r)
 	}
 }

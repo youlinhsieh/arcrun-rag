@@ -113,6 +113,12 @@ func askCore(cfg *directConfig, question string, history []ChatTurn) UIChatResul
 		out.Error = "還沒有連任何知識庫，請先連線一個"
 		return out
 	}
+	// 舊租戶金鑰先背景換 dk1（#402）；只有帳號停用才請重連，暫時換不到就講「稍後再試」
+	reconn := make([]bool, len(cfg.Accounts))
+	transient := make([]string, len(cfg.Accounts))
+	for i := range cfg.Accounts {
+		reconn[i], transient[i] = prepareKey(cfg, i)
+	}
 	primary := cfg.Accounts[0]
 	pbase := apiBaseOf(primary)
 	pname := accountName(primary)
@@ -120,7 +126,11 @@ func askCore(cfg *directConfig, question string, history []ChatTurn) UIChatResul
 		out.Error = "第一個知識庫沒有網址，請重新連線一次"
 		return out
 	}
-	if syncKey(primary) == "" {
+	if transient[0] != "" {
+		out.Error = transient[0]
+		return out
+	}
+	if reconn[0] || syncKey(primary) == "" {
 		out.NeedsReconnect = true
 		out.Error = reconnectMsg(pname)
 		return out
@@ -148,7 +158,11 @@ func askCore(cfg *directConfig, question string, history []ChatTurn) UIChatResul
 			if hasLink(linked, acc.CypherURL) {
 				continue
 			}
-			if syncKey(acc) == "" {
+			if transient[i] != "" {
+				skipped = append(skipped, UIChatAccount{AccIdx: i, Label: name, Reason: "link_failed", Detail: transient[i]})
+				continue
+			}
+			if reconn[i] || syncKey(acc) == "" {
 				skipped = append(skipped, UIChatAccount{AccIdx: i, Label: name, Reason: "needs_reconnect",
 					Detail: reconnectMsg(name)})
 				continue

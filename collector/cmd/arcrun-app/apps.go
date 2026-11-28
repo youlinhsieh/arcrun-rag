@@ -173,6 +173,46 @@ func reconnectMsg(name string) string {
 	return "「" + name + "」需要重新連線一次（這台電腦的連線憑證已失效或太舊）"
 }
 
+// prepareKey（inkstone/arcrun-rag#402，leo：同步鑰匙有效時不准叫用戶重新連線）：
+// 帳號手上若是舊的整台租戶金鑰（不是 dk1），先用它加上 email 背景向雲端換綁本人的 dk1，換到就存起來，
+// 用戶看不到。回傳：
+//
+//	reconnect  ＝雲端說帳號停用／被移出（account_inactive）——唯一合法的「請重新連線」
+//	transient  ＝暫時換不到（網路、雲端忙）的白話句，**不是**請重連；呼叫端直接講這句、別去打 Portal
+//
+// 兩個都空＝照常用 cfg.Accounts[idx].KbdbKey（已是 dk1、或這台雲端沒有換發功能而照舊行為）。
+func prepareKey(cfg *directConfig, idx int) (reconnect bool, transient string) {
+	if cfg == nil || idx < 0 || idx >= len(cfg.Accounts) {
+		return false, ""
+	}
+	a := &cfg.Accounts[idx]
+	if syncKey(*a) == "" || collector.IsBoundKey(a.KbdbKey) {
+		return false, ""
+	}
+	tenant := strings.TrimSpace(a.APIKey)
+	if tenant == "" {
+		tenant = strings.TrimSpace(a.Namespace)
+	}
+	ex := collector.ExchangeLegacyKey(a.CypherURL, tenant, a.Email, a.KbdbKey)
+	switch {
+	case ex.Key != "":
+		a.KbdbKey = ex.Key
+		collector.RegisterCypherKey(tenant, ex.Key)
+		if c, err := loadCfg(); err == nil && idx < len(c.Accounts) && c.Accounts[idx].CypherURL == a.CypherURL {
+			c.Accounts[idx].KbdbKey = ex.Key
+			if err := saveCfg(c); err != nil {
+				appLog("同步憑證已換成綁本人的，但寫回設定檔失敗（本次仍有效）：%v", err)
+			}
+		}
+		return false, ""
+	case ex.Inactive:
+		return true, ""
+	case ex.Err != nil:
+		return false, "「" + accountName(*a) + "」暫時連不上，請稍後再試（不需要重新連線）"
+	}
+	return false, ""
+}
+
 // portalGet／portalBearer：所有打 `/portal/data/*` 的請求都帶這一把。
 func portalBearer(req *http.Request, acc accountCfg) {
 	req.Header.Set("Authorization", "Bearer "+syncKey(acc))
@@ -210,6 +250,14 @@ func (a *App) listAppsCore(accIdx int) UIAppList {
 		out.Error = "這個知識庫沒有網址，請重新連線一次"
 		return out
 	}
+	if rc, tr := prepareKey(cfg, accIdx); rc {
+		out.Error = reconnectMsg(out.Account)
+		return out
+	} else if tr != "" {
+		out.Error = tr
+		return out
+	}
+	acc, _ = accountAt(cfg, accIdx)
 
 	// ① Portal 端點（與網頁那半同一支、同一份權限）
 	if syncKey(acc) != "" {
@@ -299,6 +347,14 @@ func (a *App) GetApp(accIdx int, id string) UIAppDetail {
 		out.Error = err.Error()
 		return out
 	}
+	if rc, tr := prepareKey(cfg, accIdx); rc {
+		out.NeedsReconnect, out.Error = true, reconnectMsg(accountName(acc))
+		return out
+	} else if tr != "" {
+		out.Error = tr
+		return out
+	}
+	acc, _ = accountAt(cfg, accIdx)
 	if syncKey(acc) == "" {
 		out.NeedsReconnect, out.Error = true, reconnectMsg(accountName(acc))
 		return out
@@ -363,6 +419,12 @@ func (a *App) RunAppAction(accIdx int, id, action, payloadJSON string) (string, 
 	if strings.TrimSpace(action) == "" {
 		return "", errors.New("沒有指定要做什麼")
 	}
+	if rc, tr := prepareKey(cfg, accIdx); rc {
+		return "", errors.New(reconnectMsg(accountName(acc)))
+	} else if tr != "" {
+		return "", errors.New(tr)
+	}
+	acc, _ = accountAt(cfg, accIdx)
 	if syncKey(acc) == "" {
 		return "", errors.New(reconnectMsg(accountName(acc)))
 	}

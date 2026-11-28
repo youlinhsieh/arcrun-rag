@@ -76,6 +76,12 @@ func cardsCall(accIdx int, path string, q url.Values) (int, []byte, bool, string
 	if base == "" {
 		return 0, nil, false, "「" + name + "」沒有網址，請重新連線一次"
 	}
+	if rc, tr := prepareKey(cfg, accIdx); rc {
+		return 0, nil, true, reconnectMsg(name)
+	} else if tr != "" {
+		return 0, nil, false, tr
+	}
+	acc, _ = accountAt(cfg, accIdx)
 	if syncKey(acc) == "" {
 		return 0, nil, true, reconnectMsg(name)
 	}

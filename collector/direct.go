@@ -3038,6 +3038,8 @@ func runDirect(args []string) int {
 	if *strict {
 		cfg.LintStrict = true // CLI 旗標覆蓋 config
 	}
+	// #402：舊的整台租戶金鑰（管理員、#390 之前的同仁）背景換成綁本人的 dk1，用戶不用重新連線。
+	UpgradeLegacyKeys(cfg, *configPath)
 	// #201：每一次被算進斷路器的失敗，當下就印一行帶時間的紀錄進 collector.log。
 	routeFailureLog = announceRouteFailure
 
