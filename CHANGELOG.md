@@ -48,7 +48,7 @@
   - 上架檢查：使用者看得到的 App 一定要有首頁圖示與畫面，不再放行掛在別的 App 裡的寫法（inkstone/Arcrun#501）
 
 ## 1.4.352（2026-11-28）
-- **測試版（stage）：AHub 0.86.1：寫留言、改留言時的簽核判讀也交給 signoff-parse 零件，讀和寫用同一套規則（inkstone/Arcrun#560）**
+- **測試版（stage）：AHub 0.87.0：寫留言、改留言時的簽核判讀，以及其餘還在自己讀簽核文字的地方（含畫面），全部交給 signoff-parse 零件，讀和寫用同一套規則（inkstone/Arcrun#560）**
 - **測試版（stage）：意圖樹補寫時連已關的票一起掃，舊的已關票不會掉出樹（inkstone/Arcrun#556）**
 - **測試版（stage）：從檔案匯入、直接安裝的 App 也要過 code 節點檢查，認 App 的 id 而不是它自己報的作者（inkstone/Arcrun#590）**
 - **測試版（stage）：指紋開票失敗時，錯誤訊息先講你設定的爸爸票（inkstone/Arcrun#565）**
