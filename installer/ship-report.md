@@ -1,8 +1,8 @@
-出貨報告　release 1.4.346／小幫手 0.18.124／安裝器 1.0.115　共 29 站（上次（1.4.345／小幫手 0.18.124／安裝器 1.0.115）29 站　無增減）
-來源（stage）＝Arcrun@8c7e50b8c3ee　｜　來源（prod）＝（未出）
+出貨報告　release 1.4.347／小幫手 0.18.124／安裝器 1.0.115　共 29 站（上次（1.4.346／小幫手 0.18.124／安裝器 1.0.115）29 站　無增減）
+來源（stage）＝Arcrun@06421ace4a30　｜　來源（prod）＝（未出）
 機器（stage）＝b603c18c637e　｜　機器（prod）＝（未出）
 
-🧾 stage 佇列：上一顆（線上當時）＝8c7e50b8c3ee；這版多帶 2 筆，票：inkstone/Arcrun#501
+🧾 stage 佇列：上一顆（線上當時）＝8c7e50b8c3ee；這版多帶 27 筆，票：inkstone/Arcrun#553 inkstone/Arcrun#587 inkstone/Arcrun#585 inkstone/Arcrun#588 inkstone/Arcrun#544 #575 inkstone/InkStoneCo#375 #547 #546 #565 inkstone/InkStoneCo#376 inkstone/Arcrun#501
 
 | 件次 | 項目 | stage | prod |
 | --- | --- | --- | --- |
@@ -36,8 +36,7 @@
 | 28 | 把這一版寫進 AHub 的 stage 現況（只在出貨那一下寫一次） | ✅ | （未出） |
 | 29 | 把這一版寫進 AHub 的 prod 現況（出 prod 那一下寫一次） | ⬜ | （未出） |
 
-真的做事的站：stage 20／29 站（上次 25 站）　｜　prod （未出）
-⚠️ stage 這次比上次**少做 5 站**——站數一樣不代表做的事一樣。底下「跳過的站」逐條寫了原因；若某一條不是「沒事可做」，那就是漏了。
+真的做事的站：stage 20／29 站（與上次相同）　｜　prod （未出）
 
 ⬜ 跳過的站（9 筆）——**這一欄要自己看過**：「登錄簿宣告本目標沒這東西」與「已經是這一版、沒事可做」是正常，其他都要當成漏做：
    · stage｜daemon-sync：bundle 已委任 0.18.124；內容是否真的到位由下一站 daemon-check 逐檔查證
@@ -46,7 +45,7 @@
    · stage｜readme：README 已是最新（零件清單與版本都沒變）
    · stage｜commit：工作區乾淨——這一版的產物已經在版控裡了
    · stage｜pin：釘子沒動（built 2026-11-28）；安裝器原始碼指紋 1be714a966b8（烙在 version.mjs，不寫這裡）
-   · stage｜deploy：線上已是 1.4.346／pin 38c12db／安裝器原始碼 1be714a966b8 未變，且釘子沒動 ⇒ 不重複部署
+   · stage｜deploy：線上已是 1.4.347／pin c6bb20c／安裝器原始碼 1be714a966b8 未變，且釘子沒動 ⇒ 不重複部署
    · stage｜release-record：⏭ 內部版本物件｜安裝器 1.0.115 已存在：https://arcrun-cypher-executor.leo21c.workers.dev/inkstone/arcrun-rag/releases/tag/installer-1.0.115
    · stage｜prod-record：不是 prod 目標：不寫 prod 現況
 
