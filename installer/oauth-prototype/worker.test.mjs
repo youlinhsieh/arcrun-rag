@@ -3166,7 +3166,7 @@ function installStallFixFetchMulti({ accounts } = {}) {
 //    triplet seed 永遠種不進去）不會復活。守法＝下面「印記載體一定重推」那兩條。
 // ===========================================================================
 
-import { canSkipWorker } from './worker.js';
+import { canSkipWorker, entryContentSha } from './worker.js';
 
 const SEEN = 'aaaa1111'; // 帳本記著的 sha＝manifest 這次的 sha（內容沒變）
 
@@ -6114,4 +6114,31 @@ test('#536 ensureD1ReadReplication：disabled → PATCH auto；已是 auto → �
   } finally {
     restoreFetch();
   }
+});
+
+// ── #405：只改 wasm 的零件不准被略過 ───────────────────────────────────────
+test('#405 回歸：頂層 sha256 不變、只有 modules sha 變 ⇒ 不准略過', () => {
+  const before = { name: 'arcrun-date-ops', sha256: '7b62c18c', modules: [{ name: 'component.wasm', file: 'date-ops/component.wasm', sha256: 'aaaa1111' }] };
+  const after  = { name: 'arcrun-date-ops', sha256: '7b62c18c', modules: [{ name: 'component.wasm', file: 'date-ops/component.wasm', sha256: 'bbbb2222' }] };
+  assert.notEqual(entryContentSha(before), entryContentSha(after));
+  assert.equal(canSkipWorker({ name: before.name, entrySha: entryContentSha(after), prevSha: entryContentSha(before), scope: 'none' }), false);
+});
+
+test('#405 沒變的零件照舊略過（不回到每版全裝，#157）', () => {
+  const e = { name: 'arcrun-string-ops', sha256: 'cc33', modules: [{ name: 'component.wasm', sha256: 'dd44' }] };
+  const same = JSON.parse(JSON.stringify(e));
+  assert.equal(canSkipWorker({ name: e.name, entrySha: entryContentSha(same), prevSha: entryContentSha(e), scope: 'none' }), true);
+});
+
+test('#405 沒有 modules 的零件指紋＝原 sha256（帳本不因這次修正整份失效）', () => {
+  assert.equal(entryContentSha({ name: 'arcrun-set', sha256: 'abc' }), 'abc');
+  assert.equal(entryContentSha({ name: 'arcrun-set', sha256: 'abc', modules: [] }), 'abc');
+  assert.equal(entryContentSha({ name: 'arcrun-set' }), '');
+});
+
+test('#405 modules 順序不影響指紋；worker.mjs 變也要變', () => {
+  const a = { sha256: 'x', modules: [{ name: 'a.wasm', sha256: '1' }, { name: 'b.wasm', sha256: '2' }] };
+  const b = { sha256: 'x', modules: [{ name: 'b.wasm', sha256: '2' }, { name: 'a.wasm', sha256: '1' }] };
+  assert.equal(entryContentSha(a), entryContentSha(b));
+  assert.notEqual(entryContentSha(a), entryContentSha({ ...a, sha256: 'y' }));
 });

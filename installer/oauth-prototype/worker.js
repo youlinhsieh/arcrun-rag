@@ -3389,6 +3389,27 @@ export async function probeMcpLagging({ healthUrl, wantVer, timeoutMs = 10000, f
   }
 }
 
+/**
+ * 一顆零件「內容有沒有變」的指紋（inkstone/arcrun-rag#405）。
+ *
+ * manifest 每顆頂層 `sha256` 只是 `worker.mjs` 的雜湊；wasm 的雜湊在 `modules[].sha256`。
+ * 只比頂層 ⇒ 只改 Rust／wasm 的零件（date-ops／string-ops，Arcrun#587）被當成「未變動，略過」，
+ * 版本號換了、零件卻還跑舊的。
+ *
+ * 沒有 modules 的零件回傳原本的 `sha256`（原樣，帳本不會因此全部失效）；
+ * 有 modules 的才把每個模組的雜湊併進去（依名稱排序，順序不影響結果）。
+ * 沒有 sha256 ⇒ 回空字串（沒有「沒變」的證據，canSkipWorker 會推它）。
+ */
+export function entryContentSha(entry) {
+  if (!entry || !entry.sha256) return '';
+  const mods = Array.isArray(entry.modules) ? entry.modules : [];
+  if (!mods.length) return entry.sha256;
+  const parts = mods
+    .map((m) => (m && (m.name || m.file) || '') + ':' + ((m && m.sha256) || ''))
+    .sort();
+  return entry.sha256 + '+' + parts.join(',');
+}
+
 export function canSkipWorker({ name, entrySha, prevSha, scope, presentOnAccount, selfReportsStale }) {
   // #179：帳號現實優先於帳本。Cloudflare 明說沒有這顆 ⇒ 不管帳本怎麼寫都要推。
   if (presentOnAccount === false) return false;
@@ -4905,7 +4926,7 @@ async function runInstallSteps(env, sid, progress, force) {
       // 而安裝時推的 workflow 帶的是新 token ⇒ **workflow 打 kbdb 全部 401、三元組一筆都寫不進去**
       // （實測：cypher 自己的 proxy 打 kbdb 200，同一個 kbdb 對 workflow 卻 401＝兩把 token 不同步）。
       // token 一變就必須真的重跑，讓 worker 身上那把跟上。
-      const manifestFingerprint = bundleBase(env) + '||' + (resources.kbdbToken || '').slice(0, 8) + '||' + manifest.core.map((c) => c.name + ':' + (c.sha256 || '')).sort().join('|');
+      const manifestFingerprint = bundleBase(env) + '||' + (resources.kbdbToken || '').slice(0, 8) + '||' + manifest.core.map((c) => c.name + ':' + entryContentSha(c)).sort().join('|');
       const prevFingerprint = prevDeployState && prevDeployState.fingerprint;
       // t146（07-29 leo 重裝後實測揪出）：**指紋一致仍要查實例真實版本**。
       // 病史：leo 實例的 cypher 版本停在 bc507f7（假 commit），一直被判「sha 沒變」跳過
@@ -4989,7 +5010,7 @@ async function runInstallSteps(env, sid, progress, force) {
         //    走到這裡時 accountAllPresent 已成立，兩者理應等值；照帳號現實過濾一次，
         //    是為了讓「帳本永遠不會宣告比帳號更多」這件事**成為程式碼的性質**，不是巧合。
         const rebuiltShas = {};
-        for (const c of manifest.core) { if (c.sha256 && accountScripts.has(c.name)) rebuiltShas[c.name] = c.sha256; }
+        for (const c of manifest.core) { if (c.sha256 && accountScripts.has(c.name)) rebuiltShas[c.name] = entryContentSha(c); }
         await env.INSTALLER_KV.put(deployedKey, JSON.stringify({
           bundleBase: bundleBase(env), fingerprint: manifestFingerprint, workers: rebuiltShas,
         }), { expirationTtl: 180 * 86400 }).catch(() => {});
@@ -5028,11 +5049,11 @@ async function runInstallSteps(env, sid, progress, force) {
         //    t146 那道保險**沒有被關掉**——cypher 是印記載體，版號一落後它一定會被重推。
         //    🔴 #179 三修：再多問一句「它在不在帳號上」——sha 與 scope 問的都是帳本，
         //    而缺的那七顆正是「sha 沒變、又不是印記載體」⇒ 舊判準必定放它們過。
-        if (canSkipWorker({ name: entry.name, entrySha: entry.sha256, prevSha, scope: staleScope, presentOnAccount: accountHas(entry.name), selfReportsStale: entry.name === 'arcrun-mcp' ? mcpLagging : null })) {
+        if (canSkipWorker({ name: entry.name, entrySha: entryContentSha(entry), prevSha, scope: staleScope, presentOnAccount: accountHas(entry.name), selfReportsStale: entry.name === 'arcrun-mcp' ? mcpLagging : null })) {
           const s2skip = progress.steps.find((x) => x.id === 'deploy');
           if (s2skip) s2skip.note = `${progress.result.deployedNames.length + 1}/${manifest.core.length}：${entry.name}（未變動，略過）`;
           progress.result.deployedNames.push(entry.name);
-          if (entry.sha256) deployedShaNow[entry.name] = entry.sha256;
+          if (entry.sha256) deployedShaNow[entry.name] = entryContentSha(entry);
           // 跳過的顆**不逐顆寫 KV**（27 次 KV 寫入≈數十秒，用戶會看到卡在 N/27）：
           // 每 5 顆或最後一顆才回寫一次，兼顧進度可見與速度。
           if ((i % 5 === 4) || i === manifest.core.length - 1) await writeProgress(env, sid, progress);
@@ -5075,7 +5096,7 @@ async function runInstallSteps(env, sid, progress, force) {
         //   prepare：只上傳不啟用，且**不寫已部署帳本**（它還沒部署，帳本不准說謊，#179）。
         //   switch ：這顆已有同內容的準備版 ⇒ 只切換；沒有（或內容對不上）就走原本的直接部署。
         const prepRec = progress.preparedVersions && progress.preparedVersions[entry.name];
-        const prepReady = !!(prepRec && prepRec.id && prepRec.sha === entry.sha256);
+        const prepReady = !!(prepRec && prepRec.id && prepRec.sha === entryContentSha(entry));
         if (progress.updateMode === 'prepare' && prepReady) {
           // 上一輪已經準備過同一份內容——不重傳。
           progress.result.deployedNames.push(entry.name);
@@ -5114,7 +5135,7 @@ async function runInstallSteps(env, sid, progress, force) {
         }
         if (versionOnly) {
           progress.preparedVersions = progress.preparedVersions || {};
-          progress.preparedVersions[entry.name] = { id: r.versionId, sha: entry.sha256 || null };
+          progress.preparedVersions[entry.name] = { id: r.versionId, sha: entryContentSha(entry) || null };
           progress.result.deployedNames.push(r.name);
           budget--;
           await writeProgress(env, sid, progress);
@@ -5135,7 +5156,7 @@ async function runInstallSteps(env, sid, progress, force) {
           if (!Array.isArray(progress.result.artifactsWarnings)) progress.result.artifactsWarnings = [];
           progress.result.artifactsWarnings.push(`${r.name}：${r.artifactsWarning}`);
         }
-        if (entry.sha256) deployedShaNow[entry.name] = entry.sha256;
+        if (entry.sha256) deployedShaNow[entry.name] = entryContentSha(entry);
         try {
           await env.INSTALLER_KV.put(deployedKey, JSON.stringify({ bundleBase: bundleBase(env), fingerprint: manifestFingerprint, workers: deployedShaNow }), { expirationTtl: 365 * 86400 });
         } catch (_) { /* 紀錄寫入失敗不炸安裝 */ }
