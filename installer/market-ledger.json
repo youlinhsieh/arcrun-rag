@@ -468,6 +468,37 @@
       "ticket": "arcrun-rag#381",
       "previous": null,
       "changes": []
+    },
+    {
+      "version": "2026.11.28-8718018",
+      "target": "stage",
+      "at": "2026-11-28T16:00:19.607Z",
+      "ticket": null,
+      "previous": "2026.11.28-20d676c",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.77.0",
+          "to": "0.79.0",
+          "kind": "updated"
+        },
+        {
+          "id": "company_rules",
+          "from": "0.1.2",
+          "to": "0.2.0",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.11.28-977c294",
+      "target": "stage",
+      "at": "2026-11-28T16:35:15.114Z",
+      "ticket": null,
+      "previous": "2026.11.28-f972e1d",
+      "floor_bundle_version": "1.4.346",
+      "ui_fingerprint": "977c294aa4d353529682473bba86c958466edd9da0d81752dfdce8b7b416273a"
     }
   ]
 }

@@ -1440,6 +1440,22 @@
    "shipped": {
     "stage": "2026-11-28T15:17:05.441Z"
    }
+  },
+  "1.4.345": {
+   "commit": "6a3381efafb8d956668c0083fa8d97b93f68ee18",
+   "fingerprint": "9558b388ec6712e5a0d742518d54b0ac4d6cafabeeb3e14bb6bdddf70aaa46c4",
+   "built": "2026-11-28",
+   "shipped": {
+    "stage": "2026-11-28T15:41:30.526Z"
+   }
+  },
+  "1.4.346": {
+   "commit": "d8f4b7f267263f57f0693634374279f07cdeb6e2",
+   "fingerprint": "0320a25e6fa85d263b8d63033d9dfaad6dbe9ceb19fe1688d6f4d9115bb1fcfd",
+   "built": "2026-11-28",
+   "shipped": {
+    "stage": "2026-11-28T16:28:58.382Z"
+   }
   }
  }
 }

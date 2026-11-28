@@ -775,3 +775,6 @@
 | 2026-11-28 12:43:30 | github.com/youlinhsieh/arcrun-rag | main | ✅ 放行 | preflight 已按閘（github.com/youlinhsieh/arcrun-rag，這一趟剩 19 次） |
 | 2026-11-28 13:49:13 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag-bundles-staging | main | ✅ 放行 | 機械檢查（stage）：fast-forward 81d0ef5→HEAD，5 個檔有變、沒有刪檔、.gitignore 沒變短 |
 | 2026-11-28 14:30:07 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag-bundles-staging | main | ✅ 放行 | 機械檢查（stage）：fast-forward 77900d3→HEAD，4 個檔有變、沒有刪檔、.gitignore 沒變短 |
+| 2026-11-28 15:20:16 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag-bundles-staging | main | ✅ 放行 | 機械檢查（stage）：fast-forward 349d0e0→HEAD，5 個檔有變、沒有刪檔、.gitignore 沒變短 |
+| 2026-11-28 15:54:33 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag-bundles-staging | main | ✅ 放行 | 機械檢查（stage）：fast-forward 4ead6b8→HEAD，4 個檔有變、沒有刪檔、.gitignore 沒變短 |
+| 2026-11-28 16:05:49 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag | ship/501-stage | ✅ 放行 | 目標不是 main／master |
