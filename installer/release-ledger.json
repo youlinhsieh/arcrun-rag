@@ -1424,6 +1424,14 @@
    "shipped": {
     "stage": "2026-11-28T13:03:21.792Z"
    }
+  },
+  "1.4.343": {
+   "commit": "56d68a5e3bebc34fc89c001e7a0b344ac757902d",
+   "fingerprint": "f676a7c113c4af78a8ac045ebc85a91f3a8d9ccb69b9cc888486400b0850da96",
+   "built": "2026-11-28",
+   "shipped": {
+    "stage": "2026-11-28T14:26:36.479Z"
+   }
   }
  }
 }
