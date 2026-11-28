@@ -450,6 +450,24 @@
           "kind": "updated"
         }
       ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.11.28-f972e1d",
+      "target": "stage",
+      "at": "2026-11-28T14:35:40.563Z",
+      "ticket": null,
+      "previous": "2026.11.28-0281ef3",
+      "floor_bundle_version": "1.4.343",
+      "ui_fingerprint": "f972e1d8c2d34a4d18c4c604f1b9b640d033f7fd57f6e9f91c1530eb4ea9ac24"
+    },
+    {
+      "version": "2026.11.28-b288dca",
+      "target": "prod",
+      "at": "2026-11-28T15:05:06.372Z",
+      "ticket": "arcrun-rag#381",
+      "previous": null,
+      "changes": []
     }
   ]
 }

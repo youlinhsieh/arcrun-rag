@@ -562,9 +562,7 @@
         "accountId": "58309bb90fd93ad6d0fe0aae99170e9d",
         "publicBase": "https://install.arcrun.dev/apps",
         "installerBase": "https://install.arcrun.dev",
-        "official": true,
-        "mainShipCarriesApps": true,
-        "mainShipCarriesApps_": "過渡旗標：prod 市集的家已建、安裝站還沒部署 MARKET binding、第一次 prod 市集上架還沒做——這段期間主程式出貨照舊帶 /apps 目錄（不留空窗）。第一次 ship-market --target prod --confirm 落帳後，把這兩行拿掉。"
+        "official": true
       },
       "onprem": {
         "_": [
