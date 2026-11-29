@@ -737,6 +737,16 @@
           "kind": "updated"
         }
       ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.11.29-800f010",
+      "target": "prod",
+      "at": "2026-11-29T09:40:43.438Z",
+      "ticket": "Arcrun#595",
+      "previous": "2026.11.29-105d788",
+      "floor_bundle_version": "1.4.366",
+      "ui_fingerprint": "800f01057ca256dcd42a0c4515383fe82d3ee72669942b94448cd80067d43a56"
     }
   ]
 }
