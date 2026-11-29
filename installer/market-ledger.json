@@ -650,6 +650,16 @@
           "kind": "updated"
         }
       ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.11.29-198f673",
+      "target": "stage",
+      "at": "2026-11-29T06:42:04.579Z",
+      "ticket": null,
+      "previous": "2026.11.29-712e8ba",
+      "floor_bundle_version": "1.4.363",
+      "ui_fingerprint": "198f673374f556aa6afe4e2ba85cc659abc0f0ed1cb81254ad2cc41a173a5dcd"
     }
   ]
 }
