@@ -579,6 +579,21 @@
           "kind": "updated"
         }
       ]
+    },
+    {
+      "version": "2026.11.29-faa8fdc",
+      "target": "stage",
+      "at": "2026-11-29T01:42:22.865Z",
+      "ticket": null,
+      "previous": "2026.11.29-ed66ed1",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.90.0",
+          "to": "0.91.0",
+          "kind": "updated"
+        }
+      ]
     }
   ]
 }
