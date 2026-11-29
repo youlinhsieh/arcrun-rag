@@ -32164,102 +32164,121 @@
     {
      "id": "version",
      "title": "算版本並過機械閘（內容一變版本一定變；跨目標共用同一個號碼）",
-     "status": "failed"
+     "status": "done",
+     "note": null
     },
     {
      "id": "docs-changelog",
      "title": "確認這版已經寫進說明文件（缺了就中止，不安靜跳過）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "visa-gate",
      "title": "海關：這一版有沒有有效的意圖完成簽證（只 prod 查；缺了退回並列出缺哪些票）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "readme",
      "title": "bundle repo 的 README 由零件清單算出來（不留會過期的手寫數字）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "commit",
      "title": "把產物寫進 bundle repo 的版控",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "push",
      "title": "推上 bundle repo",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "pin",
      "title": "換安裝器釘子（真身是 wrangler.toml 的 vars）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "deploy",
      "title": "部署安裝器（帳號由登錄簿釘死）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "docs",
      "title": "建＋部署說明文件站（並驗它真的是這份原始碼建的）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "mail-relay",
      "title": "部署郵差（忘記密碼代寄），並驗證它真的接得起來",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "purge",
      "title": "讓送貨管道拿到新版並確認它真的收斂了",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "verify",
      "title": "驗收（用戶端視角，不是部署訊息）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "release-record",
      "title": "在這個環境對應的 repo 留一份使用者點得到的版本發佈（每條版本線各一筆）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "release-check",
      "title": "回頭查證：每條版本線在產品 repo 都真的有版本發佈（不聽上一站說）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "user-path-update",
      "title": "走使用者那條路更新 youlin（安裝頁認得已授權帳號＋Portal「立即更新」＋讀回版號與耗時）",
-     "status": "not-run"
+     "status": "skip",
+     "note": "本目標沒宣告 userPathUpdate（不是 stage）：prod 的那一次要 geek6688 授權、由 leo 簽 prod 之後才跑（inkstone/arcrun-rag#163）"
     },
     {
      "id": "instance-update",
      "title": "讓 youlin 實例真的換到這一版（acr update＋讀回 /health 版號與 commit）",
-     "status": "not-run"
+     "status": "skip",
+     "note": "本目標沒宣告 instanceUpdate（不是 stage）：實例不由出貨線更新（prod 的 leo21c 由 leo 在 Portal 按「立即更新」）"
     },
     {
      "id": "front-door",
      "title": "正門：從 MCP 走一遍寫意圖到跑起一條工作流（任何一環斷＝這版不算 stage 驗過）",
-     "status": "not-run"
+     "status": "skip",
+     "note": "本目標沒宣告 frontDoor（登錄簿）：不由出貨線走正門（prod 的 leo21c／geek6688 由總管用 MCP 連線各走一次，貼票）"
     },
     {
      "id": "stage-record",
      "title": "把這一版寫進 AHub 的 stage 現況（只在出貨那一下寫一次）",
-     "status": "not-run"
+     "status": "skip",
+     "note": "本目標沒宣告 stageQueue（不是 stage）：不寫 stage 現況"
     },
     {
      "id": "prod-record",
      "title": "把這一版寫進 AHub 的 prod 現況（出 prod 那一下寫一次）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     }
    ],
    "sourceCommit": "Arcrun@5c8e455743e6",
    "machine": "b603c18c637e",
-   "ts": 1795938036767
+   "ts": 1795939068039
   }
  },
  "1.4.365／小幫手 0.18.124／安裝器 1.0.119": {
