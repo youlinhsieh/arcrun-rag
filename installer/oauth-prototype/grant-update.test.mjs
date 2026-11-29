@@ -857,3 +857,91 @@ test('#384 第一批放進 waitUntil：回應先回 202（沒等到做完），�
   await Promise.all(pending);
   assert.ok(res.status < 600);
 });
+
+// ---------------------------------------------------------------------------
+// inkstone/arcrun-rag#408：背景接力的每一棒要接著上一棒的進度，不從第一顆重走
+// ---------------------------------------------------------------------------
+
+test('#408 接力：上一棒的游標由接力紀錄帶給下一棒；最後一棒做完收乾淨', async () => {
+  const env = { INSTALLER_KV: makeKV() };
+  await ensureUpdateToken(env, 'acct-408');
+  const BB = 'cursor-bb';
+  const seen = [];
+  const answers = [
+    { ok: false, state: 'paused_continue', pausedAt: 'arcrun-cypher-executor', pauseReason: 'time',
+      cursor: { bundleBase: BB, deployedNames: ['arcrun-rag-ui'], switchedNames: ['arcrun-rag-ui'] } },
+    { ok: true, state: 'done', deployed: 2 },
+  ];
+  const run = async (_e, _a, mode, opts) => { seen.push({ mode, resume: opts && opts.resume }); return answers.shift(); };
+  await env.INSTALLER_KV.put('updchain:acct-408', JSON.stringify({ n: 0, at: Date.now(), startedAt: Date.now(),
+    cursor: { bundleBase: BB, deployedNames: ['first-batch-did-this'], switchedNames: [] } }));
+  const fetchImpl = async (url, init) => {
+    await runUpdateChainBatch(env, 'acct-408', JSON.parse(init.body).chain, { run, fetchImpl, origin: 'https://i.test' });
+    return { status: 202 };
+  };
+  const first = await runUpdateChainBatch(env, 'acct-408', 1, { run, fetchImpl, origin: 'https://i.test' });
+  assert.equal(first.handedOver, true);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0].resume.deployedNames, ['first-batch-did-this'], '第 1 棒要拿到按下那一批留下的游標');
+  assert.deepEqual(seen[1].resume.deployedNames, ['arcrun-rag-ui'], '第 2 棒要拿到第 1 棒做到的進度，不是空的');
+  assert.equal(seen[1].mode, 'switch');
+  assert.equal(await readUpdateChain(env, 'acct-408'), null, '做完要清掉接力紀錄（游標跟著消失）');
+});
+
+test('#408 交棒失敗會再試一次（一次 SELF／網路失敗不讓整串無聲地斷掉）；兩次都失敗留下紀錄', async () => {
+  const env = { INSTALLER_KV: makeKV() };
+  await ensureUpdateToken(env, 'acct-408b');
+  await env.INSTALLER_KV.put('updchain:acct-408b', JSON.stringify({ n: 0, at: Date.now(), startedAt: Date.now() }));
+  let tries = 0;
+  const flaky = async () => { tries++; if (tries === 1) throw new Error('boom'); return { status: 202 }; };
+  const r = await runUpdateChainBatch(env, 'acct-408b', 1, { run: async () => ({ ok: false, state: 'paused_continue' }), fetchImpl: flaky, origin: 'https://i.test' });
+  assert.equal(r.handedOver, true);
+  assert.equal(tries, 2);
+
+  await env.INSTALLER_KV.put('updchain:acct-408b', JSON.stringify({ n: 0, at: Date.now(), startedAt: Date.now() }));
+  const dead = await runUpdateChainBatch(env, 'acct-408b', 1, { run: async () => ({ ok: false, state: 'paused_continue' }), fetchImpl: async () => { throw new Error('down'); }, origin: 'https://i.test' });
+  assert.equal(dead.handedOver, false);
+  const log = await env.INSTALLER_KV.get('updatelog:acct-408b', 'json').catch(() => null);
+  assert.ok(JSON.stringify([...env.INSTALLER_KV.store.entries()]).includes('handover_failed'), '交棒失敗要留下紀錄');
+  void log;
+});
+
+test('#408 每一棒的結果都寫進 console（Workers Observability 查得到），且不含憑證', async () => {
+  const env = { INSTALLER_KV: makeKV() };
+  await ensureUpdateToken(env, 'acct-408c');
+  await env.INSTALLER_KV.put('updchain:acct-408c', JSON.stringify({ n: 0, at: Date.now(), startedAt: Date.now() }));
+  const lines = [];
+  const realLog = console.log;
+  console.log = (...a) => { lines.push(a.join(' ')); };
+  try {
+    await runUpdateChainBatch(env, 'acct-408c', 1, {
+      run: async () => ({ ok: false, state: 'paused_continue', pausedAt: 'arcrun-cypher-executor', pauseReason: 'time_no_headroom', deployed: 1 }),
+      fetchImpl: async () => ({ status: 202 }), origin: 'https://i.test' });
+  } finally { console.log = realLog; }
+  const rec = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((x) => x && x.evt === 'update_chain_batch');
+  assert.ok(rec, '要有一行 update_chain_batch');
+  assert.equal(rec.n, 1);
+  assert.equal(rec.pausedAt, 'arcrun-cypher-executor');
+  assert.equal(rec.pauseReason, 'time_no_headroom');
+  assert.equal(rec.handedOver, true);
+  assert.ok(!/updtok|Bearer|token/i.test(JSON.stringify(rec)), '紀錄不放憑證');
+});
+
+test('#408 runUpdate 帶 resume：游標只在版本對得上時才還原；對不上就從零開始（#163 的教訓不能破）', async () => {
+  for (const [label, resumeBB, expectNames] of [['對得上', 'https://cdn.test/gh/x@pin408', ['arcrun-rag-ui']], ['對不上', 'https://cdn.test/gh/x@OTHER', []]]) {
+    const env = { INSTALLER_KV: makeKV(), BUNDLE_BASE: 'https://cdn.test/gh/x@pin408' };
+    await env.INSTALLER_KV.put('grant:acct-408d', JSON.stringify({ refresh_token: 'rt', accountId: 'acct-408d' }));
+    await env.INSTALLER_KV.put('instance:acct-408d', JSON.stringify({
+      result: { accountId: 'acct-408d', email: 'e@test.example', deployedNames: ['stale-from-snapshot'] }, bundleBase: 'old' }));
+    installFetch(tokenEndpoint());
+    try {
+      await runUpdate(env, 'acct-408d', 'switch', { resume: { bundleBase: resumeBB, deployedNames: ['arcrun-rag-ui'], switchedNames: ['arcrun-rag-ui'] } });
+    } finally { restoreFetch(); }
+    const progKey = [...env.INSTALLER_KV.store.keys()].find((k) => k.startsWith('prog:upd-'));
+    assert.ok(progKey, '應留下這次更新的進度');
+    const prog = await env.INSTALLER_KV.get(progKey, 'json');
+    const names = (prog.result && prog.result.deployedNames) || [];
+    assert.deepEqual(names.filter((n) => !n.startsWith('stale-')), expectNames, `${label}：游標還原結果`);
+    assert.ok(!names.includes('stale-from-snapshot'), '快照裡的舊游標一律不信');
+  }
+});

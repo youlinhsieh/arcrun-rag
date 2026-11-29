@@ -1,8 +1,8 @@
-出貨報告　release 1.4.360／小幫手 0.18.124／安裝器 1.0.118　共 29 站（上次（1.4.359／小幫手 0.18.124／安裝器 1.0.118）29 站　無增減）
-來源（stage）＝Arcrun@76b7143287ad　｜　來源（prod）＝（未出）
+出貨報告　release 1.4.361／小幫手 0.18.124／安裝器 1.0.118　共 29 站（上次（1.4.360／小幫手 0.18.124／安裝器 1.0.118）29 站　無增減）
+來源（stage）＝Arcrun@57fcde6687da　｜　來源（prod）＝（未出）
 機器（stage）＝b603c18c637e　｜　機器（prod）＝（未出）
 
-🧾 stage 佇列：上一顆（線上當時）＝0fe5f3039a2e；這版多帶 3 筆，票：inkstone/Arcrun#543 inkstone/Arcrun#593
+🧾 stage 佇列：上一顆（線上當時）＝76b7143287ad；這版多帶 17 筆，票：inkstone/Arcrun#594 inkstone/Arcrun#574 inkstone/Arcrun#543
 
 | 件次 | 項目 | stage | prod |
 | --- | --- | --- | --- |
@@ -45,7 +45,7 @@
    · stage｜readme：README 已是最新（零件清單與版本都沒變）
    · stage｜commit：工作區乾淨——這一版的產物已經在版控裡了
    · stage｜pin：釘子沒動（built 2026-11-29）；安裝器原始碼指紋 d1a2336b609c（烙在 version.mjs，不寫這裡）
-   · stage｜deploy：線上已是 1.4.360／pin 7144011／安裝器原始碼 d1a2336b609c 未變，且釘子沒動 ⇒ 不重複部署
+   · stage｜deploy：線上已是 1.4.361／pin 4a00262／安裝器原始碼 d1a2336b609c 未變，且釘子沒動 ⇒ 不重複部署
    · stage｜release-record：⏭ 內部版本物件｜安裝器 1.0.118 已存在：https://arcrun-cypher-executor.leo21c.workers.dev/inkstone/arcrun-rag/releases/tag/installer-1.0.118
    · stage｜prod-record：不是 prod 目標：不寫 prod 現況
 

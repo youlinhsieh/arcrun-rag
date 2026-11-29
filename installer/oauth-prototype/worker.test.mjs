@@ -6230,3 +6230,48 @@ test('#405 背景準備：已準備好的顆 ≥ 每輪額度、排在前面，�
   const already = calls.filter(isScriptDeployPut).filter((c) => names.slice(0, PREPARED).some((n) => new RegExp(n + '(?![0-9])').test(c.url)));
   assert.equal(already.length, 0, '已準備好的顆不該重傳');
 });
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// inkstone/arcrun-rag#408：前段吃掉牆鐘時，每一棒仍至少推進一顆；但不越過 waitUntil 硬上限
+// ═══════════════════════════════════════════════════════════════════════════
+async function run408WithClockJump(jumpMs, coreCount = 5) {
+  const env = { INSTALLER_KV: makeKV() };
+  const sid = 'sid-408-' + jumpMs;
+  await seedInstallSession(env, sid, 'c408@test.example');
+  const { calls } = installStallFixFetch({ coreCount });
+  const inner = globalThis.fetch;
+  const realNow = Date.now.bind(Date);
+  let offset = 0, jumped = false;
+  Date.now = () => realNow() + offset;
+  // 在 deploy 迴圈之前的「帳號上有哪些 worker」那通 GET 之後，把時鐘撥快——模擬前段（金鑰護欄、重切 ui）吃掉的牆鐘
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const r = await inner(input, init);
+    if (!jumped && /\/accounts\/[^/]+\/workers\/scripts$/.test(url) && (init.method || 'GET').toUpperCase() === 'GET') { jumped = true; offset = jumpMs; }
+    return r;
+  };
+  try { await startInstallAndDrain(env, sid, {}); }
+  finally { Date.now = realNow; restoreFetch(); }
+  const progress = await env.INSTALLER_KV.get(`prog:${sid}`, 'json');
+  return { progress, calls, jumped };
+}
+
+test('#408 前段已吃掉 10 秒（超過 8 秒關卡、仍在硬上限內）⇒ 這棒仍推進一顆才交棒，不是零進度打轉', async () => {
+  const { progress, calls, jumped } = await run408WithClockJump(10000);
+  assert.ok(jumped, '測試前提：時鐘有撥快');
+  assert.equal(progress.state, 'paused_continue');
+  assert.equal(progress.result.deployedNames.length, 1, '一顆都沒推進就是原地打轉；推進多於一顆則違反牆鐘護欄');
+  assert.equal(calls.filter(isScriptDeployPut).length, 1);
+  assert.match(progress.result.pauseReason, /^time$/, '第二顆是因為牆鐘停的（本輪已推進過）');
+});
+
+test('#408 前段吃掉 19 秒（再開工一顆最壞情況會越過 30 秒硬上限）⇒ 不破例，照舊交棒、不冒險開工', async () => {
+  const { progress, calls, jumped } = await run408WithClockJump(19000);
+  assert.ok(jumped);
+  assert.equal(progress.state, 'paused_continue');
+  assert.deepEqual(progress.result.deployedNames, []);
+  assert.equal(calls.filter(isScriptDeployPut).length, 0);
+  assert.equal(progress.result.pauseReason, 'time_no_headroom');
+  assert.ok(progress.result.pausedAt, '要記停在哪一顆');
+});

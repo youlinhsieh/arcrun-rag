@@ -514,6 +514,10 @@ const DEPLOY_VERIFY_MAX_ROUNDS = 2;
 // 07-29 總管一度改成 45000＝把護欄拆了，會讓每輪必死——leo 點破「兩個獨立帳號同時卡
 // ⇒ 只有提供方（安裝器 worker 本身）爆掉才會同時」才發現。20 秒留 10 秒餘裕給收尾。
 const DEPLOY_TIME_BUDGET_MS = 20000;
+// inkstone/arcrun-rag#408：waitUntil 的硬上限（~30 秒）。「每棒至少推進一顆」的例外只准在
+// 「這一顆最壞情況（RETRY_WORST_MS）仍做得完」時成立——也就是 HARD_LIMIT − RETRY_WORST 之前才准破例開工。
+const DEPLOY_HARD_LIMIT_MS = 30000;
+const DEPLOY_RETRY_WORST_MS = 12000;
 
 // --- e2「等專屬網址生效」的預算（`inkstone/Arcrun#190` comment 6056 ⑤／6069 裁決）------
 // 🔴 **等待不准在單一輪裡硬等三分鐘。** 1.0.6 那一版在 e2 直接吃 waitForWorkerLive 的
@@ -4883,6 +4887,7 @@ async function runInstallSteps(env, sid, progress, force) {
       const resources = { kv: kvIds, d1Id: dbId, vectorizeIndexName, bindings: resourceBindings, kbdbToken };
       if (!Array.isArray(progress.result.deployedNames)) progress.result.deployedNames = [];
       let budget = DEPLOY_BUDGET_PER_RUN;
+      let workedThisRun = 0; // #408：本輪真的上傳／切換了幾顆（略過的不算）——用來保證每一棒至少推進一顆
       // t132: 差異更新——讀上次部署 sha256 紀錄（force=true 時忽略，強制全裝）
       const deployedKey = 'deployed:' + accountId + ':' + subdomain;
       let prevDeployState = null;
@@ -5092,7 +5097,7 @@ async function runInstallSteps(env, sid, progress, force) {
         // ⇒ 治法：每顆開始前先問「**這一顆最壞情況做不做得完？**」做不完就先暫停交棒，
         // 絕不冒險開始一個可能被砍在中途的工作。RETRY_WORST_MS 涵蓋
         // 重試 3 次(0.3+0.9+2.7s)＋備援一次＋上傳，抓 12 秒。
-        const RETRY_WORST_MS = 12000;
+        const RETRY_WORST_MS = DEPLOY_RETRY_WORST_MS;
         // #405 二修（出貨線 1.4.349 實測卡在 prepared_workers=13）：prepare 模式下「上一輪已準備過同一份內容」
         // 的顆**沒碰 Cloudflare**，跟 canSkipWorker 那條一樣不該吃額度、也不該觸發接力暫停。
         // 游標每輪從第 1 顆重走 ⇒ 已準備好的 ≥ 額度（6）時，光確認這些就把額度吃光、永遠到不了後面沒準備的。
@@ -5105,9 +5110,18 @@ async function runInstallSteps(env, sid, progress, force) {
             continue;
           }
         }
-        if (budget <= 0 || (Date.now() - runStart) > (DEPLOY_TIME_BUDGET_MS - RETRY_WORST_MS)) {
+        // #408：前段（金鑰護欄、重切 ui…）吃掉牆鐘時，**這一棒一顆都沒推進就交棒＝原地打轉**
+        //（1.4.358～360 連三班卡在 cypher 前面）。本輪還沒做任何一顆、且這一顆最壞情況仍在 waitUntil
+        // 硬上限內時，破例開工；有推進過，或剩餘時間連最壞情況都不夠，照舊交棒。
+        const elapsedNow = Date.now() - runStart;
+        const timeUp = elapsedNow > (DEPLOY_TIME_BUDGET_MS - RETRY_WORST_MS);
+        const mustProgress = workedThisRun === 0 && elapsedNow <= (DEPLOY_HARD_LIMIT_MS - RETRY_WORST_MS);
+        if (budget <= 0 || (timeUp && !mustProgress)) {
           // 本輪額度（顆數／牆鐘，雙保險）用完——不是失敗，存游標讓下一輪接著裝
           progress.state = 'paused_continue';
+          progress.result.pausedAt = entry.name;
+          progress.result.pauseReason = budget <= 0 ? 'budget' : (workedThisRun === 0 ? 'time_no_headroom' : 'time');
+          progress.result.pausedElapsedMs = elapsedNow;
           const s2 = progress.steps.find((x) => x.id === 'deploy');
           if (s2) s2.note = `已裝 ${progress.result.deployedNames.length}/${manifest.core.length}，接力中…`;
           await writeProgress(env, sid, progress);
@@ -5160,6 +5174,7 @@ async function runInstallSteps(env, sid, progress, force) {
         if (!r) {
           r = await deployBundledWorker(env, token, accountId, entry, resources, { accountId, subdomain, tenant, carryExistingVars: true, bundleBuilt: manifest.built, bundleRelease: manifest.release, bundleSource: manifest.source, versionOnly });
         }
+        workedThisRun++;
         if (versionOnly) {
           progress.preparedVersions = progress.preparedVersions || {};
           progress.preparedVersions[entry.name] = { id: r.versionId, sha: entryContentSha(entry) || null };
@@ -5686,7 +5701,7 @@ const UPDATE_REUSE_STEPS = ['account', 'cache', 'database'];
  *          reason 是**給機器看的短碼**（no_grant/no_snapshot/…），
  *          出貨管線據此說得出「卡在哪一站」。
  */
-async function runUpdate(env, accountId, mode = 'direct') {
+async function runUpdate(env, accountId, mode = 'direct', opts = {}) {
   const snap = await env.INSTALLER_KV.get(instanceKey(accountId), 'json');
   if (!snap || !snap.result) {
     // 沒有快照＝我們不知道它上次建了什麼 ⇒ **不猜**，退回完整安裝（fail-closed）。
@@ -5729,6 +5744,16 @@ async function runUpdate(env, accountId, mode = 'direct') {
   //   跳不跳過交給迴圈裡的 sha256 與印記判準（canSkipWorker）。
   for (const k of ['deployedNames', 'deployed', 'skippedAll', 'switchedNames', 'deployVerifyRounds', 'accountMissingAfterDeploy', 'accountMissingAtStart', 'workflowsWaitRounds', 'routedAttempt']) {
     delete progress.result[k];
+  }
+  // inkstone/arcrun-rag#408：同一串背景接力的下一棒，**接著上一棒的游標**，不從第一顆重走。
+  //   游標只從「同一串接力的紀錄」來（opts.resume，由 runUpdateChainBatch 帶入），而且要對得上這次要裝的版本；
+  //   跨次的快照游標照舊清掉（上面 #163 的教訓）。deploy 迴圈對游標裡的每一顆仍會問帳號現實（accountHas），
+  //   帳號上沒有的不信、會被補裝。
+  const resume = opts && opts.resume;
+  if (resume && resume.bundleBase === bundleBase(env) && Array.isArray(resume.deployedNames)) {
+    progress.result.deployedNames = resume.deployedNames.map(String);
+    if (Array.isArray(resume.switchedNames)) progress.result.switchedNames = resume.switchedNames.map(String);
+    progress.resumedFromChain = true;
   }
   for (const s of progress.steps) {
     if (UPDATE_REUSE_STEPS.includes(s.id)) { s.state = 'done'; s.note = '沿用你已經有的（更新不重建）'; }
@@ -5798,6 +5823,13 @@ async function runUpdate(env, accountId, mode = 'direct') {
     guards: Array.isArray(res.switchGuards) ? res.switchGuards : [],
     // #163：沒做完時說得出卡在哪一步（短 id，不含訊息內文；內文只進更新紀錄）。
     failedStep: (after && after.error && after.error.step) ? String(after.error.step).slice(0, 64) : null,
+    // #408：停在哪一顆、為什麼停（只有短碼與服務名，不含憑證），以及給下一棒接著做的游標。
+    pausedAt: res.pausedAt ? String(res.pausedAt).slice(0, 64) : null,
+    pauseReason: res.pauseReason ? String(res.pauseReason).slice(0, 32) : null,
+    resumed: !!(after && after.resumedFromChain),
+    cursor: state === 'paused_continue'
+      ? { bundleBase: bundleBase(env), deployedNames: Array.isArray(res.deployedNames) ? res.deployedNames.slice() : [], switchedNames: switched.slice() }
+      : undefined,
     reason: state === 'done' ? undefined : state };
 }
 
@@ -7583,10 +7615,12 @@ async function handleInstanceUpdate(request, env, ctx) {
     catch (_) { res = { ok: false, reason: 'update_exception' }; }
     // 更新要分批做（一次請求的額度用完就停在 paused_continue）：這不是失敗，也不用人再按——
     // 由這一次按下的請求自己把下一批串起來（不是 cron、不是畫面接力），畫面關掉也會做完。
+    let handedOver = null;
     if (!res.ok && res.state === 'paused_continue') {
-      await writeUpdateChain(env, accountId, { n: 0, at: Date.now(), startedAt });
-      await kickUpdateChain(env, accountId, 1, new URL(request.url).origin);
+      await writeUpdateChain(env, accountId, { n: 0, at: Date.now(), startedAt, cursor: res.cursor || null });
+      handedOver = await kickWithRetry(env, accountId, 1, new URL(request.url).origin);
     }
+    logChainBatch({ n: 0, res, handedOver, ms: Date.now() - startedAt });
     return res;
   })();
   const canDetach = !!(ctx && ctx.waitUntil);
@@ -7658,22 +7692,54 @@ async function runUpdateChainBatch(env, accountId, n, opts = {}) {
   const run = opts.run || runUpdate;
   const prev = await readUpdateChain(env, accountId);
   const startedAt = (prev && prev.startedAt) || Date.now();
-  await writeUpdateChain(env, accountId, { n, at: Date.now(), startedAt });
+  const batchStart = Date.now();
+  // #408：上一棒留下的游標（已切換／已部署的顆）——這一棒接著做，不重做。
+  const cursor = (prev && prev.cursor) || null;
+  await writeUpdateChain(env, accountId, { n, at: Date.now(), startedAt, cursor });
   let r;
-  try { r = await run(env, accountId, 'switch'); }
+  try { r = await run(env, accountId, 'switch', { resume: cursor }); }
   catch (e) { r = { ok: false, reason: 'chain_exception' }; }
   if (r && !r.ok && r.state === 'paused_continue') {
     if (n >= UPDATE_CHAIN_MAX || Date.now() - startedAt > UPDATE_CHAIN_MAX_MS) {
       await writeUpdateLog(env, accountId, { state: 'chain_limit', n, reason: 'chain_limit' });
       await env.INSTALLER_KV.delete(updateChainKey(accountId)).catch(() => {});
+      logChainBatch({ n, res: r, handedOver: false, limit: true, ms: Date.now() - batchStart });
       return { ok: false, reason: 'chain_limit', n };
     }
-    await writeUpdateChain(env, accountId, { n, at: Date.now(), startedAt });
-    const kicked = await kickUpdateChain(env, accountId, n + 1, opts.origin || '', opts.fetchImpl);
+    await writeUpdateChain(env, accountId, { n, at: Date.now(), startedAt, cursor: r.cursor || cursor });
+    const kicked = await kickWithRetry(env, accountId, n + 1, opts.origin || '', opts.fetchImpl);
+    logChainBatch({ n, res: r, handedOver: kicked, ms: Date.now() - batchStart });
+    if (!kicked) await writeUpdateLog(env, accountId, { state: 'chain_handover_failed', n, reason: 'handover_failed' }).catch(() => {});
     return { ok: true, handedOver: kicked, n };
   }
+  logChainBatch({ n, res: r, handedOver: null, done: true, ms: Date.now() - batchStart });
   await env.INSTALLER_KV.delete(updateChainKey(accountId)).catch(() => {});
   return { ok: !!(r && r.ok), done: true, n, reason: r && r.reason };
+}
+
+/** 交棒；沒交成就再試一次（一次短暫的 SELF／網路失敗不該讓整串接力無聲地斷掉）。 */
+async function kickWithRetry(env, accountId, n, origin, fetchImpl) {
+  if (await kickUpdateChain(env, accountId, n, origin, fetchImpl)) return true;
+  await new Promise((res) => setTimeout(res, 500));
+  return kickUpdateChain(env, accountId, n, origin, fetchImpl);
+}
+
+/**
+ * #408：每一棒的結果寫進 Workers Observability（console.log）——雲端用 Cloudflare 的紀錄就查得到，
+ * 不必靠 ADMIN_LOG_KEY 讀 updatelog。只放狀態、短碼、服務名與數字，不放任何憑證／權杖／網址。
+ */
+function logChainBatch({ n, res, handedOver, done, limit, ms }) {
+  try {
+    const r = res || {};
+    console.log(JSON.stringify({
+      evt: 'update_chain_batch', n, ms,
+      ok: !!r.ok, state: r.state || null, reason: r.reason || null,
+      deployed: r.deployed || 0, switched: r.switched || 0,
+      resumed: !!r.resumed, pausedAt: r.pausedAt || null, pauseReason: r.pauseReason || null,
+      failedStep: r.failedStep || null,
+      handedOver: handedOver === undefined ? null : handedOver, done: !!done, limit: !!limit,
+    }));
+  } catch (_) { /* log 失敗不影響更新 */ }
 }
 
 /**
