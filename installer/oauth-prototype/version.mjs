@@ -14,5 +14,5 @@
  *   ⇒ 2026-09-01 實測：兩條跑著不同版本的線回同一串 sha，兩個都對不上原始碼。
  *   烙在這個檔裡＝**它跟原始碼一起被部署**，部署動作只有一種，沒有第二處要記得。
  */
-export const INSTALLER_VERSION = '1.0.117';
-export const INSTALLER_SRC_SHA = '460befc655c4db01a509bb861e3edd9ae412d10077fb63a1be1a03e06a15a294';
+export const INSTALLER_VERSION = '1.0.118';
+export const INSTALLER_SRC_SHA = 'd1a2336b609c6272bf819cab1f62a06a48890a91fb22ac7b43e6ce1fbcbb02c9';
