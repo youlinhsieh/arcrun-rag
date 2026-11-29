@@ -2697,6 +2697,16 @@ function manifestServiceSpec(entry) {
   return Object.keys(out).length ? out : null;
 }
 
+/**
+ * inkstone/Arcrun#543：manifest `requires.self_bindings`（引擎自綁 SELF）的合法 binding 名。
+ * 只收 `^[A-Z][A-Z0-9_]*$` 的字串、去重；其餘（舊 manifest 沒有這欄、被亂填）一律當沒有。
+ */
+function selfBindingNames(entry) {
+  const rows = entry && entry.requires && entry.requires.self_bindings;
+  if (!Array.isArray(rows)) return [];
+  return [...new Set(rows.filter((n) => typeof n === 'string' && /^[A-Z][A-Z0-9_]*$/.test(n)))];
+}
+
 /** 白名單（必要依賴）＋ manifest 宣告（選配依賴）合起來的 spec；兩邊都沒有＝null。 */
 function serviceSpecFor(entryName, extraSpec) {
   const base = SERVICE_BINDINGS[entryName] || null;
@@ -3802,6 +3812,17 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
       bindings.push({ type: 'service', name, service });
     }
   }
+  // inkstone/Arcrun#543：引擎「自己綁自己」的 service binding（SELF）。
+  // manifest 的 `requires.self_bindings`（Arcrun build-worker-artifacts.mjs 吐）列出 binding 名；目標一律是這顆 worker 自己。
+  // 為什麼不能放進 requires.services／reorderForServiceBindings：自己綁自己，目標在「第一次安裝」時還不存在，
+  // 一綁就整顆部署失敗。所以只在「這顆 worker 已經在帳號裡」時才補（第一次安裝不綁，下一次更新就有）；
+  // 讀不到、不存在、名字不合法一律安靜不綁——引擎沒有 SELF 會退回同 isolate 的背景工作（行為與舊版相同），不擋安裝。
+  const selfNames = selfBindingNames(entry);
+  if (selfNames.length && !bindings.some((b) => selfNames.includes(b.name))) {
+    let existing = false;
+    try { existing = (await readScriptPlainVars(token, accountId, entry.name)).deployed === true; } catch (_) { existing = false; }
+    if (existing) for (const name of selfNames) bindings.push({ type: 'service', name, service: entry.name });
+  }
   // kbdb 語意搜尋：binding 存在即開關（kbdb runtime 契約，無需 env var）
   // index 有建才注入 VECTORIZE；AI binding 若 manifest 未聲明則補上
   const vectorizeIndex = resolvedFor('vectorize', 'VECTORIZE') || resources.vectorizeIndexName;
@@ -4252,7 +4273,7 @@ async function seedSkillsTo(cypherBase, ns, kbdbToken) {
 // 具名匯出僅供離線測試用（CF Worker runtime 只認 default.fetch，多這幾個無副作用）。
 export {
   installPage, INSTALL_SCRIPT,
-  fetchBundleManifest, deployBundledWorker, pickArtifactsNamespace, extraArtifactsNsBindings, placementRegionForD1, ensureD1ReadReplication, bundleBase, landingBase, mailRelayBase,
+  selfBindingNames, fetchBundleManifest, deployBundledWorker, pickArtifactsNamespace, extraArtifactsNsBindings, placementRegionForD1, ensureD1ReadReplication, bundleBase, landingBase, mailRelayBase,
   slugFromEmail, verifyInviteCode, MIGRATION_SQL,
   // arcrun-rag#215 c11101：分批容錯的邏輯抽成獨立函式，測試直接注入假 runSql
   // 證明「重跑只打幾次 HTTP」，不必繞整個 runInstall／真 Cloudflare。

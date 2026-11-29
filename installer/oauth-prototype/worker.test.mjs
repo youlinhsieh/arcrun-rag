@@ -26,6 +26,7 @@ import worker, {
   deployBundledWorker, pickArtifactsNamespace, extraArtifactsNsBindings, placementRegionForD1, ensureD1ReadReplication, landingBase, resolveInstanceTenant, rememberTenant,
   SERVICE_BINDINGS,
   reorderForServiceBindings,
+  selfBindingNames,
   // inkstone/arcrun-rag#212：cron trigger（script API 不吃 wrangler.toml 的 [triggers]）
   CRON_TRIGGERS,
   cronsForEntry,
@@ -6083,6 +6084,63 @@ test('#536：manifest 沒宣告 services 的引擎（舊 manifest）行為與以
   const out = reorderForServiceBindings({ core: [old, { name: 'arcrun-kbdb' }] }).core;
   assert.equal(out[0].name, 'arcrun-cypher-executor');
   assert.equal(out[0].service_bindings, undefined);
+});
+
+// ─── inkstone/Arcrun#543：引擎自綁 SELF（manifest requires.self_bindings），worker 已存在才補綁 ───
+async function deployCypherWithSelf543(settingsReply, requiresExtra = { self_bindings: ['SELF'] }) {
+  let meta = null;
+  let settingsGets = 0;
+  installFetch(async (url, init) => {
+    const method = (init.method || 'GET').toUpperCase();
+    if (method === 'GET' && /\/workers\/scripts\/arcrun-cypher-executor\/settings$/.test(url)) {
+      settingsGets++;
+      return settingsReply();
+    }
+    if (method === 'PUT' && /\/workers\/scripts\/[^/]+$/.test(url)) {
+      meta = JSON.parse(await init.body.get('metadata').text());
+      return cfOk({});
+    }
+    if (method === 'POST' && url.endsWith('/subdomain')) return cfOk({});
+    if (url.startsWith(BASE)) return new Response('export default {}', { status: 200 });
+    throw new Error('未預期的 URL：' + url);
+  });
+  try {
+    const entry = { ...cypherEntry536, requires: { kv: [], d1: [], ai: false, vars: {}, ...requiresExtra }, stripped_services: [] };
+    delete entry.service_bindings;
+    await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct', entry, { kv: {}, d1Id: 'db-1' }, mcpInject);
+    return { meta, settingsGets };
+  } finally {
+    restoreFetch();
+  }
+}
+
+test('#543：worker 已在帳號裡 ⇒ 補綁 SELF（service＝自己），更新後 bindings 讀得回', async () => {
+  const { meta, settingsGets } = await deployCypherWithSelf543(() => cfOk({ bindings: [] }));
+  assert.equal(settingsGets, 2, '引擎部署本來就讀一次 settings（placement），多出來的一次是 SELF 的存在檢查');
+  assert.deepEqual(servicesOf(meta), { SELF: 'arcrun-cypher-executor' });
+});
+
+test('#543：第一次安裝（settings 404）⇒ 不綁 SELF（自己還不存在，綁了整顆部署失敗）', async () => {
+  const { meta } = await deployCypherWithSelf543(() => new Response('{"success":false,"errors":[{"code":10007,"message":"not found"}]}', { status: 404 }));
+  assert.deepEqual(servicesOf(meta), {});
+});
+
+test('#543：讀不到 settings（500）⇒ 安靜不綁，安裝照走', async () => {
+  const { meta } = await deployCypherWithSelf543(() => new Response('{"success":false,"errors":[{"code":1,"message":"boom"}]}', { status: 500 }));
+  assert.deepEqual(servicesOf(meta), {});
+});
+
+test('#543：舊 manifest 沒有 self_bindings ⇒ 不多打 settings、不綁（行為與舊版相同）', async () => {
+  const { meta, settingsGets } = await deployCypherWithSelf543(() => cfOk({ bindings: [] }), {});
+  assert.equal(settingsGets, 1, '只剩引擎原本就有的那一次（placement），沒有多打存在檢查');
+  assert.deepEqual(servicesOf(meta), {});
+});
+
+test('#543 selfBindingNames：只收合法大寫 binding 名、去重，其餘當沒有', () => {
+  assert.deepEqual(selfBindingNames({ requires: { self_bindings: ['SELF', 'SELF', 'bad-name', 7, '', 'SELF_2'] } }), ['SELF', 'SELF_2']);
+  assert.deepEqual(selfBindingNames({ requires: { self_bindings: 'SELF' } }), []);
+  assert.deepEqual(selfBindingNames({ requires: {} }), []);
+  assert.deepEqual(selfBindingNames(null), []);
 });
 
 // inkstone/Arcrun#536 第五輪：D1 讀取副本只在沒開時才開、失敗不擋
