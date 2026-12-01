@@ -53,11 +53,6 @@ type AccountConfig struct {
 	// `POST /portal/daemon/config` 回的 `config.kbdb_key`；舊版精靈連的帳號沒有這欄
 	// （相容期內只帶租戶名照通，重新連線一次就補上）。見 cypherauth.go。
 	KbdbKey      string            `json:"kbdb_key,omitempty"`
-	// PortalSession／PortalSessionExp＝App 連線時存的 portal 登入憑證（arcrun-rag#137，session token 不是密碼）。
-	// cypher 直接接受它當 Bearer（Arcrun#399 c1794481882638068）。App 是唯一寫入者；
-	// 這裡鏡像只為了 collector 回寫 config 時不把它抹掉。
-	PortalSession    string `json:"portal_session,omitempty"`
-	PortalSessionExp int64  `json:"portal_session_exp,omitempty"`
 	WatchFolders []string          `json:"watch_folders,omitempty"` // 此帳號看守的資料夾（多根）
 	Libraries    map[string]string `json:"libraries,omitempty"`     // 資料夾→庫對映（t52）
 	// RetiringFolders＝使用者已經按下「移除並收回雲端資料」、但雲端還沒撤乾淨的資料夾
@@ -616,6 +611,12 @@ func (c *DirectConfig) postJSONAs(step callStep, url string, body any, retry boo
 		//    而那串原文會帶著上游寫死的「修復: 編輯 credentials.yaml…」一起印到使用者畫面上
 		//    ——一句叫他去修一個沒壞的東西的指示。認得出來就換成人話（見 triggeroutcome.go）；
 		//    認不出來才保留原本的技術字串（額度／401 那些路徑另有判準在讀它）。
+		if msg := memberACLSentence(resp.StatusCode, string(full)); msg != "" { // #390：庫歸屬／權限擋下
+			return resp.StatusCode, string(snippet), &triggerFailure{
+				sentence: msg,
+				raw:      fmt.Sprintf("HTTP %d：%s", resp.StatusCode, strings.TrimSpace(string(snippet))),
+			}
+		}
 		if msg := triggerRejectedSentence(string(full), c.credentialDirectoryProbe()); msg != "" {
 			return resp.StatusCode, string(snippet), &triggerFailure{
 				sentence: msg,
@@ -2588,8 +2589,19 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				var status int
 				var perr error
 				slices := planCardSlices(string(cardData), cardIdx, pageName, cloudHasSlicedNotes(cfg.CloudVersion))
+				if cfg.ForceSync {
+					m.ClearSentSlices(ev.Path) // #399：人按了「立刻同步」＝全部重來
+				}
 				for si, sl := range slices {
 					body := sl.body(cardBody)
+					// #399：上一輪已確定送達的後面幾段不再重寫（第一段永遠送，它是提交標記）。
+					memoKey := ""
+					if len(slices) > 1 && !sliceMemoDisabled {
+						memoKey = sliceMemoKey(cardBody, sl)
+						if m.SliceSent(ev.Path, memoKey, sl.Offset, now) {
+							continue
+						}
+					}
 					stateMu.Unlock() // #297：同上，等雲端時不握鎖
 					status, _, perr = cfg.postJSONAs(stepIngestCard.on(ev.Path), cfg.triggerURL(cfg.CardIngestWF), body,
 						ownFailPost)
@@ -2599,6 +2611,9 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 						// 它是不是那個「每次都超時」的段，只有帳本上寫出來才分辨得開。
 						perr = sliceTagged(perr, si+1, len(slices), sl)
 						break
+					}
+					if memoKey != "" && sl.Offset > 0 {
+						m.MarkSliceSent(ev.Path, memoKey, now) // #399：這一段確定送達了，下一輪不用再寫
 					}
 				}
 				res.HTTPStatus = status
@@ -3023,6 +3038,8 @@ func runDirect(args []string) int {
 	if *strict {
 		cfg.LintStrict = true // CLI 旗標覆蓋 config
 	}
+	// #402：舊的整台租戶金鑰（管理員、#390 之前的同仁）背景換成綁本人的 dk1，用戶不用重新連線。
+	UpgradeLegacyKeys(cfg, *configPath)
 	// #201：每一次被算進斷路器的失敗，當下就印一行帶時間的紀錄進 collector.log。
 	routeFailureLog = announceRouteFailure
 

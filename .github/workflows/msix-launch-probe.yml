@@ -1,16 +1,18 @@
 name: msix-launch-probe
-# inkstone/arcrun-rag#387：Store 審核「啟動即當」——第五輪：驗 0.18.125（首次啟動就留 app.log）。
-# 在 Windows 上從原始碼編 0.18.125、用送審那顆的 manifest（Identity 不進 repo，取自 a-submitted-0.18.120.msix）
-# 重打 msix，側載後走 probe.ps1（三種開法＋首次啟動紀錄檢查）與 round2.ps1（WACK＋Defender）。
-# 只在這條分支推送／手動時跑，不碰其他 repo、不 fan-out、沒有排程。
+# inkstone/arcrun-rag#387：第六輪——驗證移除 broadFileSystemAccess 後的 0.18.126 Store MSIX：
+#   1. 從本 repo 的 collector/cmd/arcrun-app/build-msix.sh 抽出 AppxManifest.xml 範本打包（0 筆 broadFileSystemAccess、Version=0.18.126.0）
+#   2. 側載安裝、從 shell:AppsFolder 啟動 45 秒 ALIVE、視窗標題 Arcrun、app.log 5 項 PASS
+#   3. 桌面 %USERPROFILE%\Desktop\store_review_demo 讀檔、寫入隱藏 .wiki（FILE_ATTRIBUTE_HIDDEN）、透過 Secret 連 youlin stage 同步並雲端回讀驗證
+#   4. WACK（appcert.exe）＋ Defender（MpCmdRun.exe）全 PASS，上傳未簽章 Arcrun-0.18.126-store.msix
+# 只在這條分支推送／手動觸發時跑，沒有排程、不碰其他 repo、不 fan-out。
 on:
   workflow_dispatch:
   push:
-    branches: [claude/project-thread-muh91u]
+    branches: [msix-probe/387-desktop-wiki]
     paths: ['ci/msix-probe/**', '.github/workflows/msix-launch-probe.yml', 'collector/cmd/arcrun-app/**']
 env:
-  APP_VERSION: '0.18.125'
-  # Windows 的 Python 預設用 cp1252 讀檔，CHANGELOG 是 UTF-8 ⇒ 第五輪 run 45341373211 在版本檢查就死掉
+  APP_VERSION: '0.18.126'
+  # Windows 的 Python 預設用 cp1252 讀檔，CHANGELOG 是 UTF-8
   PYTHONUTF8: '1'
 jobs:
   probe:
@@ -27,68 +29,135 @@ jobs:
           node-version: '22'
       - name: Install wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
-      - name: Check version matches source
-        shell: bash
-        run: |
-          v="$(python3 collector/cmd/arcrun-app/daemon-version.py)"
-          echo "daemon-version.py => $v"
-          test "$v" = "$APP_VERSION"
-      - name: Unit tests (first-run app.log)
+      - name: Frontend build & Go unit tests (manifest + bootlog)
         shell: pwsh
         working-directory: collector/cmd/arcrun-app
         run: |
-          cd frontend; npm ci --silent; npm run build; cd ..
-          go test -run 'TestAppLog|TestLogBoot|TestIncludeFolder' .
-      - name: Build exe
+          Push-Location frontend
+          npm ci --silent
+          npm run build
+          Pop-Location
+          go test -v -run 'TestMSIXManifestCapabilitiesMinimal|TestAppLog|TestLogBoot|TestIncludeFolder' .
+      - name: Build 0.18.126 Windows exe
         shell: pwsh
         working-directory: collector/cmd/arcrun-app
         run: |
           $bt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-          $ld = "-X main.version=$env:APP_VERSION -X main.buildTime=$bt -X arcrun-rag/collector.version=$env:APP_VERSION -X arcrun-rag/collector.buildTime=$bt"
-          wails build -platform windows/amd64 -clean -ldflags "$ld"
-          if (-not (Test-Path build/bin/arcrun-app.exe)) { throw 'build failed' }
+          Copy-Item wails.json wails.json.bak
+          try {
+            $cfg = Get-Content wails.json -Raw | ConvertFrom-Json
+            if (-not $cfg.info) { $cfg | Add-Member -NotePropertyName info -NotePropertyValue (@{}) }
+            $cfg.info.productVersion = $env:APP_VERSION
+            $cfg.info.productName = "Arcrun"
+            $cfg | ConvertTo-Json -Depth 10 | Set-Content wails.json -Encoding UTF8
+            $ld = "-X main.version=$env:APP_VERSION -X main.buildTime=$bt -X arcrun-rag/collector.version=$env:APP_VERSION -X arcrun-rag/collector.buildTime=$bt"
+            wails build -platform windows/amd64 -clean -ldflags "$ld"
+          } finally {
+            Move-Item -Force wails.json.bak wails.json
+          }
+          if (-not (Test-Path build/bin/arcrun-app.exe)) { throw 'wails build failed: build/bin/arcrun-app.exe missing' }
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\exe" | Out-Null
-          Copy-Item build/bin/arcrun-app.exe "$env:RUNNER_TEMP\exe\new.exe"
+          Copy-Item build/bin/arcrun-app.exe "$env:RUNNER_TEMP\exe\Arcrun.exe" -Force
           Write-Host "exe sha256 $((Get-FileHash build/bin/arcrun-app.exe).Hash)"
-      - name: Repack msix (same manifest as submitted, version bumped)
+      - name: Pack MSIX from build-msix.sh template and assert capabilities
         shell: pwsh
+        env:
+          MS_STORE_ARCRUN_APP_NAME: ${{ secrets.MS_STORE_ARCRUN_APP_NAME }}
+          MS_STORE_ARCRUN_APP_PUBLISHER: ${{ secrets.MS_STORE_ARCRUN_APP_PUBLISHER }}
+          MS_STORE_ARCRUN_APP_PUBLISHER_DISPLAY_NAME: ${{ secrets.MS_STORE_ARCRUN_APP_PUBLISHER_DISPLAY_NAME }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $idName = $env:MS_STORE_ARCRUN_APP_NAME
+          $idPub  = $env:MS_STORE_ARCRUN_APP_PUBLISHER
+          $idDisp = $env:MS_STORE_ARCRUN_APP_PUBLISHER_DISPLAY_NAME
+          if ($idName -and $idPub -and $idDisp) {
+            Write-Host "::add-mask::$idName"
+            Write-Host "::add-mask::$idPub"
+            Write-Host "::add-mask::$idDisp"
+            Write-Host "Using Store Identity from repository Secrets"
+          } else {
+            Write-Host "Store Identity Secrets not set; using safe test identity for Windows sideload probe"
+            $idName = 'Test.Arcrun'
+            $idPub  = 'CN=ArcrunProbeTest'
+            $idDisp = 'ArcrunProbeTest'
+          }
+
+          $scriptText = Get-Content 'collector/cmd/arcrun-app/build-msix.sh' -Raw -Encoding UTF8
+          $m = [regex]::Match($scriptText, '(?s)cat > "\$OUT/root/AppxManifest\.xml" <<EOF\r?\n(.*?)\r?\nEOF')
+          if (-not $m.Success) { throw 'Cannot extract AppxManifest.xml heredoc from build-msix.sh' }
+          $manifest = $m.Groups[1].Value
+          $msixVer = "$($env:APP_VERSION).0"
+          $manifest = $manifest.Replace('$IDENTITY_NAME', $idName).Replace('$PUBLISHER_DISPLAY', $idDisp).Replace('$PUBLISHER', $idPub).Replace('$MSIX_VERSION', $msixVer)
+
+          if ($manifest -match 'broadFileSystemAccess') { throw 'FATAL: broadFileSystemAccess still present in AppxManifest.xml' }
+          if ($manifest -notmatch [regex]::Escape("Version=`"$msixVer`"")) { throw "FATAL: Version=`"$msixVer`" missing" }
+          if ($manifest -notmatch '<rescap:Capability Name="runFullTrust" />') { throw 'FATAL: runFullTrust missing' }
+          if ($manifest -notmatch '<Capability Name="internetClient" />') { throw 'FATAL: internetClient missing' }
+
+          $d = "$env:RUNNER_TEMP\pack"
+          Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$d\Assets" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\exe\Arcrun.exe" "$d\Arcrun.exe" -Force
+          Copy-Item 'collector/cmd/arcrun-app/assets/store/*.png' "$d\Assets\" -Force
+          [IO.File]::WriteAllText("$d\AppxManifest.xml", $manifest, (New-Object Text.UTF8Encoding($false)))
+
           $makeappx = (Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe' | Sort-Object FullName -Descending | Select-Object -First 1).FullName
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $d = "$env:RUNNER_TEMP\pack"; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
-          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path ci/msix-probe/a-submitted-0.18.120.msix), $d)
-          Remove-Item "$d\AppxBlockMap.xml" -Force -ErrorAction SilentlyContinue
-          Remove-Item -LiteralPath "$d\[Content_Types].xml" -Force -ErrorAction SilentlyContinue
-          Copy-Item "$env:RUNNER_TEMP\exe\new.exe" "$d\Arcrun.exe" -Force
-          $m = Get-Content "$d\AppxManifest.xml" -Raw
-          $m = $m -replace 'Version="0\.18\.120\.0"', "Version=`"$env:APP_VERSION.0`""
-          Set-Content "$d\AppxManifest.xml" $m -NoNewline
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\store" | Out-Null
-          $out = "$env:RUNNER_TEMP\store\Arcrun-$env:APP_VERSION-store.msix"
+          $out = "$env:RUNNER_TEMP\store\Arcrun-$($env:APP_VERSION)-store.msix"
           & $makeappx pack /o /d $d /p $out
-          if (-not (Test-Path $out)) { throw 'makeappx failed' }
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $out)) { throw 'makeappx pack failed' }
+
+          # Re-read AppxManifest.xml from packed MSIX to prove what is actually inside
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead($out)
+          try {
+            $entry = $zip.GetEntry('AppxManifest.xml')
+            $sr = New-Object IO.StreamReader($entry.Open())
+            $packedXml = $sr.ReadToEnd()
+            $sr.Close()
+          } finally {
+            $zip.Dispose()
+          }
+          if ($packedXml -match 'broadFileSystemAccess') { throw 'FATAL: packed MSIX contains broadFileSystemAccess' }
+          $capMatches = [regex]::Matches($packedXml, '<(?:[a-zA-Z0-9_-]+:)?Capability\s+Name="([^"]+)"\s*/>')
+          $caps = @($capMatches | ForEach-Object { $_.Groups[1].Value })
+          Write-Host "Packed MSIX capabilities ($($caps.Count)): $($caps -join ', ')"
+          if ($caps.Count -ne 2 -or ($caps -notcontains 'runFullTrust') -or ($caps -notcontains 'internetClient')) {
+            throw "FATAL: unexpected capabilities: $($caps -join ', ')"
+          }
           Write-Host "MSIX $out"
           Write-Host "MSIX sha256 $((Get-FileHash $out).Hash)"
           Write-Host "MSIX size $((Get-Item $out).Length)"
-          Select-String -Path "$d\AppxManifest.xml" -Pattern '<Identity' | ForEach-Object { Write-Host ($_.Line -replace 'Name="[^"]*"','Name="…"' -replace 'Publisher="[^"]*"','Publisher="…"') }
-          Copy-Item $out "ci\msix-probe\new-$env:APP_VERSION.msix"
       - name: Enable sideloading
         shell: pwsh
         run: |
           reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /t REG_DWORD /f /v "AllowDevelopmentWithoutDevLicense" /d "1"
           reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /t REG_DWORD /f /v "AllowAllTrustedApps" /d "1"
-      - name: Probe new msix (fresh machine => first launch)
+      - name: Probe 1 - Sideload launch + 45s ALIVE + first-run app.log
         shell: pwsh
         run: |
-          $m = Get-Item "ci/msix-probe/new-$env:APP_VERSION.msix"
-          Write-Host "===================== PROBE $($m.Name) ====================="
-          & ./ci/msix-probe/probe.ps1 -Msix $m.FullName -Out "$env:RUNNER_TEMP\out\probe" -ExpectVersion $env:APP_VERSION
-          Write-Host "===================== ROUND2 (WACK + Defender) ====================="
-          & ./ci/msix-probe/round2.ps1 -Msix $m.FullName -Out "$env:RUNNER_TEMP\out\r2"
+          $msix = "$env:RUNNER_TEMP\store\Arcrun-$($env:APP_VERSION)-store.msix"
+          & ./ci/msix-probe/probe.ps1 -Msix $msix -Out "$env:RUNNER_TEMP\out\probe" -ExpectVersion $env:APP_VERSION -KeepInstalled
+      - name: Probe 2 - Desktop store_review_demo read + hidden .wiki write + stage sync & cloud readback
+        shell: pwsh
+        env:
+          STAGE_REVIEW_PASSWORD: ${{ secrets.STAGE_REVIEW_PASSWORD }}
+        run: |
+          $msix = "$env:RUNNER_TEMP\store\Arcrun-$($env:APP_VERSION)-store.msix"
+          & ./ci/msix-probe/desktop-sync.ps1 -Msix $msix -Out "$env:RUNNER_TEMP\out\desktop-sync"
+      - name: Probe 3 - WACK + Defender
+        shell: pwsh
+        run: |
+          $msix = "$env:RUNNER_TEMP\store\Arcrun-$($env:APP_VERSION)-store.msix"
+          & ./ci/msix-probe/round2.ps1 -Msix $msix -Out "$env:RUNNER_TEMP\out\r2"
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
           Write-Host "===================== SUMMARY ====================="
-          Get-ChildItem "$env:RUNNER_TEMP\out" -Recurse -Filter result.txt | ForEach-Object { Write-Host "$($_.Directory.Name): $(Get-Content $_.FullName)" }
-          Get-ChildItem "$env:RUNNER_TEMP\out" -Recurse -Filter *.log | ForEach-Object { Select-String -Path $_.FullName -Pattern 'APPLOG|WACK OVERALL|mpcmdrun exit|ALIVE|EXITED' | ForEach-Object { Write-Host $_.Line } }
-          Get-ChildItem "$env:RUNNER_TEMP\out" -Recurse -Filter events-application.txt | ForEach-Object { Write-Host "---- $($_.FullName)"; Get-Content $_.FullName | Select-Object -First 80 }
+          Get-ChildItem "$env:RUNNER_TEMP\out" -Recurse -Filter result.txt -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "$($_.Directory.Name): $(Get-Content $_.FullName)" }
+          Get-ChildItem "$env:RUNNER_TEMP\out" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Select-String -Path $_.FullName -Pattern 'APPLOG-CHECK|DESKTOP-CHECK|WACK OVERALL|mpcmdrun exit|ALIVE|EXITED' | ForEach-Object { Write-Host $_.Line } }
+          Get-ChildItem "$env:RUNNER_TEMP\out" -Recurse -Filter events-application.txt -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "---- $($_.FullName)"; Get-Content $_.FullName | Select-Object -First 80 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

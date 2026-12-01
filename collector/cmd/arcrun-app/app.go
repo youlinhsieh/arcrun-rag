@@ -63,6 +63,10 @@ type accountCfg struct {
 	InstanceName string   `json:"instance_name,omitempty"`
 	Email        string   `json:"email,omitempty"`
 	CypherURL    string   `json:"cypher_url"`
+	// PortalURL＝這個帳號的「網頁（Portal）」網址，只有企業私有雲才會有（網頁與 API 不同埠，例：:8080 與 :8081）。
+	// 雲端帳號靠網址規則換算，不存。App 端獨有的欄位（collector 讀 config 時忽略）。
+	// inkstone/arcrun-rag#389：以前「開啟知識庫網頁」一律用 https://＋API 位址換算，私有雲會開到 https://主機:8081。
+	PortalURL    string   `json:"portal_url,omitempty"`
 	Namespace    string   `json:"namespace"`
 	APIKey       string   `json:"api_key,omitempty"`
 	WatchFolders []string `json:"watch_folders,omitempty"`
@@ -73,20 +77,15 @@ type accountCfg struct {
 	//    凡是 collector 的 AccountConfig 有、而 App 會改到的欄位，兩份必須鏡像。
 	RetiringFolders []string `json:"retiring_folders,omitempty"`
 	Extractor       string   `json:"extractor,omitempty"`
-	// PortalSession／PortalSessionExp＝這台電腦對這個知識庫的 portal 登入憑證
-	// （arcrun-rag#137 App 啟動器用；App 詳情與動作只有 portal session 那條路有，
-	// 見 apps.go 檔頭）。**這是 session token 不是密碼**——密碼仍然零落地。
-	//
-	// 🔴 這兩欄是 App 端獨有的（collector 的 AccountConfig 沒有）：collector 讀 config
-	//    時會忽略不認得的欄位，所以加在這裡是安全的；反過來（collector 有而這裡沒有）
-	//    才是上面那條註解講的、會靜默掉欄位的方向。
 	// KbdbKey＝打雲端的 Bearer 憑證（inkstone/arcrun-rag#334；連線精靈從
 	// `POST /portal/daemon/config` 的 `config.kbdb_key` 取得）。
 	// 🔴 與 collector.AccountConfig.KbdbKey 鏡像：saveCfg 用本 struct 重新序列化 accounts，
 	//    少了這欄＝存一次檔就把憑證抹掉（t108 同款）。
-	KbdbKey          string `json:"kbdb_key,omitempty"`
-	PortalSession    string `json:"portal_session,omitempty"`
-	PortalSessionExp int64  `json:"portal_session_exp,omitempty"`
+	//
+	// 🔴 inkstone/arcrun-rag#402：**這是小幫手唯一的憑證**。同步、問答、App、跨帳號互連全用它
+	//    （雲端 Portal 端點直接認它，Arcrun#580）；以前另外存的 portal_session（7 天過期、要輸入密碼換）
+	//    整條拿掉，舊 config 殘留的欄位讀到就抹掉（scrubLegacyPortalSession）。
+	KbdbKey string `json:"kbdb_key,omitempty"`
 }
 
 type directConfig struct {
@@ -196,12 +195,15 @@ func loadCfg() (*directConfig, error) {
 			t = acc.Namespace
 		}
 		collector.RegisterCypherKey(t, acc.KbdbKey) // #334：App 這條線打雲端也帶 Bearer 憑證
-		collector.RegisterCypherSession(t, acc.PortalSession, acc.PortalSessionExp)
 	}
 	// 🔴 自我修復：舊版存出來的 config 可能少了 collector 的必填欄位。
 	//    只補進記憶體不夠——collector 讀的是**磁碟上那份**，所以要寫回去。
 	// 🔴 inkstone/arcrun-rag#58：同一次回寫順手把舊的明碼 LLM 金鑰抹掉。
 	scrubbed := scrubLegacyLLMKeys(c.raw)
+	if scrubLegacyPortalSession(c.raw) {
+		scrubbed = true
+		appLog("設定檔裡殘留舊的網頁登入票（portal_session），已抹除（小幫手只用同步憑證）")
+	}
 	if scrubbed {
 		appLog("設定檔裡殘留舊的 AI 金鑰欄位，已抹除（萃取改走雲端 AI，本機不再存金鑰）")
 	}
@@ -250,6 +252,27 @@ func scrubLegacyLLMKeys(raw map[string]any) bool {
 	return changed
 }
 
+// scrubLegacyPortalSession（inkstone/arcrun-rag#402）：把舊版存的 portal_session／portal_session_exp
+// 從每個帳號抹掉。小幫手不再有第二把憑證；留著一張到期的登入票沒有用處，只是多一個放在電腦上的 token。
+func scrubLegacyPortalSession(raw map[string]any) bool {
+	changed := false
+	if accs, ok := raw["accounts"].([]any); ok {
+		for _, a := range accs {
+			m, ok := a.(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, k := range []string{"portal_session", "portal_session_exp"} {
+				if _, ok := m[k]; ok {
+					delete(m, k)
+					changed = true
+				}
+			}
+		}
+	}
+	return changed
+}
+
 // fillRequired 補上 collector 的必填欄位，回報有沒有真的補過。
 //
 // 🔴 leo 2026-08-06 兩輪教訓：
@@ -283,6 +306,7 @@ func saveCfg(c *directConfig) error {
 	// 🔴 inkstone/arcrun-rag#58：萃取 AI 一律在雲端，本機不再存任何 LLM 金鑰。
 	// raw 是「原樣保留未宣告欄位」的容器，舊檔裡的明碼會從這裡**回流**——存檔前必須抹掉。
 	scrubLegacyLLMKeys(c.raw)
+	scrubLegacyPortalSession(c.raw)
 	// 🔴 2026-08-06 leo Windows 封測的真兇：`manifest` 是 collector 的**必填欄位**
 	//    （direct.go 的驗證：`if c.Manifest == "" { missing = append(missing, "manifest") }`），
 	//    而這支從來沒寫過它 ⇒ **全新安裝的機器**（config 從零長出來）永遠缺這一欄
@@ -292,7 +316,12 @@ func saveCfg(c *directConfig) error {
 	//    ——**「我這台好好的」正是這個 bug 能活到封測的原因**。
 	fillRequired(c.raw)
 
-	out, err := json.MarshalIndent(c.raw, "", "  ")
+	return writeRawCfg(c.raw)
+}
+
+// writeRawCfg 把 raw map 原樣寫回 config.json（0600）。
+func writeRawCfg(raw map[string]any) error {
+	out, err := json.MarshalIndent(raw, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -342,6 +371,8 @@ type UIFolder struct {
 type UIAccount struct {
 	Name    string     `json:"name"`
 	Host    string     `json:"host"`
+	// PortalURL＝私有雲帳號的網頁網址（雲端帳號空字串，畫面照舊用網址規則換算）。inkstone/arcrun-rag#389
+	PortalURL string `json:"portalUrl,omitempty"`
 	Folders []UIFolder `json:"folders"`
 	// t215（2026-08-08，leo：「在每個知識庫上顯示是否要更新，如果要，加開啓 install 頁的
 	// 連結」）——一個使用者可能連著不只一個知識庫，之前只有小幫手自己的版本會提示更新，
@@ -828,7 +859,7 @@ func (a *App) GetState() UIState {
 	qn := pickQuotaNotice(sync, time.Now())
 	reports := loadStallReports()
 	for i, acc := range cfg.Accounts {
-		ui := UIAccount{Name: accountName(acc), Host: shortHost(acc.CypherURL), Email: acc.Email}
+		ui := UIAccount{Name: accountName(acc), Host: shortHost(acc.CypherURL), Email: acc.Email, PortalURL: acc.PortalURL}
 		var folderP []collector.SyncProgress
 		var folderKnown []bool
 		for _, f := range acc.WatchFolders {
@@ -1230,6 +1261,86 @@ func (a *App) RemoveFolder(accIdx int, path string, takedown, cleanupLocal bool)
 		// 沿用既有的 sync-now 訊號檔，不新發明一套 IPC。
 		_ = a.SyncNow()
 	}
+	return nil
+}
+
+// AccountRemovalPlan＝按「移除這個知識庫」之前，前端要講清楚的事實。
+type AccountRemovalPlan struct {
+	Name     string `json:"name"`
+	Folders  int    `json:"folders"`  // 還在看守的資料夾數
+	Retiring int    `json:"retiring"` // 還在收回中的資料夾數（>0 ⇒ 不准移除）
+	Primary  bool   `json:"primary"`  // 是不是問答用的主帳號（第一個）
+	Next     string `json:"next"`     // 移除後接手當主帳號的名字（沒有＝空字串）
+}
+
+// PlanAccountRemoval 只讀：回答「移除這個知識庫帳號會怎樣」。
+func (a *App) PlanAccountRemoval(accIdx int) (*AccountRemovalPlan, error) {
+	cfg, err := loadCfg()
+	if err != nil {
+		return nil, err
+	}
+	if accIdx < 0 || accIdx >= len(cfg.Accounts) {
+		return nil, fmt.Errorf("找不到這個知識庫帳號")
+	}
+	acc := cfg.Accounts[accIdx]
+	p := &AccountRemovalPlan{
+		Name: accountName(acc), Folders: len(acc.WatchFolders),
+		Retiring: len(acc.RetiringFolders), Primary: accIdx == 0,
+	}
+	if accIdx == 0 && len(cfg.Accounts) > 1 {
+		p.Next = accountName(cfg.Accounts[1])
+	}
+	return p, nil
+}
+
+// RemoveAccount 把一個知識庫帳號從小幫手拿掉（inkstone/arcrun-rag#401）。
+//
+// leo 2026-11-28：「我想讓正式站的小幫手不掛 stage，但我無法從小幫手刪掉它」。
+// 語意＝**只停止這台電腦對它的同步與問答**；那個知識庫裡已整理好的知識一張都不動
+// （要刪請去它的網頁）——所以不排撤除。
+//
+// 三條底線：
+//  1. 🔴 **不重新序列化其他帳號**：直接在 raw 的 accounts 陣列上刪一筆再原樣寫回。
+//     saveCfg 會用 accountCfg 重新序列化整個陣列，struct 沒宣告的欄位（例如 libraries）
+//     就在那次存檔靜默消失（t108 同款），所以這裡刻意不走 saveCfg。
+//  2. 🔴 這個帳號底下還有「收回中」的資料夾 ⇒ 拒絕。收回工作只存在這一筆設定裡，
+//     丟掉它＝雲端那半的撤除永遠不會完成，卻沒有任何人說話。
+//  3. 移除第一個帳號後，原本第二個自然成為第一個（問答取 Accounts[0]，不需另外處理）；
+//     一個都不剩 ⇒ 看守停下、不重啟（collector 沒有帳號會一直 exit 2）。
+func (a *App) RemoveAccount(accIdx int) error {
+	cfg, err := loadCfg()
+	if err != nil {
+		return err
+	}
+	if accIdx < 0 || accIdx >= len(cfg.Accounts) {
+		return fmt.Errorf("找不到這個知識庫帳號")
+	}
+	if n := len(cfg.Accounts[accIdx].RetiringFolders); n > 0 {
+		return fmt.Errorf("這個知識庫還有 %d 個資料夾正在把雲端的資料收回，請等收完再移除", n)
+	}
+	if cfg.raw == nil {
+		cfg.raw = map[string]any{}
+	}
+	if rawAccs, ok := cfg.raw["accounts"].([]any); ok && len(rawAccs) == len(cfg.Accounts) {
+		kept := make([]any, 0, len(rawAccs)-1)
+		kept = append(kept, rawAccs[:accIdx]...)
+		kept = append(kept, rawAccs[accIdx+1:]...)
+		cfg.raw["accounts"] = kept
+	} else {
+		// 讀不到對得上的原始陣列（不該發生）⇒ 退回 struct 版，至少刪對那一筆
+		keep := append(append([]accountCfg{}, cfg.Accounts[:accIdx]...), cfg.Accounts[accIdx+1:]...)
+		b, _ := json.Marshal(keep)
+		var v any
+		_ = json.Unmarshal(b, &v)
+		cfg.raw["accounts"] = v
+	}
+	scrubLegacyLLMKeys(cfg.raw)
+	fillRequired(cfg.raw)
+	if err := writeRawCfg(cfg.raw); err != nil {
+		return err
+	}
+	appLog("已移除知識庫帳號 #%d（%s）", accIdx, accountName(cfg.Accounts[accIdx]))
+	restartWatch() // 沒有帳號時 restartWatch 只停不啟
 	return nil
 }
 

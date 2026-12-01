@@ -11,7 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
+
+	collector "arcrun-rag/collector"
 )
 
 type fakeChat struct {
@@ -84,7 +85,7 @@ func newFakeChat(t *testing.T, session string) *fakeChat {
 }
 
 func sessAcc(name, url, sess string) accountCfg {
-	return accountCfg{InstanceName: name, CypherURL: url, PortalSession: sess, PortalSessionExp: time.Now().Unix() + 3600}
+	return accountCfg{InstanceName: name, CypherURL: url, KbdbKey: sess}
 }
 
 func TestAsk_SingleAccountSendsOneAskAndMapsCards(t *testing.T) {
@@ -130,32 +131,32 @@ func TestAsk_AutoLinksOtherAccountOnceThenNeverAgain(t *testing.T) {
 	}
 }
 
-func TestAsk_AccountWithoutSessionIsFlaggedNotFatal(t *testing.T) {
+func TestAsk_AccountWithoutKeyIsFlaggedNotFatal(t *testing.T) {
 	tempHome(t)
 	a := newFakeChat(t, "sa")
 	b := newFakeChat(t, "sb")
 	cfg := &directConfig{Accounts: []accountCfg{sessAcc("A", a.server.URL, "sa"), {InstanceName: "B", CypherURL: b.server.URL}}}
 	r := askCore(cfg, "問", nil)
 	if r.Error != "" || r.Answer == "" {
-		t.Fatalf("沒 session 的帳號不該讓整個失敗: %+v", r)
+		t.Fatalf("沒憑證的帳號不該讓整個失敗: %+v", r)
 	}
 	var found bool
 	for _, x := range r.Accounts {
-		if x.AccIdx == 1 && x.Reason == "needs_login" && !x.OK && strings.Contains(x.Detail, "B") {
+		if x.AccIdx == 1 && x.Reason == "needs_reconnect" && !x.OK && strings.Contains(x.Detail, "B") {
 			found = true
 		}
 	}
 	if !found || b.issues != 0 {
-		t.Fatalf("要標出 B 需要登入: %+v issues=%d", r.Accounts, b.issues)
+		t.Fatalf("要標出 B 需要重新連線: %+v issues=%d", r.Accounts, b.issues)
 	}
 }
 
-func TestAsk_PrimaryWithoutSessionAsksForLogin(t *testing.T) {
+func TestAsk_PrimaryWithoutKeyAsksToReconnect(t *testing.T) {
 	tempHome(t)
 	a := newFakeChat(t, "sa")
 	cfg := &directConfig{Accounts: []accountCfg{{InstanceName: "A", CypherURL: a.server.URL}}}
 	r := askCore(cfg, "問", nil)
-	if !r.NeedsLogin || r.Error == "" || a.asks != 0 {
+	if !r.NeedsReconnect || !strings.Contains(r.Error, "重新連線") || strings.Contains(r.Error, "密碼") || a.asks != 0 {
 		t.Fatalf("%+v asks=%d", r, a.asks)
 	}
 }
@@ -177,5 +178,87 @@ func TestAsk_EmptyQuestionAndNoAccount(t *testing.T) {
 	}
 	if r := askCore(&directConfig{}, "x", nil); r.Error == "" {
 		t.Fatal("沒帳號要有提示")
+	}
+}
+
+// 驗收 1（#402）：主帳號 config 裡只有 kbdb_key、沒有 portal_session，問答與跨帳號互連照常；
+// 帶出去的 Bearer 就是那把 kbdb_key，沒有任何密碼框。
+func TestAsk_OnlySyncKeyIsEnough(t *testing.T) {
+	tempHome(t)
+	a := newFakeChat(t, "dk1.a")
+	b := newFakeChat(t, "dk1.b")
+	cfg := &directConfig{Accounts: []accountCfg{
+		{InstanceName: "A", CypherURL: a.server.URL, KbdbKey: "dk1.a"},
+		{InstanceName: "B", CypherURL: b.server.URL, KbdbKey: "dk1.b"}}}
+	r := askCore(cfg, "問", nil)
+	if r.Error != "" || r.NeedsReconnect || r.Answer == "" || a.asks != 1 || b.issues != 1 || a.saves != 1 {
+		t.Fatalf("只有 kbdb_key 問答與互連該照常：%+v asks=%d issues=%d saves=%d", r, a.asks, b.issues, a.saves)
+	}
+}
+
+// 驗收 2（#402）：雲端說這把憑證失效（401）⇒「需要重新連線」，不是「email 或密碼錯誤」／登入已過期。
+func TestAsk_RejectedKeySaysReconnectNotPassword(t *testing.T) {
+	tempHome(t)
+	a := newFakeChat(t, "dk1.new")
+	cfg := &directConfig{Accounts: []accountCfg{{InstanceName: "A", CypherURL: a.server.URL, KbdbKey: "dk1.revoked"}}}
+	r := askCore(cfg, "問", nil)
+	if !r.NeedsReconnect || !strings.Contains(r.Error, "重新連線") {
+		t.Fatalf("該請重新連線：%+v", r)
+	}
+	for _, bad := range []string{"密碼", "過期", "email"} {
+		if strings.Contains(r.Error, bad) {
+			t.Fatalf("不該提 %q：%s", bad, r.Error)
+		}
+	}
+}
+
+// 在假雲端前面掛一支 /portal/daemon/key（舊租戶金鑰換 dk1，#402；形狀見 collector.ExchangeLegacyKey）。
+func withKeyExchange(f *fakeChat, status int, body string) {
+	collector.ForgetKeyExchangeSupport() // 測試伺服器的埠會被重用，別讓前一個測試記下的「沒有端點」擋住這個
+	inner := f.server.Config.Handler
+	f.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/portal/daemon/key" {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		inner.ServeHTTP(w, r)
+	})
+}
+
+// 驗收（#402 補充）：舊租戶金鑰 → 背景換 dk1，問答照常、零個重新連線鈕、新憑證存回 config。
+func TestAsk_LegacyTenantKeyIsExchangedSilently(t *testing.T) {
+	tempHome(t)
+	a := newFakeChat(t, "dk1.new.sig")
+	withKeyExchange(a, 200, `{"kbdb_key":"dk1.new.sig","scope":"tenant"}`)
+	acc := accountCfg{InstanceName: "A", Email: "leo@x.io", CypherURL: a.server.URL, Namespace: "ns", KbdbKey: "LEGACY-TENANT-KEY"}
+	if err := saveCfg(&directConfig{Accounts: []accountCfg{acc}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := loadCfg()
+	r := askCore(cfg, "問", nil)
+	if r.NeedsReconnect || r.Error != "" || r.Answer == "" || a.asks != 1 {
+		t.Fatalf("該背景換好並照常問答：%+v asks=%d", r, a.asks)
+	}
+	if c, _ := loadCfg(); c.Accounts[0].KbdbKey != "dk1.new.sig" {
+		t.Fatalf("換到的 dk1 要存回 config：%q", c.Accounts[0].KbdbKey)
+	}
+}
+
+// 帳號停用（account_inactive）才是唯一請重新連線的情況；暫時換不到不准叫人重連。
+func TestAsk_InactiveAsksReconnect_TransientDoesNot(t *testing.T) {
+	tempHome(t)
+	a := newFakeChat(t, "dk1.new.sig")
+	withKeyExchange(a, 401, `{"code":"reconnect_required","reason":"account_inactive"}`)
+	cfg := &directConfig{Accounts: []accountCfg{{InstanceName: "A", Email: "leo@x.io", CypherURL: a.server.URL, Namespace: "ns", KbdbKey: "LEGACY"}}}
+	if r := askCore(cfg, "問", nil); !r.NeedsReconnect || a.asks != 0 {
+		t.Fatalf("停用該請重新連線：%+v", r)
+	}
+	b := newFakeChat(t, "dk1.new.sig")
+	withKeyExchange(b, 503, `{"code":"auth_store_propagating"}`)
+	cfg = &directConfig{Accounts: []accountCfg{{InstanceName: "B", Email: "leo@x.io", CypherURL: b.server.URL, Namespace: "ns", KbdbKey: "LEGACY"}}}
+	r := askCore(cfg, "問", nil)
+	if r.NeedsReconnect || r.Error == "" || strings.Contains(r.Error, "重新連線一次") || b.asks != 0 {
+		t.Fatalf("暫時錯誤不准叫人重連，也不該去打 Portal：%+v", r)
 	}
 }
