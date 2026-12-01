@@ -7,11 +7,27 @@ package main
 // 本測試檔屬 *_test.go，不進 daemon-version.py 的源碼指紋。
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
 )
+
+var (
+	msixManifestHeredocRe = regexp.MustCompile(`(?s)cat > "\$OUT/root/AppxManifest\.xml" <<EOF\r?\n(.*?)\r?\nEOF`)
+	msixCapabilitiesRe    = regexp.MustCompile(`(?s)<Capabilities>(.*?)</Capabilities>`)
+	msixCapabilityDeclRe  = regexp.MustCompile(`<((?:[a-zA-Z0-9_-]+:)?Capability)\s+Name="([^"]+)"\s*/>`)
+)
+
+func extractMSIXManifestFromScript(raw []byte) (string, error) {
+	normalized := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	m := msixManifestHeredocRe.FindStringSubmatch(normalized)
+	if m == nil {
+		return "", fmt.Errorf("build-msix.sh 找不到 AppxManifest.xml heredoc 區塊")
+	}
+	return m[1], nil
+}
 
 func extractMSIXManifestTemplate(t *testing.T) string {
 	t.Helper()
@@ -19,16 +35,15 @@ func extractMSIXManifestTemplate(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("讀不到 build-msix.sh：%v", err)
 	}
-	re := regexp.MustCompile(`(?s)cat > "\$OUT/root/AppxManifest\.xml" <<EOF\n(.*?)\nEOF`)
-	m := re.FindSubmatch(raw)
-	if m == nil {
-		t.Fatalf("build-msix.sh 找不到 AppxManifest.xml heredoc 區塊")
+	manifest, err := extractMSIXManifestFromScript(raw)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return string(m[1])
+	return manifest
 }
 
-func TestMSIXManifestCapabilitiesMinimal(t *testing.T) {
-	manifest := extractMSIXManifestTemplate(t)
+func verifyMSIXManifestCapabilities(t *testing.T, manifest string) {
+	t.Helper()
 
 	if strings.Contains(manifest, "broadFileSystemAccess") {
 		t.Errorf("AppxManifest.xml 不可再宣告冗餘的受限能力 broadFileSystemAccess（inkstone/arcrun-rag#387）")
@@ -37,14 +52,12 @@ func TestMSIXManifestCapabilitiesMinimal(t *testing.T) {
 		t.Errorf("AppxManifest.xml 缺少 Windows.FullTrustApplication EntryPoint")
 	}
 
-	capRe := regexp.MustCompile(`(?s)<Capabilities>(.*?)</Capabilities>`)
-	capBlock := capRe.FindSubmatch([]byte(manifest))
+	capBlock := msixCapabilitiesRe.FindSubmatch([]byte(manifest))
 	if capBlock == nil {
 		t.Fatalf("AppxManifest.xml 缺少 <Capabilities> 區塊")
 	}
 
-	declRe := regexp.MustCompile(`<((?:[a-zA-Z0-9_-]+:)?Capability)\s+Name="([^"]+)"\s*/>`)
-	matches := declRe.FindAllSubmatch(capBlock[1], -1)
+	matches := msixCapabilityDeclRe.FindAllSubmatch(capBlock[1], -1)
 
 	got := map[string]string{}
 	for _, m := range matches {
@@ -64,4 +77,25 @@ func TestMSIXManifestCapabilitiesMinimal(t *testing.T) {
 			t.Errorf("Capability %q 不符：got tag=%q, want tag=%q", name, got[name], tag)
 		}
 	}
+}
+
+func TestMSIXManifestCapabilitiesMinimal(t *testing.T) {
+	manifest := extractMSIXManifestTemplate(t)
+	verifyMSIXManifestCapabilities(t, manifest)
+}
+
+func TestMSIXManifestCapabilitiesMinimal_CRLF(t *testing.T) {
+	raw, err := os.ReadFile("build-msix.sh")
+	if err != nil {
+		t.Fatalf("讀不到 build-msix.sh：%v", err)
+	}
+	crlf := strings.ReplaceAll(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n", "\r\n")
+	if !strings.Contains(crlf, "\r\n") {
+		t.Fatalf("測試輸入必須包含 CRLF")
+	}
+	manifest, err := extractMSIXManifestFromScript([]byte(crlf))
+	if err != nil {
+		t.Fatalf("CRLF 輸入解析失敗：%v", err)
+	}
+	verifyMSIXManifestCapabilities(t, manifest)
 }
