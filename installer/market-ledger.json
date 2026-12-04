@@ -902,6 +902,76 @@
           "kind": "added"
         }
       ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.04-6f24849",
+      "target": "stage",
+      "at": "2026-12-04T11:50:53.993Z",
+      "ticket": null,
+      "previous": "2026.12.04-0774317",
+      "floor_bundle_version": "1.4.375",
+      "ui_fingerprint": "6f24849880b7b71c5b67b8b3fc8929a6c0210b2f9102c437c770069dbc9ff45f"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.04-e3d38a9",
+      "target": "stage",
+      "at": "2026-12-04T12:14:15.568Z",
+      "ticket": null,
+      "previous": "2026.12.04-6f24849",
+      "floor_bundle_version": "1.4.375",
+      "ui_fingerprint": "e3d38a9e2a85a4c9c2e1c2a4acd113d524a22eb2bfa257eef948d8ad6ccb93b2"
+    },
+    {
+      "version": "2026.12.04-9e815d2",
+      "target": "stage",
+      "at": "2026-12-04T12:14:46.874Z",
+      "ticket": null,
+      "previous": "2026.12.04-c13b10d",
+      "changes": [
+        {
+          "id": "kb_map",
+          "from": "1.0.0",
+          "to": "1.1.0",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.04-0774317",
+      "target": "prod",
+      "at": "2026-12-04T13:03:15.854Z",
+      "ticket": "Arcrun#611",
+      "previous": "2026.11.29-800f010",
+      "floor_bundle_version": "1.4.375",
+      "ui_fingerprint": "0774317735e72f4b25cd61c0abb11dd9d77691b9d643ac4f7c1bae8723a4fa8b"
+    },
+    {
+      "version": "2026.12.04-6c02b4b",
+      "target": "stage",
+      "at": "2026-12-04T13:04:12.958Z",
+      "ticket": null,
+      "previous": "2026.12.04-9e815d2",
+      "changes": [
+        {
+          "id": "kb_map",
+          "from": "1.1.0",
+          "to": "1.1.1",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.04-e3d38a9",
+      "target": "prod",
+      "at": "2026-12-04T13:51:27.597Z",
+      "ticket": "Arcrun#614",
+      "previous": "2026.12.04-0774317",
+      "floor_bundle_version": "1.4.379",
+      "ui_fingerprint": "e3d38a9e2a85a4c9c2e1c2a4acd113d524a22eb2bfa257eef948d8ad6ccb93b2"
     }
   ]
 }
