@@ -67,7 +67,7 @@ CHANNEL=stage ./build-dmg.sh   # → dist-stage/Arcrun-<版本>.dmg（裡面是 
 ## 三、交貨前自己先驗（這三支都在本目錄，跑得很快）
 
 ```sh
-go test ./...                       # 後端（含本次新增的 App 啟動器 12 條）
+go test ./...                       # 後端（含 App 分頁交憑證與釘選清單）
 bash check-cis.sh                   # CIS 合規（色票／lockup／選中態）
 npm --prefix frontend run build && node check-launcher.mjs   # 畫面與互動（需 playwright）
 ```
@@ -86,8 +86,13 @@ macOS 上另外還有 `check-render.sh`（量 lockup 像素與深色模式），
 1. `wails dev`（或直接開打好的 `Arcrun.app`）能不能起來、視窗尺寸對不對。
 2. 系統匣：Mac 是原生 `NSStatusItem`（`tray_darwin.m`）、Windows 是 `energye/systray`；
    點 icon 開窗、右鍵只有「結束 Arcrun」。
-3. **App 啟動器**（本次新增）：打開就落在「App 界面」，九宮格列出的是你連的那個
-   知識庫實際裝了的 App；點一個進去、按一下它的動作，看結果回不回得來。
+3. **App 分頁＝嵌入的 Portal**（inkstone/arcrun-rag#137，方向 A）：打開某個帳號的「App」分頁，
+   要看到那個帳號的 Portal 九宮格（含知識庫、筆記），**不出現登入頁**；
+   在 Portal 裡開知識庫、寫一則筆記、開一個 App；首頁釘選的 App 點下去要開到那個 App；
+   把這個帳號的憑證弄壞後（或 Portal 回不認），畫面要變成「重新連線」。
+   🔴 前提：Portal 那半（inkstone/Arcrun#611）已在該帳號的雲端上線；沒上線時框裡會是一般登入頁。
+   WebView（macOS WKWebView／Windows WebView2）對 iframe 的行為（第三方 cookie／localStorage、
+   彈出視窗）只有真機驗得到。
 4. Windows：WebView2 有沒有裝、SmartScreen 會不會攔、Defender 會不會誤判。
 
 ## 五、平台檔案對照（改東西前先看這張）

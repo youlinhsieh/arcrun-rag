@@ -1,20 +1,19 @@
-// check-launcher.mjs — App 啟動器的**看得見的驗收**（inkstone/arcrun-rag#137）
+// check-launcher.mjs — App 分頁（嵌入 Portal）的**看得見的驗收**（inkstone/arcrun-rag#137）
 //
-// 🔴 leo 2026-08-04：「既然是 Web，你做的時候**無法檢視**？」
-//    ⇒ 這支就是那句話對 App 啟動器的兌現：真的把 frontend/dist 渲染出來、
-//      真的按下去、真的量畫面上有什麼，而不是「看程式碼覺得應該會動」。
+// 🔴 leo 2026-12-04：小幫手自己另養一套 App 畫面＝第二套機制；改成 App 分頁**直接嵌入該帳號的 Portal**，
+//    憑證用 postMessage 交（與 inkstone/Arcrun#611 同一份約定）。這支驗的是小幫手這半：
+//      · 框載入 `<Portal>/portal/?embed=helper#<路由>`，憑證**不進網址**
+//      · 只在「Portal 自己的 origin、現在畫面上那個框」說 embed-ready 時才交 token
+//      · token 被拒（Portal 回 embed-reconnect）／本機沒憑證 → 「重新連線」，沒有密碼框、沒有壞掉的登入頁
+//      · 首頁釘選的 App 點下去 → 框指到 `#/app/<id>`
+//      · 同步／資料夾／用量／設定／版本與更新一項沒少
+//    Portal 那半在這裡是一張照約定寫的假頁（另一個 port ＝另一個 origin）；Portal 上 stage 後要再對真的驗一次。
 //
-// 與旁邊 check-render.sh 的分工：
-//   · check-render.sh  量 CIS 的像素（lockup 接合／深色模式）——只跑得動 macOS 的 Chrome
-//   · 本檔             驗 App 啟動器的**行為**（九宮格／點進去／sandbox 橋／既有頁沒壞）
-//     用 playwright 的 chromium，macOS／Linux／CI 都跑得動
+// 🔴 leo 2026-08-04：「既然是 Web，你做的時候**無法檢視**？」⇒ 真的把 frontend/dist 渲染出來、真的點。
+//    這驗的是**前端這一半**；不等於「在真的桌面 App（Wails WebView）上跑過」，那一格只能在 Mac／Windows 驗。
 //
 // 跑法：`node check-launcher.mjs`（沒裝 playwright 就自己跳過，不擋別人的流程）
 // 產出：截圖在 /tmp/arcrun-launcher-shots/，每一條檢查印一行 ✅／❌
-//
-// ⚠️ 這支驗的是**前端這一半**（畫面、互動、sandbox 邊界）。後端那一半
-//    （真的去問實例、session／API key 兩條路、白名單由實例裁決）在 apps_test.go，
-//    那裡打的是照上游原始碼寫的假實例。**兩邊都綠才算前後端一體。**
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -59,33 +58,44 @@ const srv = http.createServer((req, res) => {
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${srv.address().port}`;
 
-// ── 假後端：形狀逐欄對齊 apps.go 的 UIAppList／UIAppDetail ──
+// ── 假 Portal（另一個 port ＝另一個 origin；照 inkstone/Arcrun#611 的約定）──
+const PORTAL_HTML = `<!doctype html><meta charset="utf-8"><title>fake portal</title>
+<body><div id="route"></div><div id="who">未登入</div>
+<script>
+const embedMode = new URLSearchParams(location.search).get('embed') === 'helper';
+const r = () => { document.getElementById('route').textContent = location.hash; };
+r(); window.addEventListener('hashchange', r);
+window.addEventListener('message', (e) => {
+  if (e.source !== window.parent) return;
+  const m = e.data;
+  if (m && m.type === 'arcrun:embed-token') {
+    if (m.token === 'dk1.good') document.getElementById('who').textContent = '已登入:' + m.token;
+    else parent.postMessage({ type: 'arcrun:embed-reconnect' }, '*');
+  }
+});
+if (embedMode) parent.postMessage({ type: 'arcrun:embed-ready' }, '*');
+<\/script>`;
+const portalHits = [];
+const psrv = http.createServer((req, res) => {
+  portalHits.push(req.url);
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(PORTAL_HTML);
+});
+await new Promise((r) => psrv.listen(0, '127.0.0.1', r));
+const portalOrigin = `http://127.0.0.1:${psrv.address().port}`;
+
+// ── 假後端：形狀逐欄對齊 apps.go 的 UIAppList／UIEmbedToken ──
 //
-// 🔴 這裡**不是**在假裝 Go 那半會怎麼運作（那由 apps_test.go 打真 HTTP 驗）。
+// 🔴 這裡**不是**在假裝 Go 那半會怎麼運作（那由 apps_test.go 驗）。
 //    這裡只回「Go 已經回過來的東西長什麼樣」，讓畫面有東西可畫。
 const mock = (scenario) => `
 const scenario = ${JSON.stringify(scenario)};
-window.__scenario = scenario;
 window.__calls = [];
 const APPS = [
   { id: 'note',   name: '筆記', icon: '🗒️', hasUi: true,  version: '0.1.0' },
   { id: 'weekly', name: '週報', icon: '📊', hasUi: false, version: '0.2.0' },
 ];
-const DETAIL = {
-  note: { id:'note', name:'筆記', icon:'🗒️', version:'0.1.0', hasUi:true,
-    uiHtml: '<h3 id="t">河道</h3><button id="go">寫一則</button><pre id="out"></pre>' +
-      '<scr'+'ipt>document.getElementById("go").onclick=async()=>{' +
-      'const r=await window.arcrunApp.action("notes-create",{text:"嗨"});' +
-      'document.getElementById("out").textContent=JSON.stringify(r);};' +
-      'document.title="app-ui-loaded";' +
-      'window.__peek=(()=>{try{return typeof parent.go}catch(e){return "BLOCKED:"+e.name}})();' +
-      '</scr'+'ipt>',
-    workflows:[{name:'notes-create',description:'寫入一則筆記'}], actions:['notes-create'] },
-  weekly: { id:'weekly', name:'週報', icon:'📊', version:'0.2.0', hasUi:false, uiHtml:'',
-    workflows:[{name:'weekly-report',description:'每週一產週報'}], actions:['weekly-report'] },
-};
 const ACCOUNTS = [{
-  name:'我的知識庫', host:'arcrun-cypher-executor.demo.workers.dev', folders:[{path:'/Users/leo/Notes',accIdx:0}],
+  name:'我的知識庫', host:'arcrun-cypher-executor.demo.workers.dev', portalUrl:${JSON.stringify(portalOrigin)}, folders:[{path:'/Users/leo/Notes',accIdx:0}],
   cloudVerKnown:true, cloudVerStale:false, cloudVerMine:'1.4.42', email:'leo@example.com',
 }];
 window.go = { main: { App: {
@@ -100,21 +110,17 @@ window.go = { main: { App: {
     skipped:null, engineTrouble:false, logFolder:'/Users/leo/.arcrun-rag',
     progress:{total:120,done:117,pending:3,cantSync:0,groups:[]}, quota:null,
   }),
+  GetEmbedToken: async (i) => {
+    window.__calls.push(['GetEmbedToken', i]);
+    if (scenario === 'nokey') return { token:'', needsReconnect:true, error:'「我的知識庫」需要重新連線一次（這台電腦的連線憑證已失效或太舊）' };
+    if (scenario === 'rejected') return { token:'dk1.stale', needsReconnect:false, error:'' };
+    return { token:'dk1.good', needsReconnect:false, error:'' };
+  },
   ListApps: async (i) => {
     window.__calls.push(['ListApps', i]);
     if (scenario === 'listerror') return { accIdx:i, account:'我的知識庫', apps:[], error:'連不上這個知識庫——請確認網路正常' };
     if (scenario === 'noapps')    return { accIdx:i, account:'我的知識庫', apps:[], error:'', source:'portal' };
     return { accIdx:i, account:'我的知識庫', host:'demo', apps:APPS, error:'', source:'portal' };
-  },
-  GetApp: async (i, id) => {
-    window.__calls.push(['GetApp', i, id]);
-    if (scenario === 'needlogin') return { id, name:'筆記', icon:'🗒️', needsReconnect:true, error:'「我的知識庫」需要重新連線一次（這台電腦的連線憑證已失效或太舊）', workflows:[], actions:[] };
-    return DETAIL[id];
-  },
-  RunAppAction: async (i, id, action, payload) => {
-    window.__calls.push(['RunAppAction', i, id, action, payload]);
-    if (action !== 'notes-create' && action !== 'weekly-report') throw new Error('這個動作不在這個 App 的白名單內');
-    return JSON.stringify({ ok:true, result:{ id:'blk_1', echo: JSON.parse(payload||'{}') } });
   },
   SyncNow: async () => {}, PickFolder: async () => '', AddFolder: async () => {}, RemoveFolder: async () => {},
   SetAI: async () => {}, OpenURL: () => { window.__calls.push(['OpenURL']); }, OpenLogFolder: async () => {},
@@ -131,11 +137,12 @@ const check = (cond, m) => (cond ? ok(m) : ng(m));
 fs.mkdirSync(shots, { recursive: true });
 const browser = await chromium.launch();
 
-async function open(scenario, theme = 'light', scheme = undefined) {
+async function open(scenario, theme = 'light', scheme = undefined, pins = null) {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 }, ...(scheme ? { colorScheme: scheme } : {}) });
   const page = await ctx.newPage();
   // theme=null ＝ 模擬「從沒存過設定」的新用戶（#259）
   if (theme) await page.addInitScript(`try{localStorage.setItem('arcrun_app_theme','${theme}')}catch(e){}`);
+  if (pins) await page.addInitScript(`try{localStorage.setItem('arcrun_app_pins',${JSON.stringify(JSON.stringify(pins))})}catch(e){}`);
   await page.addInitScript(mock(scenario));
   const errs = [];
   page.on('pageerror', (e) => errs.push(String(e)));
@@ -151,24 +158,38 @@ async function toApps(page) {
   await page.click('[data-libtab="apps"]');
 }
 
-console.log('━━━ App 啟動器畫面驗收 ━━━');
+console.log('━━━ App 分頁（嵌入 Portal）畫面驗收 ━━━');
 
-// ① 打開就是九宮格，磁磚是真資料（不是寫死的）
+const portalFrame = async (page) => {
+  await page.waitForSelector('#portalFrame', { timeout: 5000 });
+  const h = await page.$('#portalFrame');
+  return { el: h, frame: await h.contentFrame() };
+};
+
+// ① App 分頁＝這個帳號的 Portal，憑證用 postMessage 交、不進網址
 {
   const { ctx, page, errs } = await open('ok');
   await toApps(page);
-  await page.waitForSelector('.appgrid', { timeout: 5000 }).catch(() => {});
-  const tiles = await page.$$eval('.appcell .nm', (n) => n.map((e) => e.textContent.trim()));
-  check(errs.length === 0, `啟動器沒有 JS 例外${errs.length ? '（' + errs[0] + '）' : ''}`);
-  check(await page.$('.appgrid') !== null, '進帳號的 App 分頁就看到九宮格');
-  check(tiles.join('|') === '筆記|週報|加裝 App', `磁磚＝實例回的那兩個 App ＋ 加裝（實際：${tiles.join('|')}）`);
-  check((await page.$eval('.appbar .s', (e) => e.textContent)).trim() === '2', '頁首只放數字：裝了幾個');
-  const calls = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'ListApps').length);
-  check(calls === 1, `只問了實例一次，不是每秒輪詢（實際 ${calls} 次）`);
+  const { el, frame } = await portalFrame(page);
+  await frame.waitForFunction(() => document.getElementById('who').textContent.startsWith('已登入'), null, { timeout: 5000 });
+  check(true, 'App 分頁載入的是該帳號的 Portal，收到憑證後以本人身分運作（不必再登入）');
+  const src = await el.getAttribute('src');
+  check(src === portalOrigin + '/portal/?embed=helper#/', `框載入 <Portal>/portal/?embed=helper#/（實際：${src}）`);
+  check(!/dk1|token/i.test(src), '憑證不在網址裡');
+  const calls = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'GetEmbedToken').length);
+  check(calls === 1, `憑證只交一次（實際 ${calls} 次）`);
   await page.waitForTimeout(2500);
-  const calls2 = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'ListApps').length);
-  check(calls2 === 1, `2.5 秒後仍然只問過一次（實際 ${calls2} 次）— 沒有掛在每秒的 tick 上`);
-  await page.screenshot({ path: `${shots}/01-launcher-light.png` });
+  const calls2 = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'GetEmbedToken' || c[0] === 'ListApps').length);
+  check(calls2 === 1, `2.5 秒後沒有多出請求、框沒被每秒重畫弄得重載（實際 ${calls2}；Portal 被載入 ${portalHits.length} 次）`);
+  check(await page.$('.appgrid') === null && await page.$('[data-pin]') === null, '小幫手自己那套九宮格已拿掉（只有 Portal 一份畫面）');
+  // 沒有 embed-ready 的人不能拿 token：從小幫手自己的視窗假冒
+  const before = calls;
+  await page.evaluate(() => window.postMessage({ type: 'arcrun:embed-ready' }, '*'));
+  await page.waitForTimeout(300);
+  const after = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'GetEmbedToken').length);
+  check(after === before, '不是畫面上那個框送的 embed-ready，一律不理（不交憑證）');
+  check(errs.length === 0, `沒有 JS 例外${errs.length ? '（' + errs[0] + '）' : ''}`);
+  await page.screenshot({ path: `${shots}/01-embed-light.png` });
   await ctx.close();
 }
 
@@ -176,72 +197,93 @@ console.log('━━━ App 啟動器畫面驗收 ━━━');
 {
   const { ctx, page } = await open('ok', 'dark');
   await toApps(page);
-  await page.waitForSelector('.appgrid');
-  await page.screenshot({ path: `${shots}/02-launcher-dark.png` });
+  await portalFrame(page);
+  await page.screenshot({ path: `${shots}/02-embed-dark.png` });
   check(await page.getAttribute('html', 'data-theme') === 'dark', '深色模式渲染得出來');
   await ctx.close();
 }
 
-// ② 點一個「有自帶畫面」的 App → 進 sandbox iframe，且橋真的通
+// ② 憑證失效的兩種路：本機沒憑證／Portal 說這把不認 → 只給「重新連線」，沒有密碼框、沒有壞掉的登入頁
 {
-  const { ctx, page, errs } = await open('ok');
+  const { ctx, page } = await open('nokey');
   await toApps(page);
-  await page.waitForSelector('.appgrid');
-  await page.click('[data-appopen="note"]');
-  await page.waitForSelector('#appFrame', { timeout: 5000 });
-  const frame = await (await page.$('#appFrame')).contentFrame();
-  await frame.waitForSelector('#go', { timeout: 5000 });
-  check(true, '點「筆記」進得去，App 自帶畫面渲染出來');
-  // 🔴 sandbox 邊界：iframe 裡的 script 不准碰得到 parent 的 window.go
-  //    （那上面掛著 RemoveFolder(takedown)／SetAI／Connect）
-  const peek = await frame.evaluate(() => window.__peek);
-  check(typeof peek === 'string' && peek.startsWith('BLOCKED'), `iframe 碰不到 parent 的 window.go（實際：${peek}）`);
-  // 橋：iframe 按鈕 → postMessage → go.RunAppAction → 回到 iframe
-  await frame.click('#go');
-  await frame.waitForFunction(() => document.getElementById('out').textContent.length > 0, null, { timeout: 5000 });
-  const out = await frame.$eval('#out', (e) => e.textContent);
-  check(out.includes('blk_1'), `sandbox 橋走得通，結果回得到 App 畫面（實際：${out.slice(0, 80)}）`);
-  const call = await page.evaluate(() => window.__calls.find((c) => c[0] === 'RunAppAction'));
-  check(call && call[3] === 'notes-create' && JSON.parse(call[4]).text === '嗨', 'payload 原樣送到後端');
-  check(errs.length === 0, `App 頁沒有 JS 例外${errs.length ? '（' + errs[0] + '）' : ''}`);
-  await page.screenshot({ path: `${shots}/03-app-ui.png` });
+  await page.waitForSelector('[data-reconnect]', { timeout: 5000 });
+  check(await page.$('input[type=password]') === null, '本機沒憑證 → 只有「重新連線」，沒有任何密碼框');
+  check(await page.$('#portalFrame') === null, '不留一張壞掉的 Portal 登入頁');
+  check((await page.textContent('#page')).includes('需要重新連線'), '說人話：需要重新連線一次');
+  await page.screenshot({ path: `${shots}/03-nokey.png` });
+  await page.click('[data-reconnect]');
+  await page.waitForSelector('#sheet input[type=password]', { timeout: 3000 });
+  check(true, '「重新連線」開的是既有的連線精靈（密碼只在那一刻用來換憑證）');
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open('rejected');
+  await toApps(page);
+  await page.waitForSelector('[data-reconnect]', { timeout: 5000 });
+  check(await page.$('#portalFrame') === null, 'Portal 回 embed-reconnect → 換成「重新連線」，不留 Portal 的登入頁');
+  check(await page.$('input[type=password]') === null, '沒有密碼框');
+  const n0 = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'GetEmbedToken').length);
+  await page.click('[data-embedretry]');
+  await page.waitForFunction((n) => window.__calls.filter((c) => c[0] === 'GetEmbedToken').length > n, n0, { timeout: 4000 });
+  check(true, '「重試」會重新載入 Portal 並再交一次憑證');
   await ctx.close();
 }
 
-// ②b 沒有自帶畫面的 App → 工作流清單 ＋「現在執行」
+// ③ 首頁釘選的 App 點下去 → 在小幫手裡開 Portal 的那個 App
+{
+  const { ctx, page } = await open('ok', 'light', undefined, [{ h: 'arcrun-cypher-executor.demo.workers.dev', id: 'note' }]);
+  await page.waitForSelector('.mapp[data-appopen="note"]', { timeout: 5000 });
+  check((await page.textContent('.mapp[data-appopen="note"]')).includes('筆記'), '首頁釘選的 App 顯示名字（名字問實例要的）');
+  await page.click('.mapp[data-appopen="note"]');
+  const { el, frame } = await portalFrame(page);
+  check((await el.getAttribute('src')).endsWith('?embed=helper#/app/note'), '點下去框指到 #/app/note');
+  await frame.waitForFunction(() => document.getElementById('route').textContent === '#/app/note', null, { timeout: 5000 });
+  check(true, 'Portal 真的開在那個 App 的路由上');
+  // 在框裡走去別處，再點同一個釘選：要真的帶回去
+  await frame.evaluate(() => { location.hash = '#/kb'; });
+  await page.click('#nav .nav.acct[data-p="lib:0"]');
+  await page.click('[data-libtab="apps"]');
+  await page.waitForTimeout(200);
+  await page.click('#brandHome');
+  await page.click('.mapp[data-appopen="note"]');
+  const f2 = (await portalFrame(page)).frame;
+  await f2.waitForFunction(() => document.getElementById('route').textContent === '#/app/note', null, { timeout: 5000 });
+  check(true, '再點一次釘選，仍然帶到那個 App');
+  await page.screenshot({ path: `${shots}/04-pin-open.png` });
+  await ctx.close();
+}
+
+// ③b 挑 App 釘到首頁：清單問實例要，三種狀態各說各的
 {
   const { ctx, page } = await open('ok');
   await toApps(page);
-  await page.waitForSelector('.appgrid');
-  await page.click('[data-appopen="weekly"]');
-  await page.waitForSelector('.wfitem', { timeout: 5000 });
-  check(await page.$eval('.wfitem .nm', (e) => e.textContent) === 'weekly-report', '沒有畫面的 App 列出它的工作流');
-  await page.click('[data-apprun="weekly-report"]');
-  await page.waitForFunction(() => document.querySelector('.wfitem .out').textContent.includes('完成'), null, { timeout: 5000 });
-  check(true, '「現在執行」按得動，結果顯示在那一列底下');
-  await page.screenshot({ path: `${shots}/04-app-workflows.png` });
-  await ctx.close();
-}
-
-// ③ 三種「不是正常」的狀態都要說人話，且分得出來
-{
-  const { ctx, page } = await open('noapps');
-  await toApps(page);
-  await page.waitForSelector('.appgrid');
-  const txt = await page.textContent('#page');
-  check(!txt.includes('看不到') && (await page.$$('.appcell .apptile:not(.add)')).length === 0, '一個都沒裝 → 只有「＋」，沒有任何文字（也不是錯誤卡）');
-  check(!txt.includes('連不上'), '一個都沒裝時不准講成連線失敗');
-  await page.screenshot({ path: `${shots}/05-empty.png` });
+  await portalFrame(page);
+  await page.click('#apPin');
+  await page.waitForSelector('[data-pinx="note"]', { timeout: 3000 });
+  check((await page.$$('[data-pinx]')).length === 2, '釘選清單＝實例回的那兩個 App（沒有寫死清單）');
+  await page.click('[data-pinx="note"]');
+  await page.waitForTimeout(200);
+  const pinned = await page.evaluate(() => localStorage.getItem('arcrun_app_pins'));
+  check(pinned && pinned.includes('"note"'), '釘選只是畫面偏好（localStorage），不是 App 清單');
   await ctx.close();
 }
 {
   const { ctx, page } = await open('listerror');
-  await toApps(page);
-  await page.waitForTimeout(300);
-  const txt = await page.textContent('#page');
-  check(txt.includes('看不到') && txt.includes('連不上'), '問不到 → 說「問不到」並帶實例的原話');
-  check(!txt.includes('還沒有 App'), '問不到時不准講成「一個都沒裝」');
-  await page.screenshot({ path: `${shots}/06-error.png` });
+  await toApps(page); await portalFrame(page);
+  await page.click('#apPin');
+  await page.waitForSelector('#sheet .d', { timeout: 3000 });
+  const t = await page.textContent('#sheet');
+  check(t.includes('連不上') && !t.includes('還沒有 App'), '問不到 → 說問不到並帶實例原話，不講成「一個都沒裝」');
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open('noapps');
+  await toApps(page); await portalFrame(page);
+  await page.click('#apPin');
+  await page.waitForSelector('#sheet .d', { timeout: 3000 });
+  const t = await page.textContent('#sheet');
+  check(t.includes('還沒有 App') && !t.includes('連不上'), '一個都沒裝 → 說「還沒有 App」，不講成連線失敗');
   await ctx.close();
 }
 {
@@ -249,17 +291,7 @@ console.log('━━━ App 啟動器畫面驗收 ━━━');
   await page.waitForTimeout(300);
   const txt = await page.textContent('#page');
   check(txt.includes('Arcrun') || txt.includes('開始設定'), '沒連任何實例 → 說人話（連線精靈），不是空白');
-  await page.screenshot({ path: `${shots}/07-noaccount.png` });
-  await ctx.close();
-}
-{
-  const { ctx, page } = await open('needlogin');
-  await toApps(page);
-  await page.waitForSelector('.appgrid');
-  await page.click('[data-appopen="note"]');
-  await page.waitForSelector('[data-reconnect]', { timeout: 5000 });
-  check(await page.$('input[type=password]') === null, '#402：憑證失效 → 只有「重新連線」，沒有任何密碼框');
-  await page.screenshot({ path: `${shots}/08-needlogin.png` });
+  await page.screenshot({ path: `${shots}/05-noaccount.png` });
   await ctx.close();
 }
 
@@ -287,11 +319,11 @@ console.log('━━━ App 啟動器畫面驗收 ━━━');
   const tabs = await page.$$eval('.tabs .tab', (n) => n.map((e) => e.getAttribute('title')));
   check(tabs.join('|') === '同步|資料夾|App|知識卡|用量|設定', `帳號頁分頁齊全（實際：${tabs.join('|')}）`);
   check(await page.$('[data-synclib]') !== null, '「立刻同步」在帳號頁');
-  for (const [tab, marker] of [['folders', '加資料夾'], ['usage', '.udash'], ['ai', '這個知識庫']]) {
+  for (const [tab, marker] of [['folders', '[data-addto]'], ['usage', '.udash'], ['ai', 'leo@example.com']]) {
     await page.click(`[data-libtab="${tab}"]`);
     await page.waitForTimeout(200);
     const t = await page.textContent('#page');
-    check(marker.startsWith('.') ? (await page.$(marker)) !== null : t.includes(marker), `「${tab}」分頁還在（找得到「${marker}」）`);
+    check(/^[.\[]/.test(marker) ? (await page.$(marker)) !== null : t.includes(marker), `「${tab}」分頁還在（找得到「${marker}」）`);
   }
   for (const [sel, marker] of [['#navUpdate', '版本與更新'], ['#helpBtn', '診斷檔']]) {
     await page.click(sel);

@@ -200,7 +200,7 @@ export function writeReleaseState(repoRoot, state) {
  * manifest.json——這樣不同 bundle repo、只要內容指紋相同，就會得到同一個號碼。
  * `sharedState: false`（預設，selftest 等本機臨時目標用）＝舊行為，只跟自己比。
  */
-export function syncManifest(bundlesDir, { repoRoot = process.cwd(), quiet = false, sharedState = false, signed = null, appsFingerprint } = {}) {
+export function syncManifest(bundlesDir, { repoRoot = process.cwd(), quiet = false, sharedState = false, signed = null, appsFingerprint, isReserved } = {}) {
   const mPath = join(bundlesDir, 'manifest.json');
   if (!existsSync(mPath)) throw new Error(`找不到 ${mPath}`);
   const m = JSON.parse(readFileSync(mPath, 'utf8'));
@@ -241,7 +241,18 @@ export function syncManifest(bundlesDir, { repoRoot = process.cwd(), quiet = fal
         `重打出來的內容指紋（${fingerprint.slice(0, 12)}…）不是被簽的 ${signed.release}（${String(signed.fingerprint).slice(0, 12)}…）：不出沒被簽的內容。`);
     }
   }
-  const release = signed ? signed.release : nextRelease(line, prevRelease, prevFingerprint, fingerprint);
+  let release = signed ? signed.release : nextRelease(line, prevRelease, prevFingerprint, fingerprint);
+  // 孤兒版號（出貨中途斷掉）：bundle repo 已經有 `ship <release>` 的 commit、但共用狀態沒記帳（落帳在最後一站才寫），
+  //   而且那一包的內容指紋跟這次不同 ⇒ 這個號已經被另一包用掉。出貨線自己認出來、取下一號，不要人手補共用狀態。
+  //   內容指紋相同的預留＝同一包的重跑，不算用掉（isReserved 自己判斷）。簽核舊版（signed）的號碼由出貨紀錄決定，不走這裡。
+  const skipped = [];
+  if (!signed && typeof isReserved === 'function') {
+    for (let i = 0; i < 200 && isReserved(release, fingerprint); i++) {
+      skipped.push(release);
+      const [maj, min, pat] = release.split('.');
+      release = `${maj}.${min}.${Number(pat) + 1}`;
+    }
+  }
   const changed = signed ? false : release !== prevRelease;
 
   // built：非共用狀態＝舊行為（每次重算成今天，2026-08-02 就是這樣，不動它）。
@@ -278,10 +289,10 @@ export function syncManifest(bundlesDir, { repoRoot = process.cwd(), quiet = fal
 
   if (!quiet) {
     console.log(changed
-      ? `📦 版本 ${prevRelease || '(無)'} → ${release}（內容有變，patch +1）`
+      ? `📦 版本 ${prevRelease || '(無)'} → ${release}（內容有變，patch +1${skipped.length ? `；${skipped.join('、')} 已被 bundle repo 上另一包用掉（孤兒版號），跳過` : ''}）`
       : `📦 版本 ${release}（內容未變，不動）`);
   }
-  return { release, changed, fingerprint, previous: prevRelease };
+  return { release, changed, fingerprint, previous: prevRelease, skipped };
 }
 
 /**

@@ -36,7 +36,6 @@ package main
 // App 清單只在「打開啟動器」與「按重新整理」時才去問實例一次。
 // 把網路請求塞進每秒的 tick 等於自己造一個輪詢器，那是明令禁止的形狀。
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,8 +50,7 @@ import (
 // appHTTPTimeout：App 動作背後是一整條工作流（可能打 LLM），比單純讀清單久得多。
 // 清單／詳情用短的，動作用長的——不讓「讀清單」被一條慢工作流的預算拖著。
 const (
-	appReadTimeout   = 20 * time.Second
-	appActionTimeout = 120 * time.Second
+	appReadTimeout = 20 * time.Second
 )
 
 // ── 前端要的形狀 ───────────────────────────────────────────────────────────
@@ -89,29 +87,6 @@ type UIAppList struct {
 	// Source＝這份清單走的是哪條路（"portal"／"apikey"，帶的都是同一把憑證）。給診斷用，
 	// 畫面不依它分支——兩條路的內容是同一份安裝態。
 	Source string `json:"source"`
-}
-
-// UIAppWorkflow＝App 的一條工作流（沒有自帶畫面的 App 就靠這個列表當預設畫面，
-// 與 Portal 的 renderAppView 同一套呈現，不另立第二種）。
-type UIAppWorkflow struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-}
-
-// UIAppDetail＝點進一個 App 之後要的全部東西。
-type UIAppDetail struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Icon      string          `json:"icon"`
-	Version   string          `json:"version"`
-	HasUI     bool            `json:"hasUi"`
-	UIHtml    string          `json:"uiHtml"`
-	Workflows []UIAppWorkflow `json:"workflows"`
-	Actions   []string        `json:"actions"`
-	// NeedsReconnect＝這台電腦對這個知識庫的連線憑證沒有或已失效（帳號停用／被移出／太舊）。
-	// 不是一般錯誤——畫面請用戶「重新連線」，不是紅字、也沒有密碼框。
-	NeedsReconnect bool   `json:"needsReconnect"`
-	Error          string `json:"error"`
 }
 
 // ── 內部：HTTP 小工具 ─────────────────────────────────────────────────────
@@ -333,14 +308,25 @@ func parseAppList(raw []byte) []UIApp {
 	return apps
 }
 
-// GetApp 取一個 App 的詳情（自帶畫面／工作流清單／動作白名單）。
+// UIEmbedToken＝嵌入 Portal 時要交給它的那一把憑證（inkstone/arcrun-rag#137 方向 A）。
+type UIEmbedToken struct {
+	Token string `json:"token"`
+	// NeedsReconnect＝這台電腦對這個知識庫的連線憑證沒有或已失效（帳號停用／被移出／太舊）。
+	// 畫面請用戶「重新連線」，不是壞掉的登入頁。
+	NeedsReconnect bool   `json:"needsReconnect"`
+	Error          string `json:"error"`
+}
+
+// GetEmbedToken 把這個帳號的同步憑證（dk1）交給嵌在視窗裡的 Portal。
 //
-// 🔴 只有 Portal 端點這一條路——舊的 `/apps` 面**沒有**詳情端點
+// 🔴 為什麼只留這一支：App 區的畫面與動作轉發已經拿掉（不留第二套畫面），
 //
-//	（只有列表；見 `cypher-executor/src/routes/apps.ts`）。
-//	憑證沒有或被認定失效時回 NeedsReconnect，讓畫面請用戶重新連線，而不是回一句錯誤。
-func (a *App) GetApp(accIdx int, id string) UIAppDetail {
-	out := UIAppDetail{ID: id}
+//	Portal 是唯一一份；它在 iframe 裡用這把憑證以本人身分運作（Arcrun#580 起 Portal 端點認 dk1，
+//	Arcrun#611 讓 Portal 在 `?embed=helper` 時收這把）。憑證只經 postMessage 交給那個 Portal 的 origin，
+//	不寫進頁面網址、不落任何檔。
+//	沒有／失效 ⇒ NeedsReconnect，沿用連線精靈，沒有密碼框。
+func (a *App) GetEmbedToken(accIdx int) UIEmbedToken {
+	out := UIEmbedToken{}
 	cfg, _ := loadCfg()
 	acc, err := accountAt(cfg, accIdx)
 	if err != nil {
@@ -359,120 +345,6 @@ func (a *App) GetApp(accIdx int, id string) UIAppDetail {
 		out.NeedsReconnect, out.Error = true, reconnectMsg(accountName(acc))
 		return out
 	}
-	base := apiBaseOf(acc)
-	req, _ := http.NewRequest(http.MethodGet, base+"/portal/data/apps/"+urlPathEscape(id), nil)
-	portalBearer(req, acc)
-	status, raw, derr := appDo(req, appReadTimeout)
-	if derr != nil {
-		out.Error = derr.Error()
-		return out
-	}
-	if status == http.StatusUnauthorized {
-		out.NeedsReconnect, out.Error = true, reconnectMsg(accountName(acc))
-		return out
-	}
-	if status != http.StatusOK {
-		out.Error = appErrMessage(status, raw)
-		return out
-	}
-	var d struct {
-		ID        string   `json:"id"`
-		Name      string   `json:"name"`
-		Icon      string   `json:"icon"`
-		Version   string   `json:"version"`
-		HasUI     bool     `json:"has_ui"`
-		UIHtml    string   `json:"ui_html"`
-		Actions   []string `json:"actions"`
-		Workflows []struct {
-			Name        string `json:"name"`
-			Description string `json:"description"`
-		} `json:"workflows"`
-	}
-	if json.Unmarshal(raw, &d) != nil {
-		out.Error = "這個知識庫回的內容看不懂（版本可能不相容）"
-		return out
-	}
-	out.ID, out.Name, out.Icon, out.Version = d.ID, d.Name, d.Icon, d.Version
-	out.HasUI, out.UIHtml, out.Actions = d.HasUI, d.UIHtml, d.Actions
-	for _, w := range d.Workflows {
-		out.Workflows = append(out.Workflows, UIAppWorkflow{Name: w.Name, Description: w.Description})
-	}
-	if strings.TrimSpace(out.Name) == "" {
-		out.Name = out.ID
-	}
+	out.Token = syncKey(acc)
 	return out
-}
-
-// RunAppAction 觸發 App 的一個白名單動作，回傳實例給的結果 JSON（原樣字串）。
-//
-// 🔴 白名單由**實例**裁決，不在這裡複製一份判斷（K6：前端／桌面端都不是裁決點）。
-//
-//	這裡不認得任何 action 名稱，只負責把使用者按的那顆按鈕送出去。
-//
-// payloadJSON 是前端組好的 JSON 物件字串；空字串＝沒有 payload。
-func (a *App) RunAppAction(accIdx int, id, action, payloadJSON string) (string, error) {
-	cfg, _ := loadCfg()
-	acc, err := accountAt(cfg, accIdx)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(action) == "" {
-		return "", errors.New("沒有指定要做什麼")
-	}
-	if rc, tr := prepareKey(cfg, accIdx); rc {
-		return "", errors.New(reconnectMsg(accountName(acc)))
-	} else if tr != "" {
-		return "", errors.New(tr)
-	}
-	acc, _ = accountAt(cfg, accIdx)
-	if syncKey(acc) == "" {
-		return "", errors.New(reconnectMsg(accountName(acc)))
-	}
-	var payload any = map[string]any{}
-	if s := strings.TrimSpace(payloadJSON); s != "" {
-		if err := json.Unmarshal([]byte(s), &payload); err != nil {
-			return "", errors.New("送出的內容格式不對")
-		}
-	}
-	body, _ := json.Marshal(map[string]any{"action": action, "payload": payload})
-	req, err := http.NewRequest(http.MethodPost,
-		apiBaseOf(acc)+"/portal/data/apps/"+urlPathEscape(id)+"/action", bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	portalBearer(req, acc)
-	status, raw, derr := appDo(req, appActionTimeout)
-	if derr != nil {
-		return "", derr
-	}
-	if status == http.StatusUnauthorized {
-		return "", errors.New(reconnectMsg(accountName(acc)))
-	}
-	if status == http.StatusForbidden {
-		// 403 可能是「這個動作不在白名單」——那句話由實例自己講，這裡照抄。
-		return "", errors.New(appErrMessage(status, raw))
-	}
-	if status != http.StatusOK {
-		return "", errors.New(appErrMessage(status, raw))
-	}
-	return string(raw), nil
-}
-
-// urlPathEscape：App id 的字元集上游已限死 `^[a-z][a-z0-9_-]{0,63}$`，
-// 但我們是**收方**不是**發方**——照樣 escape，不假設對面永遠守規矩。
-func urlPathEscape(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
-			r == '-', r == '_', r == '.', r == '~':
-			b.WriteRune(r)
-		default:
-			for _, c := range []byte(string(r)) {
-				fmt.Fprintf(&b, "%%%02X", c)
-			}
-		}
-	}
-	return b.String()
 }

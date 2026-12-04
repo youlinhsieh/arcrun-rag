@@ -140,7 +140,7 @@ import { frontDoorStation } from './front-door.mjs';
 import { userPathUpdateStation, listWorkerSecretNames } from './user-path-update.mjs';
 import { ensureInstanceOnRelease, readInstanceHealth, commitFromManifestSource, findAcr, acrEnv, defaultRunAcr } from './instance-update.mjs';
 import { syncBundleClone } from './bundle-sync.mjs';
-import { readAhubStage, checkSameVersion, checkRemoteReservation, readRemoteReservations } from './same-version-gate.mjs';
+import { readAhubStage, checkSameVersion, checkRemoteReservation, readRemoteReservations, makeIsReserved } from './same-version-gate.mjs';
 import { appsFeedFingerprint } from './apps-feed-fingerprint.mjs';
 import { recordStageShipment, probeStageRecordReady, stageRecordOutcome } from './stage-record.mjs';
 import { runVisaGate, checkTwoPart, alignDoneIntent } from './visa-gate.mjs';
@@ -2035,14 +2035,21 @@ const STEPS = [
 //   只認內容指紋，不認是哪個 bundle repo——這樣才會拿到跟 build 步驟一樣的對稱。
 { id: 'version', title: '算版本並過機械閘（內容一變版本一定變；跨目標共用同一個號碼）', mutates: true, async run() {
   const shared = T.bundles.remote !== 'local-selftest'; // selftest 本機臨時目標，不進共用版本狀態
-  const { release, fingerprint: builtFingerprint } = syncManifest(ctx.bundlesDir, {
-    repoRoot: REPO_ROOT, quiet: true, sharedState: shared,
+  // 孤兒版號：先抓遠端 bundle repo 的最新歷史，算號時跳過「別的內容已經用掉」的號（出貨中途斷掉、共用狀態沒記帳的那種）。
+  let isReserved;
+  if (shared && !ctx.signedEntry && T.bundles.remote !== 'local-selftest') {
+    try { sh('git', ['fetch', '-q', 'origin', T.bundles.branch], ctx.bundlesDir); } catch { /* 抓不到：用現有 ref；推送前的預留閘仍會擋 */ }
+    isReserved = makeIsReserved({ git: (a) => sh('git', a, ctx.bundlesDir), remoteRef: `origin/${T.bundles.branch}` });
+  }
+  const { release, fingerprint: builtFingerprint, skipped: skippedReleases } = syncManifest(ctx.bundlesDir, {
+    repoRoot: REPO_ROOT, quiet: true, sharedState: shared, isReserved,
     // inkstone/Arcrun#471：App 市集目錄（AHub／報社…）進內容指紋——只換 App 也要出新的累計版號（與 #141 工作流、#353 daemon 同病）。
     appsFingerprint: appsFeedFingerprint(ctx.arcrunRepo),
     // #302：出被簽的舊版——版號取自出貨紀錄、不由共用狀態推算，也不寫回共用狀態（見 release.mjs）。
     signed: ctx.signedEntry ? { release: ctx.signedEntry.version, fingerprint: ctx.signedEntry.fingerprint, built: ctx.signedEntry.built } : null,
   });
   ctx.contentFingerprint = builtFingerprint;
+  if (skippedReleases && skippedReleases.length) console.log(`   ⏭ 孤兒版號：${skippedReleases.join('、')} 在 bundle repo 已有別的內容用掉（出貨中途斷掉、共用狀態沒記帳）⇒ 自動取下一號 ${release}`);
   if (ctx.signedEntry) {
     const chk = checkSignedBuild({ version: ctx.signedEntry.version, entry: ctx.signedEntry, builtRelease: release, builtFingerprint });
     if (!chk.ok) throw new Error(chk.message);

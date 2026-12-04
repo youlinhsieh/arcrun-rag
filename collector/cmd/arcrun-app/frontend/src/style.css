@@ -355,54 +355,7 @@ input[type=text], input[type=password] {
   background: rgba(var(--amber-rgb), .08); font-weight: 600;
 }
 
-/* 九宮格本體。auto-fill 而不是固定 4 欄：桌面視窗是可以被拉窄的（min 820px），
-   固定欄數會在窄視窗把磁磚擠變形。 */
-.appgrid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
-  gap: 32px 24px;
-}
-.appcell { display: flex; flex-direction: column; align-items: center; gap: 11px; }
-.apptile {
-  width: 88px; height: 88px; border-radius: 22px;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 38px; line-height: 1;
-  background: var(--well); border: 1px solid rgba(var(--ink-rgb), .1);
-  cursor: pointer; user-select: none;
-  transition: border-color .12s, background .12s, transform .12s;
-}
-.apptile:hover {
-  transform: translateY(-2px);
-  border-color: var(--amber);
-  background: rgba(var(--amber-rgb), .08);
-}
-/* 「加裝 App」——設計稿是虛線框＋加號，語意是「這一格還沒有東西」 */
-.apptile.add {
-  background: none; border: 1.5px dashed rgba(var(--ink-rgb), .22);
-  font-size: 28px; color: rgba(var(--ink-rgb), .45);
-}
-.appcell .nm {
-  font-size: 14px; text-align: center; line-height: 1.4;
-  max-width: 116px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.appcell .nm.dim { color: rgba(var(--ink-rgb), .55); }
-
-/* App 頁 */
-.appview { display: flex; flex-direction: column; }
-.appview .head {
-  display: flex; align-items: center; gap: 12px;
-  padding-bottom: 14px; margin-bottom: 16px;
-  border-bottom: 1px solid rgba(var(--ink-rgb), .1);
-}
-.appview .head .ico { font-size: 24px; line-height: 1; }
-.appview .head .nm { font-size: 17px; font-weight: 600; }
-.appview .head .vr {
-  font-size: 12px; color: rgba(var(--ink-rgb), .4);
-  font-family: ui-monospace, Menlo, monospace;
-}
-.appview .head .sp { flex: 1; }
-
-/* App 自帶畫面：**關在 sandbox iframe 裡**（見 main.js mountAppUI 的理由）。
-   高度吃滿剩下的版面，讓 App 自己決定要怎麼排。 */
+/* App 分頁＝嵌入的 Portal（main.js tabApps）。高度吃滿剩下的版面。 */
 /* 高度用 calc 而不是 flex:1／height:100%：#page 是 flex item ＋ 自帶 padding，
    百分比高度在那裡會多算出一段 padding 而長出一條假捲軸。
    250px＝頁首(約 90) + main padding(48) + App 頁首(約 60) + 呼吸。 */
@@ -412,22 +365,6 @@ input[type=text], input[type=password] {
   background: var(--paper-a);
 }
 
-/* 沒有自帶畫面的 App＝列出它的工作流，一條一顆「現在執行」
-   （與 Portal 的系統預設畫面同一套呈現，不另立第二種） */
-.wfitem {
-  background: var(--well); border-radius: 12px;
-  padding: 15px 18px; margin-bottom: 10px;
-}
-.wfitem .top { display: flex; align-items: baseline; gap: 12px; }
-.wfitem .nm { font-size: 15px; font-weight: 600; flex: 1; min-width: 0; }
-.wfitem .d { margin-top: 7px; font-size: 13.5px; color: rgba(var(--ink-rgb), .55); line-height: 1.7; }
-.wfitem .out {
-  margin-top: 8px; font-size: 12.5px; line-height: 1.6;
-  font-family: ui-monospace, Menlo, monospace;
-  color: rgba(var(--ink-rgb), .55);
-  word-break: break-all; white-space: pre-wrap;
-}
-.wfitem .out.bad { color: var(--err); }
 
 /* ══════════════════════════════════════════════════════════════════════════
    資料夾結構樹（`inkstone/InkStoneCo#44` 桌面那半；形狀規格 `inkstone/Arcrun#144`）
@@ -661,8 +598,6 @@ main { padding: 22px 32px 28px; }
 .folderbar { display: flex; justify-content: flex-end; margin-bottom: 12px; }
 .appbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
 .appbar .s { font-size: 13.5px; color: rgba(var(--ink-rgb), .55); }
-.pinbtn { padding: 3px 9px; font-size: 12px; border-radius: 8px; border-color: rgba(var(--ink-rgb), .2); color: rgba(var(--ink-rgb), .6); }
-.pinbtn.on { color: var(--ink); background: var(--well2); }
 .mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; word-break: break-all; }
 .bigmeter { margin: 12px 0 8px; }
 .bigmeter .ugauge { font-size: 16px; gap: 9px; }
@@ -723,8 +658,6 @@ main { padding: 22px 32px 28px; }
 /* App 圖示（與 Portal 同一組描邊字形，見 src/appglyph.js） */
 .glyph { display: block; width: 28px; height: 28px; stroke-width: 1.8; color: var(--ink); }
 .mapp .tile .glyph { width: 30px; height: 30px; }
-.apptile .glyph { width: 40px; height: 40px; }
-.appview .head .ico .glyph { width: 24px; height: 24px; }
 
 /* 說明一律一行，點開才展開（inkstone/arcrun-rag#240 c18275） */
 .d.one, .more > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

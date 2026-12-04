@@ -25,7 +25,14 @@
 #   PUBLISHER=<Partner Center 的 Publisher> \
 #   PUBLISHER_DISPLAY=<顯示名> \
 #   bash build-msix.sh
+#
+#   選填 PREBUILT_EXE=<已編好的 Arcrun.exe 路徑>：
+#   跳過 build-win.sh，直接沿用同一份 AppxManifest.xml 範本與圖示打包（例如送 Store 重打
+#   不戳 collector/CHANGELOG.md 正式版、或在 Windows CI 拿剛編好的 exe 打包）。
 set -euo pipefail
+if [[ -n "${PREBUILT_EXE:-}" && "${PREBUILT_EXE}" != /* ]]; then
+  PREBUILT_EXE="$(cd "$(dirname "$PREBUILT_EXE")" && pwd)/$(basename "$PREBUILT_EXE")"
+fi
 cd "$(dirname "$0")"
 
 MSIX_SDK_DIR="${MSIX_SDK_DIR:-$HOME/.cache/msix-packaging}"
@@ -112,14 +119,21 @@ if [[ "$IDENTITY_NAME" == PLACEHOLDER* ]]; then
   echo "   送審前要帶：IDENTITY_NAME / PUBLISHER / PUBLISHER_DISPLAY（三值從 Partner Center 抄）"
 fi
 
-echo "① 編 Windows 版（兩個 exe）"
-VERSION="$VERSION_RAW" bash build-win.sh >/dev/null
-[[ -f build/bin/arcrun-app.exe ]] || { echo "❌ Arcrun.exe 沒編出來" >&2; exit 1; }
+if [[ -n "${PREBUILT_EXE:-}" ]]; then
+  echo "① 使用既有 Windows 執行檔（PREBUILT_EXE）：${PREBUILT_EXE}"
+  [[ -f "$PREBUILT_EXE" && -s "$PREBUILT_EXE" ]] || { echo "❌ PREBUILT_EXE 不存在或為空：${PREBUILT_EXE}" >&2; exit 1; }
+  EXE_SRC="$PREBUILT_EXE"
+else
+  echo "① 編 Windows 版（單一 exe，內嵌 collector）"
+  VERSION="$VERSION_RAW" bash build-win.sh >/dev/null
+  [[ -f build/bin/arcrun-app.exe ]] || { echo "❌ Arcrun.exe 沒編出來" >&2; exit 1; }
+  EXE_SRC="build/bin/arcrun-app.exe"
+fi
 # 2026-08-06 起只有一支 exe（collector 編進去了），不再檢查第二個檔。
 
 OUT="dist-msix"
 rm -rf "$OUT" && mkdir -p "$OUT/root/Assets"
-cp build/bin/arcrun-app.exe "$OUT/root/Arcrun.exe"
+cp "$EXE_SRC" "$OUT/root/Arcrun.exe"
 
 echo "② 複製 Store 圖示（沿用 CIS 版，不重產——sips 縮放會把方形拉扁）"
 # 2026-08-18（D95 第一輪）：素材從 `../arcrun-tray/assets/store/` 搬到本目錄底下。
@@ -164,7 +178,6 @@ cat > "$OUT/root/AppxManifest.xml" <<EOF
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
     <Capability Name="internetClient" />
-    <rescap:Capability Name="broadFileSystemAccess" />
   </Capabilities>
 </Package>
 EOF
@@ -186,5 +199,5 @@ echo "✅ 完成：$OUT/Arcrun.msix（${SIZE}，未簽章＝送 Store 的正確�
 echo
 echo "🔬 送審前必做（否則會被退件）："
 echo "   · Identity 三值要與 Partner Center 完全一致（現在：${IDENTITY_NAME}）"
-echo "   · broadFileSystemAccess 是受限能力，送審要寫明用途"
-echo "     （本 App 需要它才能讀使用者自選的任意資料夾）"
+echo "   · 能力宣告僅保留 runFullTrust＋internetClient（#387 已移除冗餘 broadFileSystemAccess）"
+echo "   · 送審備註（Notes for certification）請附上 runFullTrust 說明與 stage 測試帳號（見 docs/store-submission.md）"

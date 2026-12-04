@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkSameVersion, readAhubStage, stageFromResponse, readRemoteReservations, checkRemoteReservation } from './same-version-gate.mjs';
+import { checkSameVersion, readAhubStage, stageFromResponse, readRemoteReservations, checkRemoteReservation, makeIsReserved } from './same-version-gate.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -123,4 +123,17 @@ test('#331 形狀二（11-23）：兩條線前後腳，後出的在遠端 bundle
   // 遠端讀不到 ⇒ 不擋、明說沒查到
   const nb = checkRemoteReservation({ release: '1.4.292', fingerprint: FP_B, remote: readRemoteReservations({ git: (a) => G(lineB, ...a), remoteRef: 'origin/nope', release: '1.4.292' }) });
   assert.equal(nb.ok, true); assert.match(nb.message, /沒查到/);
+});
+
+test('孤兒版號：makeIsReserved——遠端有同號別的內容 ⇒ true；同內容／沒人用／讀不到遠端 ⇒ false', () => {
+  const remote = mkdtempSync(join(tmpdir(), 'svg-orphan-remote-'));
+  G(remote, 'init', '-q', '--bare', '-b', 'main');
+  const d = mkdtempSync(join(tmpdir(), 'svg-orphan-clone-')); G(d, 'clone', '-q', remote, d);
+  writeFileSync(join(d, 'manifest.json'), JSON.stringify({ release: '1.4.376', fingerprint: FP_A, source: 'Arcrun@aaaaaaa' }));
+  G(d, 'add', '.'); G(d, 'commit', '-q', '-m', 'ship 1.4.376：Arcrun@aaaaaaa'); G(d, 'push', '-q', 'origin', 'HEAD:main'); G(d, 'fetch', '-q', 'origin');
+  const isRes = makeIsReserved({ git: (a) => G(d, ...a), remoteRef: 'origin/main' });
+  assert.equal(isRes('1.4.376', FP_B), true, '別的內容用掉了');
+  assert.equal(isRes('1.4.376', FP_A), false, '同一包重跑不算用掉');
+  assert.equal(isRes('1.4.377', FP_B), false, '沒人用過');
+  assert.equal(makeIsReserved({ git: (a) => G(d, ...a), remoteRef: 'origin/nope' })('1.4.376', FP_B), false, '讀不到遠端不擋（推送前預留閘仍在）');
 });

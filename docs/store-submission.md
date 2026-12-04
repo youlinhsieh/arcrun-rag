@@ -100,7 +100,7 @@ bash build-msix.sh                    # 之後每次打包只跑這行
 `makemsix` 只證明**包合法**，不證明**裝得起來、跑得對**。以下**必須真 Windows 機器**才驗得到：
 - msix 實際能不能安裝、能不能啟動
 - 托盤 icon 顯示、選資料夾對話框
-- `broadFileSystemAccess` 在真機上的授權流程
+- `runFullTrust` 下存取使用者自選資料夾與寫入隱藏 `.wiki`（已於 `inkstone/arcrun-rag#387` 移除冗餘的 `broadFileSystemAccess`）
 
 ⇒ 建議 leo 送審前先在 Windows 上側載測一次（§8）。
 
@@ -157,8 +157,8 @@ bash build-msix.sh                    # 之後每次打包只跑這行
 | 風險 | 政策 | 我們的狀況 | 對策 |
 |---|---|---|---|
 | ✅ 隱私政策 | 10.5.1 — Win32 產品**一律**要 | **已上線** `https://rag.arcrun.dev/privacy`（實抓 200） | 送審時填這個網址 |
-| 🟡 受限能力要審查 | 10.6 — 宣告的能力須與功能相符 | 用了 2 個受限能力 | §6 備好說明詞 |
-| 🟡 產品無法測試 | 10.3 — 要能測；需登入要給測試帳號 | 需連自己的 CF 帳號 | §6 憑證備註給測試帳號 |
+| 🟡 受限能力要審查 | 10.6 — 宣告的能力須與功能相符 | 只留 1 個受限能力 `runFullTrust`（#387 已移除冗餘 `broadFileSystemAccess`） | §6 備好說明詞 |
+| 🟡 產品無法測試 | 10.3 — 要能測；需登入要給測試帳號 | 需連 Arcrun 知識庫帳號 | §6 憑證備註提供 stage 專用測試帳號 |
 | 🟢 提權 | 不允許 runtime/啟動提權 | 我們不需提權 | 無 |
 | 🟢 除錯組建 | 必須是最佳化組建 | 已用 `-s -w` strip | 無 |
 | 🟢 乾淨解除安裝 | 10.2.7 | msix 由系統管理，天生符合 | 無 |
@@ -298,33 +298,36 @@ SPF `v=spf1 include:_spf.mx.cloudflare.net ~all` 也在 ⇒ 不必新建路由�
 唯一要留意的題目：會問**「app 是否讓使用者彼此分享個人資訊、或連到社群網路」**
 → **否**（我們沒有任何使用者之間的互動）。
 
-### 認證備註（Notes for certification）—— 這欄很重要，直接貼下面這段
+### 認證備註（Notes for certification）—— 這欄很重要，直接貼下面這段（填入測試密碼）
 
-審核人員拿到我們的 app 會遇到「需要 Cloudflare 帳號才能完整測試」的問題，
-不先講清楚容易因為「無法測試」（政策 10.3）被退。建議照貼：
+審核人員拿到我們的 app 需要能直接登入測試，並審查 10.6.3 能力宣告；
+本段使用 `youlin` stage 專用測試帳號（限定 `store_review_demo` 庫，密碼不寫進 repo，送審時填入 `<STAGE_REVIEW_PASSWORD>`）：
 
+```text
+Arcrun is a desktop companion app that indexes files from user-selected local folders into structured knowledge cards (`.wiki/`) and syncs them to the user's Arcrun knowledge base.
+
+Test Account (Staging Environment for Microsoft Store Certification):
+- Knowledge Base URL: https://arcrun-rag-ui.arcrun-yuga3bse.workers.dev
+- Email: ms-store-review@arcrun.dev
+- Password: <STAGE_REVIEW_PASSWORD>
+- Assigned Library: store_review_demo
+
+How to Test:
+1. Launch Arcrun from the Start menu.
+2. On the connection screen, enter the Knowledge Base URL, Email, and Password above, then click Connect.
+3. After connecting:
+   - Open the Knowledge Cards tab to browse pre-synced sample cards in the `store_review_demo` library.
+   - Open the Home / Ask tab to ask questions against the `store_review_demo` library.
+   - (Optional local folder sync test) Create or select a local folder named `store_review_demo` (e.g., on Desktop), place a `.md` or `.txt` file inside it, and add that folder in Arcrun. Arcrun reads the selected folder, writes local knowledge cards into a hidden `.wiki` folder inside it, and syncs them to `store_review_demo`.
+
+Capability Justification (10.6.3):
+- runFullTrust: Required for packaged Win32 desktop applications (Go + Wails/WebView2 + system tray). With `runFullTrust`, Arcrun accesses only the folders explicitly chosen by the user via the native folder picker. We have removed the redundant `broadFileSystemAccess` restricted capability from `AppxManifest.xml`.
+- internetClient: Used only to connect and sync knowledge cards/queries with the user's configured Arcrun instance. Self-updating is disabled in the Microsoft Store build (updates are managed exclusively by Microsoft Store).
+
+The app does NOT auto-start at Windows boot; tray residency is user-controlled. For any certification questions, please contact us via Partner Center or support@arcrun.dev.
 ```
-This app indexes files from a user-selected local folder and syncs the resulting
-knowledge cards to the USER'S OWN Cloudflare account. We (the developer) do not
-operate any server that receives user data.
 
-Capability justification:
-- runFullTrust: This is a Win32 desktop application (Go + system tray). This
-  capability is required for any packaged non-UWP desktop app to run.
-- broadFileSystemAccess: The core function is indexing a folder that the user
-  explicitly chooses via a folder picker. Access is limited to what the user selects.
-- internetClient: Used only to (1) sync to the user's own Cloudflare account and
-  (2) check for application updates. No telemetry or analytics are collected.
-
-The app does NOT start automatically at boot; tray residency is user-controlled.
-
-Testing note: Full end-to-end testing requires a Cloudflare account (free tier is
-sufficient). The application's UI, folder selection, and tray behaviour can all be
-verified without one. If a test account is required, please contact us at
-support@arcrun.dev and we will provide credentials.
-```
-
-> ⚠️ 最後一行的 `<支援信箱>` 換成 **`support@arcrun.dev`**（已定案，見 §4）。
+> ⚠️ 送審前請將 `<STAGE_REVIEW_PASSWORD>` 替換成 `ms-store-review@arcrun.dev` 的實際密碼（不進 git）；支援信箱維持已定案的 **`support@arcrun.dev`**（見 §4）。
 
 ---
 

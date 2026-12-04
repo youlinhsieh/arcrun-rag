@@ -124,3 +124,17 @@ export function checkRemoteReservation({ release, fingerprint, remote }) {
   }
   return { ok: true, message: `遠端號碼預留查核通過：${release} ${remote.entries.length ? '遠端已有同內容的出貨 commit' : '遠端還沒有人用過'}` };
 }
+
+/**
+ * 版號有沒有被 bundle repo 上「另一包」用掉（孤兒版號判斷；給 release.mjs 的 syncManifest 當 isReserved）。
+ * 遠端有 `ship <release>` commit、且它 manifest 的內容指紋跟這次不同 ⇒ 用掉了。查不到遠端 ⇒ false（後面的推送閘仍會擋）。
+ * @param {{git:(args:string[])=>string, remoteRef:string}} o
+ * @returns {(release:string, fingerprint:string)=>boolean}
+ */
+export function makeIsReserved({ git, remoteRef }) {
+  return (release, fingerprint) => {
+    const remote = readRemoteReservations({ git, remoteRef, release });
+    if (!remote.known) return false;
+    return remote.entries.some((e) => e.fingerprint && fingerprint && e.fingerprint !== fingerprint);
+  };
+}

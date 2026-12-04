@@ -374,3 +374,54 @@ test('🔴 #471 verifyManifest：manifest 記了 App 指紋，驗算照它', asy
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── 孤兒版號：bundle repo 已有 ship <版號> 的 commit、共用狀態卻沒記帳（出貨中途斷掉）⇒ 出貨線自己取下一號 ──
+test('🔴 孤兒版號：共用狀態停在 1.4.375，bundle repo 上 1.4.376／1.4.377 已被別的內容用掉 ⇒ 這次算 1.4.378，不擋、不靠人手補狀態', () => {
+  const repoRoot = tempDir('release-orphan-repo-');
+  const dir = tempDir('release-orphan-bundle-');
+  try {
+    seedBundle(dir, { content: 'v-new' });
+    const first = syncManifest(dir, { repoRoot, quiet: true });
+    const m = manifestOf(dir); m.release = '1.4.375'; writeFileSync(join(dir, 'manifest.json'), JSON.stringify(m, null, 1));
+    syncManifest(dir, { repoRoot, sharedState: true, quiet: true });   // 把共用狀態接手成 1.4.375
+    writeFileSync(join(dir, 'comp.zip'), 'v-newer');                    // 內容變了 ⇒ 本來會是 1.4.376
+    const used = new Set(['1.4.376', '1.4.377']);                       // 遠端：這兩號被「別的內容」用掉
+    const calls = [];
+    const r = syncManifest(dir, { repoRoot, sharedState: true, quiet: true, isReserved: (rel, fp) => { calls.push(rel); return used.has(rel); } });
+    assert.equal(r.release, '1.4.378');
+    assert.deepEqual(r.skipped, ['1.4.376', '1.4.377']);
+    assert.equal(readReleaseState(repoRoot).release, '1.4.378', '落帳的是實際用的號');
+    assert.ok(first.release);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('孤兒版號：沒有任何預留（或沒給 isReserved）⇒ 與舊行為一樣 patch +1', () => {
+  const repoRoot = tempDir('release-orphan2-repo-');
+  const dir = tempDir('release-orphan2-bundle-');
+  try {
+    seedBundle(dir, { content: 'a' });
+    syncManifest(dir, { repoRoot, quiet: true });
+    const m = manifestOf(dir); m.release = '1.4.10'; writeFileSync(join(dir, 'manifest.json'), JSON.stringify(m, null, 1));
+    syncManifest(dir, { repoRoot, sharedState: true, quiet: true });
+    writeFileSync(join(dir, 'comp.zip'), 'b');
+    const r = syncManifest(dir, { repoRoot, sharedState: true, quiet: true, isReserved: () => false });
+    assert.equal(r.release, '1.4.11'); assert.deepEqual(r.skipped, []);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('孤兒版號：簽核舊版（signed）的號碼由出貨紀錄決定，不走預留跳號', () => {
+  const repoRoot = tempDir('release-orphan3-repo-');
+  const dir = tempDir('release-orphan3-bundle-');
+  try {
+    seedBundle(dir, { content: 'a' });
+    const base = syncManifest(dir, { repoRoot, quiet: true });
+    const r = syncManifest(dir, { repoRoot, sharedState: true, quiet: true, signed: { release: base.release, fingerprint: base.fingerprint, built: '2026-01-01' }, isReserved: () => true });
+    assert.equal(r.release, base.release);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true });
+  }
+});

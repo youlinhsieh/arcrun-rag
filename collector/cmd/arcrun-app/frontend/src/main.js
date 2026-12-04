@@ -70,7 +70,7 @@ $('navUpdate').onclick = () => goPage('update');
 $('brandHome').onclick = () => goPage('home');
 
 let state = null;
-// page：'home'（跨帳號總覽）| 'lib:<idx>'（某個帳號）| 'app:<accIdx>:<id>' | 'update' | 'help'
+// page：'home'（跨帳號總覽）| 'lib:<idx>'（某個帳號）| 'update' | 'help'
 //
 // inkstone/arcrun-rag#240 c18254（leo 2026-10-09 + Claude Design 稿）：
 // 原本的「首頁／App 界面／AI 設定」並列在側欄、同步狀態掛在全站頁首——
@@ -79,7 +79,6 @@ let state = null;
 // 不再有全站頁首，也不再有 'apps'／'ai' 這兩個全站頁。
 let page = 'home';
 let libTab = {};          // accIdx -> 'sync'|'folders'|'apps'|'usage'|'ai'（每個帳號各記自己停在哪一分頁）
-let appBack = 'home';     // 從 App 詳情「返回」要回哪（首頁，或某個帳號的 App 分頁）
 let updateInfo = null;
 // #382：按下「更新／重啟更新」到真的換版之間（'download'｜'apply'），按鈕要當下變成處理中並鎖住，
 // 不能等後端回來才反應——否則像當機、使用者會再按。放在模組層，因為畫面每秒重畫一次。
@@ -92,9 +91,10 @@ let obStep = 1;           // 首次啟動精靈目前在第幾步（issue #23，
 //    永遠不寫檔。上游 inkstone/Arcrun#82 已定「安裝態只有一份真相源」＝實例上那一份，
 //    桌面端不准另存一份（本票紅線）。存在這裡只是為了不要每次換頁都重打一次網路。
 let appsCache = {};       // accIdx -> ListApps() 的回傳（undefined＝還沒問，null＝正在問）
-let appDetail = null;     // 目前打開的那個 App 的詳情（GetApp() 的回傳）
-let appDetailKey = '';    // 'accIdx:id'，避免慢回應蓋掉已經換過去的另一個 App
-let appFrameBridge = null; // App 自帶畫面那個 iframe 的 postMessage 監聽器（換頁時要拆掉）
+// 嵌入的 Portal（App 分頁）的畫面狀態：accIdx -> { route:'#/…', reconnect:'', canReconnect:bool }。
+// route＝iframe 載入時的 Portal 路由（首頁釘選的 App 點下去會設成 '#/app/<id>'）；
+// reconnect＝非空字串時，這一頁不放 iframe，改放那句話（canReconnect 時再加「重新連線」）。只活在記憶體。
+let embed = {};
 
 // ── 覆蓋層（只給必須打斷的確認）──
 function openSheet(html, wire) { $('sheet').innerHTML = html; $('overlay').classList.add('on'); if (wire) wire(); }
@@ -161,8 +161,7 @@ let navLast = '';
 function renderNav() {
   const accs = (state && state.accounts) || [];
   const L = acctLetters(accs);
-  const onAcc = page.startsWith('lib:') ? Number(page.slice(4))
-    : page.startsWith('app:') ? Number(page.split(':')[1]) : -1;
+  const onAcc = page.startsWith('lib:') ? Number(page.slice(4)) : -1;
   const html = `
     ${accs.length ? `<div class="sec" title="Cloudflare 帳號">CF 帳號</div>` : ''}
     ${accs.map((a, i) => {
@@ -204,17 +203,12 @@ setInterval(() => {
 
 function goPage(p) {
   if (p === page) { renderPage(); return; }
-  // 離開 App 頁時把 iframe 的橋拆掉（見 goToApp 同一段理由）。
-  if (page.startsWith('app:') && appFrameBridge) {
-    window.removeEventListener('message', appFrameBridge); appFrameBridge = null;
-  }
   page = p;
   renderNav(); renderPage();
   if (p.startsWith('lib:')) { ensureTabData(Number(p.slice(4))); refreshUsage(Number(p.slice(4))); }
 }
 function ensureTabData(idx) {
   if (libTabOf(idx) === 'usage') refreshUsage(idx);
-  if (libTabOf(idx) === 'apps') loadApps(idx);
   if (libTabOf(idx) === 'cards' && !kc[idx]) kcLibs(idx);
 }
 // 預設落在儀表板（碼表／用量）頁：用戶開 App 第一件事是「它有沒有在跑」，儀表板有跳動的數字，一眼就知道（#246 c18824）。
@@ -622,6 +616,7 @@ const icoSvg = (d) => `<svg class="icsvg" viewBox="0 0 24 24" width="18" height=
 const IC_REFRESH = icoSvg('<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5L20 16M20 20v-4h-4"/>');
 const IC_HOME = icoSvg('<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9a1 1 0 0 0 1 1H10v-5h4v5h3.5a1 1 0 0 0 1-1v-9"/>');
 const IC_CLOUD = icoSvg('<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5 4.25 4.25 0 0 1 17.5 18Z"/>');
+const IC_PIN = icoSvg('<path d="M12 17v5M8 3h8l-1 6 3 4H6l3-4-1-6Z"/>');
 const IC_FOLDER_PLUS = icoSvg('<path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M12 11v5M9.5 13.5h5"/>');
 
 // 出錯檔的「解法」：用戶自己做得到的事。只放 mouseover，畫面上只有短標籤＋FAQ 鈕。
@@ -1234,38 +1229,84 @@ function tabFolders(s, a, idx) {
            </div>`}`;
 }
 
-// App 分頁：這個帳號裝了哪些 App；每個 App 可以挑「顯示在首頁」（首頁圖示角上會標這個帳號的字母）。
+// App 分頁（inkstone/arcrun-rag#137 方向 A，leo 2026-12-04）：**直接開這個帳號的 Portal**。
+//
+// 以前小幫手自己畫一套九宮格＋App 畫面（Go 轉發），Portal 每多一個內建能力（知識庫、筆記…）
+// 小幫手就落後一次，leo 想在小幫手寫筆記卻看不到。現在只有 Portal 一份畫面：
+// 嵌進視窗、用小幫手已有的那一把同步憑證（dk1）以本人身分運作，不必再登入。
+//
+// 介面約定（與 inkstone/Arcrun#611 同一份，改這裡要同步改那邊）：
+//   載入   <Portal 網址>?embed=helper#<路由>
+//   Portal → 我們  {type:'arcrun:embed-ready'}          ⇒ 我們回 {type:'arcrun:embed-token', token}
+//   Portal → 我們  {type:'arcrun:embed-reconnect'}      ⇒ 顯示「重新連線」，不留一張壞掉的登入頁
+// 憑證只用 postMessage 交、目標 origin 鎖死在這個 Portal 的 origin；不進網址、不落檔。
+function embedOf(idx) { return embed[idx] || (embed[idx] = { route: '#/', reconnect: '', canReconnect: false }); }
+
 function tabApps(a, idx) {
-  const r = appsCache[idx];
-  if (r === undefined || r === null) {
-    return `<div class="card"><div class="d">…</div></div>`;
-  }
-  if (r.error) {
-    // 🔴 「問不到」與「一個都沒裝」是兩件事，畫面上必須分得出來
-    //    （使用者該做的事完全相反：一個是修連線，一個是去裝 App）。
+  const e = embedOf(idx);
+  if (e.reconnect) {
     return `<div class="card">
-        ${more('看不到這個知識庫的 App', esc(r.error))}
-        <div class="acts"><button id="apRetry">重試</button></div>
+        <div class="err" role="alert">${esc(e.reconnect)}</div>
+        <div class="acts">
+          ${e.canReconnect ? `<button class="primary" data-reconnect="${idx}">重新連線</button>` : ''}
+          <button data-embedretry="${idx}">重試</button>
+        </div>
       </div>`;
   }
-  const apps = r.apps || [];
+  const url = libPortalURL(a);
+  let origin = '';
+  try { origin = new URL(url).origin; } catch (ex) { origin = ''; }
   return `
-    <div class="appbar"><span class="s" title="已安裝的 App">${apps.length}</span>
-      <button class="icbtn" id="apRefresh" title="重整" aria-label="重整">${IC_REFRESH}</button></div>
-    <div class="appgrid">
-      ${apps.map((x) => `
-        <div class="appcell">
-          <div class="apptile" data-appopen="${esc(x.id)}" data-appacc="${idx}" title="${esc(x.name)}${x.version ? ' · v' + esc(x.version) : ''}">${glyphSvg(r, x)}</div>
-          <div class="nm" title="${esc(x.name)}">${esc(x.name)}</div>
-          <button class="pinbtn${isPinned(a.host, x.id) ? ' on' : ''}" data-pin="${esc(x.id)}" data-pinhost="${esc(a.host)}"
-            aria-pressed="${isPinned(a.host, x.id)}">${isPinned(a.host, x.id) ? '已釘' : '釘選'}</button>
-        </div>`).join('')}
-      <div class="appcell">
-        <div class="apptile add" id="apAdd" title="到知識庫網頁加裝 App">＋</div>
-        <div class="nm dim">加裝 App</div>
-      </div>
-    </div>
-    `;
+    <div class="appbar"><span class="s"></span>
+      <button class="icbtn" id="apPin" title="挑 App 釘到首頁" aria-label="挑 App 釘到首頁">${IC_PIN}</button></div>
+    <iframe class="appframe" id="portalFrame" data-acc="${idx}" data-origin="${esc(origin)}"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
+      title="Portal" src="${esc(url + '?embed=helper' + e.route)}"></iframe>`;
+}
+
+function setEmbedProblem(idx, msg, canReconnect) {
+  const e = embedOf(idx);
+  e.reconnect = msg; e.canReconnect = !!canReconnect;
+  if (page === 'lib:' + idx && libTabOf(idx) === 'apps') renderPage();
+}
+
+// Portal 的 postMessage 只認「現在畫面上那個 iframe」＋「它自己的 origin」。
+window.addEventListener('message', async (ev) => {
+  const f = $('portalFrame');
+  if (!f || ev.source !== f.contentWindow || !f.dataset.origin || ev.origin !== f.dataset.origin) return;
+  const m = ev.data;
+  if (!m || typeof m.type !== 'string') return;
+  const idx = Number(f.dataset.acc);
+  if (m.type === 'arcrun:embed-ready') {
+    let r;
+    try { r = await go.GetEmbedToken(idx); } catch (ex) { r = { error: String(ex) }; }
+    if ($('portalFrame') !== f || !f.contentWindow) return;     // 這段時間使用者已經換頁
+    if (r && r.token) f.contentWindow.postMessage({ type: 'arcrun:embed-token', token: r.token }, f.dataset.origin);
+    else setEmbedProblem(idx, (r && r.error) || '連不上這個知識庫', r && r.needsReconnect);
+  } else if (m.type === 'arcrun:embed-reconnect') {
+    const acc = (state && state.accounts || [])[idx];
+    setEmbedProblem(idx, '「' + (acc ? acc.name : '這個知識庫') + '」需要重新連線一次', true);
+  }
+});
+
+// 「挑 App 釘到首頁」：清單問實例要（只在打開這張表時問一次），釘選本身只是畫面偏好（見 PIN_KEY）。
+async function pinSheet(idx) {
+  await loadApps(idx);
+  const r = appsCache[idx] || {};
+  const a = (state.accounts || [])[idx];
+  const apps = r.apps || [];
+  openSheet(`
+    <h2>釘到首頁</h2>
+    ${r.error ? `<div class="d">${esc(r.error)}</div>` : apps.length
+      ? apps.map((x) => `<button class="pickacc" data-pinx="${esc(x.id)}">${esc(x.name)}${a && isPinned(a.host, x.id) ? '　✓' : ''}</button>`).join('')
+      : `<div class="d">這個知識庫還沒有 App</div>`}
+    <div class="acts"><button id="c1">完成</button></div>`,
+    () => {
+      $('c1').onclick = closeSheet;
+      document.querySelectorAll('[data-pinx]').forEach((b) => {
+        b.onclick = () => { if (a) togglePin(a.host, b.dataset.pinx); pinSheet(idx); };
+      });
+    });
 }
 
 
@@ -1556,147 +1597,6 @@ async function loadApps(accIdx, force) {
 }
 
 
-// ── 單一 App 的頁 ─────────────────────────────────────────────────────────
-
-async function loadAppDetail(accIdx, id) {
-  const key = accIdx + ':' + id;
-  appDetailKey = key;
-  appDetail = null;
-  renderPage();
-  let d;
-  try {
-    d = await go.GetApp(accIdx, id);
-  } catch (ex) {
-    d = { id, error: String(ex) };
-  }
-  if (appDetailKey !== key) return;   // 使用者已經換去別的 App 了，這份回應作廢
-  appDetail = d;
-  renderNav();                        // 側欄的 App 子項要顯示名字與 icon
-  renderPage();
-}
-
-function pageApp(accIdx, id) {
-  const d = appDetail;
-  const head = (ico, nm, ver) => `
-    <div class="head">
-      <span class="ico">${glyphSvg(appsCache[accIdx], ((appsCache[accIdx] || {}).apps || []).find((x) => x.id === id))}</span>
-      <span class="nm">${esc(nm || id)}</span>
-      ${ver ? `<span class="vr">v${esc(ver)}</span>` : ''}
-      <span class="sp"></span>
-      <button data-appback="1">‹ 返回</button>
-    </div>`;
-
-  if (!d) return `<div class="appview">${head('', id, '')}<div class="card"><div class="d">載入中…</div></div></div>`;
-
-  if (d.needsReconnect) {
-    // 連線憑證失效（帳號停用／被移出／太舊）。沒有密碼框，只給「重新連線」。
-    return `<div class="appview">${head(d.icon, d.name, d.version)}
-      <div class="card">
-        <div class="err" role="alert">${esc(d.error)}</div>
-        <div class="acts"><button class="primary" data-reconnect="${Number(page.split(':')[1])}">重新連線</button></div>
-      </div></div>`;
-  }
-
-  if (d.error) {
-    return `<div class="appview">${head(d.icon, d.name, d.version)}
-      <div class="card">
-        ${more('打不開這個 App', esc(d.error))}
-        <div class="acts"><button id="apReload">重試</button></div>
-      </div></div>`;
-  }
-
-  if (d.hasUi && d.uiHtml) {
-    // 自帶畫面 ⇒ 掛進 sandbox iframe（mountAppUI 會在 wire() 之後填內容）。
-    return `<div class="appview">${head(d.icon, d.name, d.version)}
-      <iframe class="appframe" id="appFrame" sandbox="allow-scripts"></iframe></div>`;
-  }
-
-  // 沒有自帶畫面 ⇒ 列出工作流，一條一顆「現在執行」
-  //（與 Portal 的系統預設畫面同一套，不另立第二種呈現）。
-  const wfs = d.workflows || [];
-  if (!wfs.length) {
-    return `<div class="appview">${head(d.icon, d.name, d.version)}
-      <div class="empty"><div class="t" title="這個 App 沒有自己的畫面，也沒有登記任何工作流">∅</div></div></div>`;
-  }
-  return `<div class="appview">${head(d.icon, d.name, d.version)}
-    ${wfs.map((w) => `
-      <div class="wfitem" data-wf="${esc(w.name)}">
-        <div class="top">
-          <span class="nm" title="${esc(w.description || '')}">${esc(w.name)}</span>
-          <button data-apprun="${esc(w.name)}">執行</button>
-        </div>
-        
-        <div class="out"></div>
-      </div>`).join('')}`;
-}
-
-// mountAppUI 把 App 自帶的 HTML 放進 **sandbox iframe**。
-//
-// 🔴 為什麼一定要 iframe（這是桌面端與 Portal 的關鍵差異，不是潔癖）：
-//    Portal 是網頁，把 App 的 HTML 直接 innerHTML 進去，那段 script 最多拿到
-//    同一頁的 fetch 與 session token。**桌面這半不一樣**——這裡的 window 上掛著
-//    `window.go.main.App`：`Connect`／`RemoveFolder(…, takedown=true, cleanupLocal=true)`
-//    全都在上面。直接 innerHTML ＝ 任何一個 App 的作者都能刪掉使用者雲端的知識
-//    ——#138 之後**連他硬碟上的整理稿也刪得掉**，這道窄門只會越來越重要。
-//    ⇒ `sandbox="allow-scripts"`（**不給** allow-same-origin ⇒ 不同源，
-//      碰不到 parent 的任何東西），只留一條 postMessage 的窄門。
-//
-// 🔴 窄門的形狀刻意與 Portal 一致：App 作者一樣只認得
-//    `window.arcrunApp.action(action, payload)`，回一個 `{ok,status,d}`——
-//    這樣同一個 App 的畫面在 Portal 與桌面上都跑得起來，作者不必寫兩份。
-function mountAppUI(accIdx, d) {
-  const f = $('appFrame');
-  if (!f) return;
-  const bridge = `
-<script>
-(function () {
-  var seq = 0, pending = {};
-  window.addEventListener('message', function (e) {
-    var m = e.data;
-    if (!m || m.__arcrun !== 'result') return;
-    var p = pending[m.id]; if (!p) return; delete pending[m.id];
-    p(m.payload);
-  });
-  window.arcrunApp = {
-    action: function (action, payload) {
-      return new Promise(function (resolve) {
-        var id = ++seq; pending[id] = resolve;
-        parent.postMessage({ __arcrun: 'action', id: id, action: action, payload: payload || {} }, '*');
-      });
-    }
-  };
-})();
-<\/script>`;
-  // 讓 App 的畫面跟本體同一套底色／字體（它是 Arcrun 的一部分，不是外站）。
-  const skin = `<style>
-    :root{color-scheme:${document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'}}
-    html,body{margin:0;padding:16px;background:transparent;
-      color:${getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#17181A'};
-      font-family:-apple-system,"IBM Plex Sans","PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;
-      font-size:15px}
-  </style>`;
-  f.srcdoc = '<!doctype html><meta charset="utf-8">' + skin + bridge + d.uiHtml;
-  f.onload = () => {
-    if (appFrameBridge) window.removeEventListener('message', appFrameBridge);
-    appFrameBridge = async (ev) => {
-      if (!f.contentWindow || ev.source !== f.contentWindow) return;   // 只認自己這個 iframe
-      const m = ev.data;
-      if (!m || m.__arcrun !== 'action') return;
-      const reply = (payload) =>
-        f.contentWindow && f.contentWindow.postMessage({ __arcrun: 'result', id: m.id, payload }, '*');
-      try {
-        const raw = await go.RunAppAction(accIdx, d.id, String(m.action || ''), JSON.stringify(m.payload || {}));
-        let parsed = null;
-        try { parsed = JSON.parse(raw); } catch (e) { parsed = { ok: true, result: raw }; }
-        reply({ ok: true, status: 200, d: parsed });
-      } catch (ex) {
-        reply({ ok: false, status: 0, d: { error: String(ex) } });
-      }
-    };
-    window.addEventListener('message', appFrameBridge);
-  };
-}
-
 // 畫面更新一律先比對：HTML 沒變就完全不碰 DOM（每秒 tick 會呼叫，不能讓正在輸入、
 // 展開著的資料夾樹、iframe 因為重畫而跳掉）。
 // 🔴 #260（leo 2026-10-11 真 App 0.18.102）：滑鼠停在同步鈕上看不到提示。
@@ -1761,20 +1661,11 @@ function renderPage() {
   if (page.startsWith('lib:')) return renderLibPage(root, Number(page.slice(4)));
   // 離開帳號分頁後，下次回來要重建三個區塊
   let html;
-  if (page.startsWith('app:')) {
-    const p = page.split(':');
-    html = pageApp(Number(p[1]), p.slice(2).join(':'));
-  }
-  else if (page === 'update') html = pageUpdate(state);
+  if (page === 'update') html = pageUpdate(state);
   else if (page === 'help') html = pageHelp(state);
   else html = pageHome(state);
   const wasLib = !!$('libBody');
-  if (paint(root, html, page)) {
-    // App 自帶畫面：DOM 換好之後才掛 iframe（srcdoc 要等元素真的在文件裡）
-    if (page.startsWith('app:') && appDetail && appDetail.hasUi && appDetail.uiHtml) {
-      mountAppUI(Number(page.split(':')[1]), appDetail);
-    }
-  }
+  paint(root, html, page);
   void wasLib;
 }
 
@@ -1923,55 +1814,25 @@ function wire(root) {
   on('mappAdd', pickAccountForApp);
   on('notifToggle', () => { notifOpen = !notifOpen; renderPage(); });
 
-  // ── App 啟動器（arcrun-rag#137）──
+  // ── App 分頁＝嵌入的 Portal（arcrun-rag#137）──
   on('apConnect', showConnect);
-  on('apRefresh', () => loadApps(Number(page.slice(4)), true));
-  on('apRetry', () => loadApps(Number(page.slice(4)), true));
-  // 加裝 App 在知識庫網頁的 App 市集做，這裡不放說明，直接帶過去
-  on('apAdd', () => { const a = (state.accounts || [])[Number(page.slice(4))]; if (a) go.OpenURL(libPortalURL(a)); });
-  on('apReload', () => { const p = page.split(':'); loadAppDetail(Number(p[1]), p.slice(2).join(':')); });
+  on('apPin', () => pinSheet(Number(page.slice(4))));
+  all('[data-embedretry]').forEach((b) => {
+    b.onclick = () => { const i = Number(b.dataset.embedretry); embed[i] = { route: embedOf(i).route, reconnect: '', canReconnect: false }; renderPage(); };
+  });
   all('[data-appopen]').forEach((b) => {
     b.onclick = () => goToApp(Number(b.dataset.appacc), b.dataset.appopen);
   });
-  all('[data-appback]').forEach((b) => {
-    b.onclick = () => {
-      appDetail = null; appDetailKey = '';
-      if (appFrameBridge) { window.removeEventListener('message', appFrameBridge); appFrameBridge = null; }
-      page = appBack; renderNav(); renderPage();
-      if (page.startsWith('lib:')) ensureTabData(Number(page.slice(4)));
-    };
-  });
-  all('[data-apprun]').forEach((b) => { b.onclick = () => runAppAction(b); });
-
 }
 
-// goToApp 換到某個 App 的頁。換頁前先把上一個 App 的 postMessage 監聽器拆掉——
-// 不拆的話每開一次 App 就多留一個死監聽器（而且它還綁著舊的 accIdx/appId）。
+// goToApp：首頁釘選的 App 點下去，在小幫手裡打開那個帳號 Portal 的那個 App。
 function goToApp(accIdx, id) {
-  if (appFrameBridge) { window.removeEventListener('message', appFrameBridge); appFrameBridge = null; }
-  appBack = page.startsWith('lib:') ? page : 'home';
-  page = 'app:' + accIdx + ':' + id;
-  renderNav();
-  loadAppDetail(accIdx, id);
-}
-
-// runAppAction：沒有自帶畫面的 App，那顆「現在執行」。
-// 🔴 白名單是**實例**裁決的（K6）——這裡不認得任何動作名稱，只負責把按鈕送出去、
-//    把實例回的話原樣顯示。失敗就說失敗，不改寫成「可能成功」。
-async function runAppAction(btn) {
-  const accIdx = Number(page.split(':')[1]);
-  const id = page.split(':').slice(2).join(':');
-  const item = btn.closest('.wfitem');
-  const out = item && item.querySelector('.out');
-  btn.disabled = true;
-  if (out) { out.className = 'out'; out.textContent = '執行中…'; }
-  try {
-    const raw = await go.RunAppAction(accIdx, id, btn.dataset.apprun, '{}');
-    if (out) out.textContent = '完成：' + String(raw).slice(0, 600);
-  } catch (ex) {
-    if (out) { out.className = 'out bad'; out.textContent = '失敗：' + String(ex); }
-  }
-  btn.disabled = false;
+  embed[accIdx] = { route: '#/app/' + encodeURIComponent(id), reconnect: '', canReconnect: false };
+  libTab[accIdx] = 'apps';
+  goPage('lib:' + accIdx);
+  // 框已經在、而且使用者在 Portal 裡走去別處時，屬性沒變＝瀏覽器不會動；重設一次 src 才會真的帶過去
+  const f = $('portalFrame');
+  if (f && Number(f.dataset.acc) === accIdx) f.src = f.getAttribute('src');
 }
 
 function render(s) {
@@ -2127,7 +1988,7 @@ async function confirmRemoveAccount(accIdx) {
         }
         closeSheet();
         // 帳號編號會往前補位：所有以編號記的畫面狀態都作廢
-        libTab = {}; appsCache = {}; reportedFiles = {}; chat.res = null;
+        libTab = {}; appsCache = {}; embed = {}; reportedFiles = {}; chat.res = null;
         state = await go.GetState();
         page = 'home'; renderNav(); renderPage();
       };
@@ -2171,7 +2032,7 @@ function showConnect(acc) {
       $('c2').onclick = async () => {
         try {
           await go.Connect($('u').value.trim(), $('e').value.trim(), $('p').value);
-          closeSheet(); state = await go.GetState(); renderNav(); renderPage();
+          closeSheet(); embed = {}; state = await go.GetState(); renderNav(); renderPage();
         } catch (ex) { $('err').textContent = String(ex); $('err').style.display = 'block'; }
       };
     });
