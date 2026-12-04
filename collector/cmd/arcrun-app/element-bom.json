@@ -311,6 +311,16 @@
    "repeat": true
   },
   {
+   "id": "apps.pinpick",
+   "sel": "#apPin",
+   "asks": "怎麼挑 App 釘到首頁"
+  },
+  {
+   "id": "apps.portal",
+   "sel": "#portalFrame",
+   "asks": "這個帳號的 Portal（App、知識庫、筆記）在哪裡用"
+  },
+  {
    "id": "apps.add",
    "sel": "#apAdd",
    "asks": "怎麼加裝 App"

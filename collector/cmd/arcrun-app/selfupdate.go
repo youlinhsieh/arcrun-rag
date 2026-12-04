@@ -131,12 +131,51 @@ func fetchLatestRelease() (*daemonRelease, error) {
 
 // newerThanCurrent 比較版本。dev（本機隨手編）一律不提示更新——
 // 開發中的機器被提示「有新版」只會造成困惑。
+// 只有雲端版號「嚴格大於」手上版號才算有新版：相同、更舊、格式壞掉都回 false
+// （manifest 還停在舊版時，不能把已裝的新版小幫手拉回舊版，inkstone/arcrun-rag#416）。
 func newerThanCurrent(latest string) bool {
 	cur := strings.TrimSpace(version)
 	if cur == "" || cur == "dev" {
 		return false
 	}
-	return strings.TrimSpace(latest) != cur
+	l, ok1 := parseVersion(latest)
+	c, ok2 := parseVersion(cur)
+	if !ok1 || !ok2 {
+		return false
+	}
+	for i := range l {
+		if l[i] != c[i] {
+			return l[i] > c[i]
+		}
+	}
+	return false
+}
+
+// parseVersion 把 "0.18.127"／"v0.18.127"（可帶 -xxx／+xxx 尾巴）解成三段整數，按數字比。
+// 不是三段純數字就回 ok=false。
+func parseVersion(v string) (out [3]int, ok bool) {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		if p == "" {
+			return out, false
+		}
+		n := 0
+		for _, ch := range p {
+			if ch < '0' || ch > '9' || n > 1<<30 {
+				return out, false
+			}
+			n = n*10 + int(ch-'0')
+		}
+		out[i] = n
+	}
+	return out, true
 }
 
 // checkForUpdate 執行一次檢查並更新 currentUpdate。

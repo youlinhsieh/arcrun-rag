@@ -25,6 +25,10 @@ import {
 } from './market-line.mjs';
 import { cloudflareDeployEnv } from './cf-credential.mjs';
 import { checkTicketArmed, resolveArmTicket } from './ticket-arm-guard.mjs';
+// inkstone/Arcrun#613：市集線與主線（ship.mjs）用同一個 prepareShipEnv 取 AHub 權杖與 Artifacts 認證（D36，只碰名字）。
+//   以前市集線沒呼叫它 ⇒ 在雲端讀簽核看板永遠 401（token is required）。
+import { prepareShipEnv } from './ship-env.mjs';
+import { ticketForge } from './forge-config.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..', '..');
@@ -33,6 +37,7 @@ const arg = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? pr
 const flag = (name) => process.argv.includes(name);
 
 async function main() {
+  prepareShipEnv({ repoRoot: REPO_ROOT, forgeKind: ticketForge().kind });
   const targetName = arg('--target');
   const confirm = flag('--confirm');
   const cfg = JSON.parse(readFileSync(join(REPO_ROOT, 'installer', 'ship.targets.json'), 'utf8'));

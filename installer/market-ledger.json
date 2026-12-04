@@ -972,6 +972,101 @@
       "previous": "2026.12.04-0774317",
       "floor_bundle_version": "1.4.379",
       "ui_fingerprint": "e3d38a9e2a85a4c9c2e1c2a4acd113d524a22eb2bfa257eef948d8ad6ccb93b2"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.04-1a35454",
+      "target": "stage",
+      "at": "2026-12-04T13:57:15.660Z",
+      "ticket": null,
+      "previous": "2026.12.04-e3d38a9",
+      "floor_bundle_version": "1.4.380",
+      "ui_fingerprint": "1a354545bb562e4b2c951f0d6cac63b1e16ce1722a406dbb3f414bf2a4124857"
+    },
+    {
+      "version": "2026.12.04-837a5ea",
+      "target": "stage",
+      "at": "2026-12-04T14:01:45.256Z",
+      "ticket": null,
+      "previous": "2026.12.04-6c02b4b",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.98.0",
+          "to": "0.98.1",
+          "kind": "updated"
+        },
+        {
+          "id": "kb_map",
+          "from": "1.1.1",
+          "to": "1.1.2",
+          "kind": "updated"
+        },
+        {
+          "id": "kb_search",
+          "from": "1.0.0",
+          "to": "1.1.0",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "version": "2026.12.04-837a5ea",
+      "target": "prod",
+      "at": "2026-12-04T14:12:11.307Z",
+      "ticket": "Arcrun#613",
+      "previous": "2026.12.04-613573a",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.97.1",
+          "to": "0.98.1",
+          "kind": "updated"
+        },
+        {
+          "id": "kb",
+          "from": null,
+          "to": "1.0.0",
+          "kind": "added"
+        },
+        {
+          "id": "kb_map",
+          "from": null,
+          "to": "1.1.2",
+          "kind": "added"
+        },
+        {
+          "id": "kb_search",
+          "from": null,
+          "to": "1.1.0",
+          "kind": "added"
+        }
+      ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.04-19dce52",
+      "target": "stage",
+      "at": "2026-12-04T15:59:56.260Z",
+      "ticket": null,
+      "previous": "2026.12.04-1a35454",
+      "floor_bundle_version": "1.4.382",
+      "ui_fingerprint": "19dce529b8212d96af17ff6785bbe6639a6cbe99de63e6ba53bbc56a3279a8a4"
+    },
+    {
+      "version": "2026.12.04-9a792f7",
+      "target": "stage",
+      "at": "2026-12-04T16:08:05.896Z",
+      "ticket": null,
+      "previous": "2026.12.04-837a5ea",
+      "changes": [
+        {
+          "id": "kb",
+          "from": "1.0.0",
+          "to": "1.1.0",
+          "kind": "updated"
+        }
+      ]
     }
   ]
 }
