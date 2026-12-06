@@ -1067,6 +1067,31 @@
           "kind": "updated"
         }
       ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.04-19dce52",
+      "target": "prod",
+      "at": "2026-12-04T17:12:17.892Z",
+      "ticket": "Arcrun#615",
+      "previous": "2026.12.04-e3d38a9",
+      "floor_bundle_version": "1.4.382",
+      "ui_fingerprint": "19dce529b8212d96af17ff6785bbe6639a6cbe99de63e6ba53bbc56a3279a8a4"
+    },
+    {
+      "version": "2026.12.04-9a792f7",
+      "target": "prod",
+      "at": "2026-12-04T17:16:50.862Z",
+      "ticket": "Arcrun#615",
+      "previous": "2026.12.04-837a5ea",
+      "changes": [
+        {
+          "id": "kb",
+          "from": "1.0.0",
+          "to": "1.1.0",
+          "kind": "updated"
+        }
+      ]
     }
   ]
 }
