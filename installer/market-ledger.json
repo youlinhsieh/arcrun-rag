@@ -1415,6 +1415,26 @@
       "previous": "2026.12.04-19dce52",
       "floor_bundle_version": "1.4.406",
       "ui_fingerprint": "ec746989636071e11eb2c1f169a38c2772076d7f2d04a041d772ffd2e3ca6c4d"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.08-d0ec1c2",
+      "target": "stage",
+      "at": "2026-12-08T09:45:50.928Z",
+      "ticket": null,
+      "previous": "2026.12.08-ec74698",
+      "floor_bundle_version": "1.4.407",
+      "ui_fingerprint": "d0ec1c2d89a257f0a00ce6a0e6b7fb747172273399b81a4b07f20a066a02aa99"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.08-d0ec1c2",
+      "target": "prod",
+      "at": "2026-12-08T10:18:13.839Z",
+      "ticket": "Arcrun#636",
+      "previous": "2026.12.08-ec74698",
+      "floor_bundle_version": "1.4.407",
+      "ui_fingerprint": "d0ec1c2d89a257f0a00ce6a0e6b7fb747172273399b81a4b07f20a066a02aa99"
     }
   ]
 }
