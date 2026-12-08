@@ -110,10 +110,16 @@ func portalSessionSeedJS(origin, token string) string {
 
 // portalSeedScripts：每個用同步憑證（dk1）連著的帳號各一份登入票腳本（各自只在自己的 origin 生效）。
 // 舊式租戶金鑰（非 dk1）不寫——那不是 Portal 認得的登入票。
-func portalSeedScripts(accs []accountCfg) []string {
+//
+// extra＝沒有 dk1 的帳號借別的帳號連結換到的登入票（linkticket.go，只在記憶體；索引對應 accs）。
+func portalSeedScripts(accs []accountCfg, extra map[int]string) []string {
 	var out []string
-	for _, acc := range accs {
-		if k := syncKey(acc); strings.HasPrefix(k, "dk1.") {
+	for i, acc := range accs {
+		k := syncKey(acc)
+		if !strings.HasPrefix(k, "dk1.") {
+			k = extra[i]
+		}
+		if k != "" {
 			out = append(out, portalSessionSeedJS(portalOrigin(shortHost(acc.CypherURL), acc.PortalURL), k))
 		}
 	}

@@ -256,10 +256,37 @@ func (a *App) onDomReady() {
 	local := a.shell.localScreen
 	a.shell.mu.Unlock()
 	if !local {
-		for _, js := range portalSeedScripts(cfg.Accounts) {
+		for _, js := range portalSeedScripts(cfg.Accounts, nil) {
 			runtime.WindowExecJS(a.ctx, js)
 		}
-		appLog("登入票：%s", seedSummary(cfg.Accounts))
+		// #402 第 29 則：只靠舊 api_key 連上的帳號沒有 dk1——借「連著它的帳號」換登入票（要打網路，放背景，換到再補種）。
+		var noKey []int
+		for i, acc := range cfg.Accounts {
+			if !collector.IsBoundKey(syncKey(acc)) {
+				noKey = append(noKey, i)
+			}
+		}
+		if len(noKey) == 0 {
+			appLog("登入票：%s", seedSummary(cfg.Accounts, nil))
+		} else {
+			go func(cfg *directConfig) {
+				extra := map[int]string{}
+				srcs := map[int]string{}
+				for _, i := range noKey {
+					if t, src, why := accountTicket(cfg, i); t != "" {
+						extra[i], srcs[i] = t, src
+					} else {
+						srcs[i] = "沒寫（" + why + "）"
+					}
+				}
+				if len(extra) > 0 && a.ctx != nil {
+					for _, js := range portalSeedScripts(cfg.Accounts, extra) {
+						runtime.WindowExecJS(a.ctx, js)
+					}
+				}
+				appLog("登入票：%s", seedSummary(cfg.Accounts, srcs))
+			}(cfg)
+		}
 	}
 	runtime.WindowExecJS(a.ctx, helperInjectJS(allowedPortalOrigins(cfg.Accounts), bridgeSecret))
 	a.pushStatus(true)

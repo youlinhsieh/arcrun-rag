@@ -140,15 +140,17 @@ func reconnectNotice(a accountCfg, rank int) string {
 }
 
 // seedSummary：app.log 用的一行——每個帳號有沒有寫登入票（只寫名字與結果，不寫憑證）。
-func seedSummary(accs []accountCfg) string {
+// srcs[i]（可為 nil）＝沒有 dk1 的帳號借連結換票的結果（"連結換票（借「xx」）"或"沒寫（原因）"）。
+func seedSummary(accs []accountCfg, srcs map[int]string) string {
 	var parts []string
 	for i, a := range accs {
 		st := "沒寫（" + rankName(accountRank(a, false)) + "）"
 		if collector.IsBoundKey(a.KbdbKey) {
 			st = "已寫入"
+		} else if v, ok := srcs[i]; ok {
+			st = v
 		}
 		parts = append(parts, accountName(a)+"＝"+st)
-		_ = i
 	}
 	return strings.Join(parts, "；")
 }

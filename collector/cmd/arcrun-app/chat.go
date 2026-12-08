@@ -20,6 +20,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	collector "arcrun-rag/collector"
 )
 
 // 一次問答要等雲端找卡＋LLM 作答，比讀清單久。
@@ -102,7 +104,67 @@ func sameOrigin(a, b string) bool {
 }
 
 // askCore＝AskLibraries 的本體（單測直接呼叫）。
+//
+// #402 第 29 則：問題要送給「手上有 dk1 的帳號」。左欄第一個帳號若是只靠舊 api_key 連上的（沒有 dk1），
+// 就把第一個有 dk1 的帳號排到最前面當主帳號（雲端問答只認 Portal 憑證）；其餘帳號照原順序，
+// 主帳號連過它們的就沿用既有連結。回傳裡的 AccIdx 一律換回設定檔的原索引。
 func askCore(cfg *directConfig, question string, history []ChatTurn) UIChatResult {
+	perm := primaryFirstOrder(cfg)
+	if perm == nil {
+		return askCoreOrdered(cfg, question, history)
+	}
+	c2 := *cfg
+	c2.Accounts = make([]accountCfg, len(perm))
+	for n, o := range perm {
+		c2.Accounts[n] = cfg.Accounts[o]
+	}
+	out := askCoreOrdered(&c2, question, history)
+	back := func(i int) int {
+		if i >= 0 && i < len(perm) {
+			return perm[i]
+		}
+		return i
+	}
+	for k := range out.Cards {
+		out.Cards[k].AccIdx = back(out.Cards[k].AccIdx)
+	}
+	for k := range out.Accounts {
+		out.Accounts[k].AccIdx = back(out.Accounts[k].AccIdx)
+	}
+	return out
+}
+
+// primaryFirstOrder：第一個帳號沒有 dk1、而後面有 ⇒ 回新順序（新索引→原索引）；否則 nil（不用動）。
+func primaryFirstOrder(cfg *directConfig) []int {
+	if cfg == nil || len(cfg.Accounts) < 2 {
+		return nil
+	}
+	for i := range cfg.Accounts {
+		prepareKey(cfg, i) // 舊金鑰先背景換成 dk1（已是 dk1 或換不到都不動）
+	}
+	if collector.IsBoundKey(cfg.Accounts[0].KbdbKey) {
+		return nil
+	}
+	first := -1
+	for i, a := range cfg.Accounts {
+		if collector.IsBoundKey(a.KbdbKey) {
+			first = i
+			break
+		}
+	}
+	if first < 1 {
+		return nil
+	}
+	perm := []int{first}
+	for i := range cfg.Accounts {
+		if i != first {
+			perm = append(perm, i)
+		}
+	}
+	return perm
+}
+
+func askCoreOrdered(cfg *directConfig, question string, history []ChatTurn) UIChatResult {
 	out := UIChatResult{Cards: []UIChatCard{}, Accounts: []UIChatAccount{}}
 	question = strings.TrimSpace(question)
 	if question == "" {

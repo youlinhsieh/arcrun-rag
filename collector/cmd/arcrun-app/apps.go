@@ -360,6 +360,14 @@ func (a *App) GetEmbedToken(accIdx int) UIEmbedToken {
 		return out
 	}
 	acc, _ = accountAt(cfg, accIdx)
+	// #402 第 29 則：自己沒有 dk1（只靠舊 api_key、或舊金鑰換不到）⇒ 借連著它的帳號換一張 Portal 登入票。
+	if !collector.IsBoundKey(syncKey(acc)) {
+		if t, via, _ := linkTicketFor(cfg, accIdx); t != "" {
+			appLog("帳號 %d（%s）：沒有 dk1，借「%s」的連結換到登入票", accIdx, accountName(acc), via)
+			out.Token = t
+			return out
+		}
+	}
 	if syncKey(acc) == "" {
 		out.NeedsReconnect, out.Error = true, reconnectMsg(accountName(acc))
 		return out
