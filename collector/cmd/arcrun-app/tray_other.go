@@ -17,3 +17,6 @@ package main
 //
 //	它存在的唯一理由是讓編譯器與測試跑得起來（同 dock_other.go 的先例）。
 func setupTray(_ *App) {}
+
+// updateTrayStatus 在沒有托盤的平台是 no-op。
+func updateTrayStatus(_ trayLines) {}

@@ -1,0 +1,27 @@
+/* loader.css — 小幫手「前門」（連線卡片）的版面。顏色一律 var(--…)，不寫死（CIS 規範，見 arcrun-cis.css）。 */
+html, body { height: 100%; }
+#door { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; box-sizing: border-box; }
+#door img { height: 34px; width: auto; }
+.wm-paper { display: none; }
+:root[data-theme="dark"] .wm-ink { display: none; }
+:root[data-theme="dark"] .wm-paper { display: inline; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .wm-ink { display: none; }
+  :root:not([data-theme="light"]) .wm-paper { display: inline; }
+}
+.sub { margin: 0; color: rgba(var(--ink-rgb), .6); font-size: 14px; }
+#connect { width: min(380px, 100%); display: flex; flex-direction: column; gap: 14px; }
+#connect[hidden], .err[hidden] { display: none; }
+#connect h1 { font-size: 18px; margin: 0 0 4px; font-weight: 600; }
+#connect label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: rgba(var(--ink-rgb), .6); }
+input[type=text], input[type=password] {
+  height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid rgba(var(--ink-rgb), .2);
+  background: var(--paper-a); color: var(--ink); font-size: 15px; font-family: inherit;
+}
+input:focus { outline: 2px solid var(--amber); outline-offset: 0; }
+button.primary {
+  height: 42px; border: none; border-radius: 8px; background: var(--amber); color: var(--paper-a);
+  font-size: 15px; font-weight: 600; cursor: pointer; font-family: inherit;
+}
+button.primary:disabled { opacity: .55; cursor: default; }
+.err { color: var(--err); font-size: 13px; margin: 0; }

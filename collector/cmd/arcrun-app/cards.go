@@ -94,7 +94,8 @@ func cardsCall(accIdx int, path string, q url.Values) (int, []byte, bool, string
 		return 0, nil, false, err.Error()
 	}
 	if status == http.StatusUnauthorized {
-		return status, raw, true, reconnectMsg(name)
+		msg, needs := unauthorizedMsg(acc)
+		return status, raw, needs, msg
 	}
 	return status, raw, false, ""
 }

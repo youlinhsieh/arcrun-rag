@@ -8,7 +8,7 @@
 #   ./sign-mac.sh check <X.app|X.dmg>    只驗（spctl／stapler），不簽
 #
 # 素材（不進 git、不印、不進 log）住在執行這支的那台 Mac：
-#   $APPLE_SECRETS_DIR（預設 ~/Documents/tech_projects/InkStoneCo/.secrets-apple）
+#   ${APPLE_SECRETS_DIR}（預設 ~/Documents/tech_projects/InkStoneCo/.secrets-apple）
 #     devid-application.key         私鑰（PEM）
 #     developerID_application.cer   Developer ID Application 憑證
 #     AuthKey_<KeyID>.p8            App Store Connect Team Key（公證用）
@@ -78,13 +78,13 @@ setup_keychain() {
       && security import "$WORK/g2.cer" -k "$KC" >/dev/null || true
   fi
   security find-identity -v -p codesigning "$KC" | grep -qF "$IDENTITY" \
-    || { echo "❌ 臨時 keychain 裡找不到可用的簽章身分：$IDENTITY（私鑰與憑證不相符、或憑證已過期／撤銷）" >&2; exit 1; }
+    || { echo "❌ 臨時 keychain 裡找不到可用的簽章身分：${IDENTITY}（私鑰與憑證不相符、或憑證已過期／撤銷）" >&2; exit 1; }
 }
 
 sign_app() {
   local app="$1"
   if ! have_material; then
-    echo "⚠️  找不到 Developer ID 素材（$SECRETS_DIR）——退回 ad-hoc 簽。這個 .app 會被 Gatekeeper 擋，只能本機開發用。" >&2
+    echo "⚠️  找不到 Developer ID 素材（${SECRETS_DIR}）——退回 ad-hoc 簽。這個 .app 會被 Gatekeeper 擋，只能本機開發用。" >&2
     codesign --force --deep --sign - "$app" 2>/dev/null || true
     return 0
   fi
@@ -111,7 +111,7 @@ notarize_dmg() {
   local dmg="$1"
   if ! have_material || [ ! -f "$P8_FILE" ]; then
     if [ "${REQUIRE_NOTARIZE:-0}" = "1" ]; then
-      echo "❌ REQUIRE_NOTARIZE=1 但缺簽章／公證素材（$SECRETS_DIR）——不准出沒公證的 DMG。" >&2; exit 1
+      echo "❌ REQUIRE_NOTARIZE=1 但缺簽章／公證素材（${SECRETS_DIR}）——不准出沒公證的 DMG。" >&2; exit 1
     fi
     echo "⚠️  沒有簽章／公證素材——DMG 未簽未公證，下載後會被 Gatekeeper 擋。" >&2
     return 0
@@ -128,9 +128,9 @@ notarize_dmg() {
   sid="$(/usr/libexec/PlistBuddy -c 'Print :id' "$out" 2>/dev/null || echo '?')"
   rm -f "$out"
   if [ "$status" != "Accepted" ]; then
-    echo "❌ Apple 公證結果：$status（submission $sid）。看原因：xcrun notarytool log $sid --key … " >&2; exit 1
+    echo "❌ Apple 公證結果：${status}（submission ${sid}）。看原因：xcrun notarytool log $sid --key … " >&2; exit 1
   fi
-  echo "   ✅ 公證通過（submission $sid）"
+  echo "   ✅ 公證通過（submission ${sid}）"
   xcrun stapler staple "$dmg"
 }
 

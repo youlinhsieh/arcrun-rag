@@ -1,10 +1,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
     <dict>
-    <!-- 🔴 選單列常駐工具：Dock **不出現** icon（沿用 fyne 版的決定，leo 07-24 裁）。
-         Wails v2.13 的 mac.ActivationPolicy 尚未開放，只能走這裡。 -->
-    <key>LSUIElement</key>
-    <true/>
+    <!-- 🔴 inkstone/arcrun-rag#418（leo 12-05 定調，推翻 07-24「只有托盤、沒有 Dock」）：
+         托盤＋Dock 都有，像 ChatGPT／Gemini 桌面版——Dock icon 一直在、視窗可原生全螢幕。
+         所以這裡**不放** LSUIElement（放了啟動當下就是 Accessory，沒有 Dock、也沒有選單列）。 -->
         <key>CFBundlePackageType</key>
         <string>APPL</string>
         <key>CFBundleName</key>

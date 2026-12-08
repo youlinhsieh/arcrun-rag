@@ -67,16 +67,28 @@ CHANNEL=stage ./build-dmg.sh   # → dist-stage/Arcrun-<版本>.dmg（裡面是 
 ## 三、交貨前自己先驗（這三支都在本目錄，跑得很快）
 
 ```sh
-go test ./...                       # 後端（含 App 分頁交憑證與釘選清單）
-bash check-cis.sh                   # CIS 合規（色票／lockup／選中態）
-npm --prefix frontend run build && node check-launcher.mjs   # 畫面與互動（需 playwright）
+go test ./...                       # 後端（含橋、快照、托盤面板、注入腳本在 node 裡的行為）
+bash check-cis.sh                   # CIS 合規（色票／lockup；只剩連線前門那一頁）
+bash check-text-budget.sh           # GetState 字串預算
 ```
 
-`check-launcher.mjs` 會真的把 `frontend/dist` 渲染出來、真的點下去，
-截圖丟在 `/tmp/arcrun-launcher-shots/`。沒裝 playwright 它會自己跳過
-（`npm i -D playwright && npx playwright install chromium`）。
+> 🔴 inkstone/arcrun-rag#418：視窗**直接載入該帳號的 Portal**（沒有 iframe）。
+> `frontend/` 只剩「前門」一頁（`index.html`＋`src/loader.*`）：啟動時決定去哪個網址，
+> 沒有連過知識庫或憑證失效時才顯示三欄位連線卡片。以前的帳號列、頁簽、統計、聊天、知識卡畫面
+> 與驗證它們的 `check-launcher*`／`check-render`／`check-usage`…都已移除——畫面改由 Portal 負責。
+> 小幫手與 Portal 交資料的約定見 inkstone/Arcrun#619 第 3 則（v1）與 `helperbridge.go`／`helperstatus.go`。
 
-macOS 上另外還有 `check-render.sh`（量 lockup 像素與深色模式），需要本機的 Chrome。
+### Mac 實機驗收（雲端沒有 macOS，這一步只能在 Mac 上做；#418）
+
+打包：`./build-dmg.sh`（或 `CHANNEL=stage ./build-dmg.sh`），安裝後開啟。逐項確認：
+
+1. Dock 有 Arcrun 圖示（以前沒有）。
+2. 視窗左上綠色按鈕 → 進原生全螢幕、獨佔一個桌面；再按退出；全螢幕中按 × 不會留下空桌面。
+3. 關窗後選單列圖示仍在；點圖示彈出面板（上傳進度、用量、打開 Arcrun、立即同步、匯出診斷檔、結束）；同步照跑；點 Dock 圖示視窗回來。
+4. 視窗內容與瀏覽器打開同一個 Portal；網頁底部狀態列有資料（需 Portal 端 inkstone/Arcrun#619 上線；之前可在視窗的開發者工具用
+   `window.__arcrunHelper.onMessage(console.log)` 看到狀態快照）。
+5. 連線前門：把 `~/.arcrun-rag/config.json` 暫時改名後開啟 → 看到連線卡片；連好會進 Portal。
+
 
 ## 四、只有在真機上才驗得到的（雲端做不到，地端請補）
 

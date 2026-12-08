@@ -106,6 +106,15 @@ func fetchConfigByLogin(portalURL, email, password string) (*daemonConfigResp, e
 	}
 	out.reached = reached
 	out.Config.CypherURL = fixLoopbackURL(out.Config.CypherURL, reached)
+	// This API just authenticated the account over TLS. A proxy can report
+	// its internal HTTP origin in the response even when the outside uses TLS.
+	if strings.HasPrefix(reached, "https://") && strings.HasPrefix(out.Config.CypherURL, "http://") {
+		public, _ := neturl.Parse(reached)
+		target, err := neturl.Parse(out.Config.CypherURL)
+		if err == nil && (strings.EqualFold(public.Hostname(), target.Hostname()) || isLoopbackHost(target.Hostname())) {
+			out.Config.CypherURL = reached
+		}
+	}
 	return out, nil
 }
 
@@ -177,7 +186,20 @@ func discoverAPIBase(base string) string {
 		return ""
 	}
 	// 網頁的 /config.js 若寫著 127.0.0.1（伺服器存錯），換成我們打進來的那台主機（#389）
-	return fixLoopbackURL(api, base)
+	api = fixLoopbackURL(api, base)
+	// config.js may describe the proxy's internal protocol on the public TLS port.
+	if strings.HasPrefix(base, "https://") && strings.HasPrefix(api, "http://") {
+		public, _ := neturl.Parse(base)
+		target, _ := neturl.Parse(api)
+		port := public.Port()
+		if port == "" {
+			port = "443"
+		}
+		if strings.EqualFold(public.Hostname(), target.Hostname()) && (target.Port() == port || (target.Port() == "" && port == "443")) {
+			return base
+		}
+	}
+	return api
 }
 
 // Connect 是前端「連線」按鈕的入口：帳密換設定 → append 成新帳號（或更新既有同實例帳號）。
@@ -240,4 +262,34 @@ func hostOf(s string) string {
 		return strings.TrimSpace(s)
 	}
 	return u.Host
+}
+
+func repairSavedEndpoints() {
+	cfg, err := loadCfg()
+	if err != nil {
+		return
+	}
+	accounts, _ := cfg.raw["accounts"].([]any)
+	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	changed := false
+	repair := func(account map[string]any) {
+		raw, _ := account["cypher_url"].(string)
+		if fixed := verifiedTLSOrigin(raw, client); fixed != raw {
+			account["cypher_url"] = fixed
+			changed = true
+		}
+	}
+	if len(accounts) == 0 {
+		repair(cfg.raw)
+	}
+	for _, entry := range accounts {
+		if a, ok := entry.(map[string]any); ok {
+			repair(a)
+		}
+	}
+	if changed {
+		if err := writeRawCfg(cfg.raw); err != nil {
+			appLog("HTTPS 網址修復未能儲存：%v", err)
+		}
+	}
 }

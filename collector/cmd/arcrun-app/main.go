@@ -75,6 +75,14 @@ func main() {
 	cleanupOldExe()
 
 	app := NewApp()
+	// 第一道門：哪些網頁來源可以呼叫小幫手的橋（見 portalshell.go bindingOrigins）。
+	startCfg, _ := loadCfg()
+	var startAccounts []accountCfg
+	if startCfg != nil {
+		startAccounts = startCfg.Accounts
+	}
+	bindOrigins := bindingOrigins(startAccounts)
+	app.shell.bindOrigins = bindOrigins
 
 	// 🔴 托盤必須在**主執行緒**建立（NSStatusItem 內部會 new NSWindow，
 	//    AppKit 規定 NSWindow 只能在主執行緒 new）。
@@ -122,15 +130,17 @@ func main() {
 		OnStartup: func(ctx wailsCtx) {
 			app.startup(ctx)
 			appLog("視窗已建立（OnStartup）")
-			// 🔴 必須在 NSApp 起來之後才切 Accessory——Wails 在
-			//    applicationWillFinishLaunching 硬設 Regular，會蓋掉 Info.plist 的
-			//    LSUIElement。詳見 dock_darwin.go（取回 604704a 的原版）。
-			hideDockIcon()
+			// 🔴 #418：Dock icon 一直在（托盤＋Dock 都有）、視窗可原生全螢幕。詳見 dock_darwin.go。
+			//    （以前這裡 hideDockIcon() 切成 Accessory——正是綠色按鈕進不了全螢幕的真因。）
+			prepareDockAndFullscreen(app)
 			resizeToScreenFraction(ctx) // 視窗＝螢幕 70%，置中（leo 08-06 照 Google Drive）
+			ensureWindowOnScreen()      // #418 第 8 則：置中後仍不在任何螢幕上（實撞 x:-1308）就拉回主螢幕
+			repairSavedEndpoints()
 			startSupervisor()           // 🔴 daemon 本體：不啟動就不會同步
 			// 🔴 背景自動檢查更新（每 24 小時）：定義了卻從沒被呼叫，小幫手因此從不自己下載新版，
 			//    leo 的 Mac 在 0.18.117 上 prod 後停在 0.18.116 約 43 小時（inkstone/arcrun-collector#1）。
 			startUpdateWatcher()
+			app.startStatusLoop() // 托盤面板與 Portal 底部列的狀態，每 2 秒一次
 			// 🔴 托盤必須在**主執行緒**建立（NSStatusItem 會 new NSWindow）。
 			//    OnStartup 不是主執行緒 ⇒ 直接呼叫會炸
 			//    「NSWindow should only be instantiated on the main thread!」（實測）。
@@ -154,16 +164,23 @@ func main() {
 			if !closeMeansHide() {
 				return false // false＝放行，Wails 才會真的呼叫 mainWindow.Quit()
 			}
+			// 全螢幕時按 ×：先退出全螢幕再收起來，否則 Mac 會留下一個空的全螢幕桌面。
+			if wruntime.WindowIsFullscreen(ctx) {
+				wruntime.WindowUnfullscreen(ctx)
+			}
 			wruntime.WindowHide(ctx)
 			return true // true＝攔下關閉（按 × 只是收起來）
 		},
-		OnDomReady:        func(ctx wailsCtx) { appLog("畫面載入完成（OnDomReady）") },
+		// 每次頁面載入完成（內嵌連線畫面、Portal）都會進來：Portal 載入後注入橋並補一份狀態快照。
+		OnDomReady:        func(ctx wailsCtx) { appLog("畫面載入完成（OnDomReady）"); app.onDomReady() },
+		// 第一道門：只有這些來源的網頁能呼叫 HelperBridge（第二道是 bridgeSecret 暗號）。
+		BindingsAllowedOrigins: bindOrigins,
 		HideWindowOnClose: true,
-		// Dock 不出現 icon：Wails v2.13 的 mac.ActivationPolicy 還沒開放（原始碼裡是註解掉的），
-		// 而 Info.plist 的 LSUIElement **會被 Wails 啟動時的 Regular policy 蓋掉**
-		// （leo 08-06 實撞：Dock 與托盤兩邊都顯示）⇒ 改在 OnStartup 呼叫 hideDockIcon()
-		// runtime 切 Accessory。plist 的 LSUIElement 保留（決定啟動當下的初始 policy）。
-		Bind: []interface{}{app},
+		// Dock icon 一直在（#418，推翻 07-24／08-06 的「Dock 不出現」）：Info.plist 已不含 LSUIElement，
+		// 視窗全螢幕旗標與「點 Dock 叫回視窗」在 OnStartup 的 prepareDockAndFullscreen 處理。
+		// 🔴 #418：只綁 HelperBridge 一個物件（一個方法 Post），**不綁 App**——
+		//    視窗載入的是遠端 Portal，綁了 App 就等於把 RemoveAccount 之類交給網頁呼叫。
+		Bind: []interface{}{&HelperBridge{app: app}},
 	})
 	if err != nil {
 		println("Error:", err.Error())

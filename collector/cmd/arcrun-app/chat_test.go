@@ -262,3 +262,37 @@ func TestAsk_InactiveAsksReconnect_TransientDoesNot(t *testing.T) {
 		t.Fatalf("暫時錯誤不准叫人重連，也不該去打 Portal：%+v", r)
 	}
 }
+
+// 驗收（inkstone/arcrun-rag#421）：手上是舊的整台租戶金鑰、雲端沒有換發端點（舊地端版 onprem.7）、
+// Portal 又回 401 ⇒ 按「重新連線」重新登入拿到的還是同一種金鑰，再打一次還是 401。
+// 所以不准叫人按那顆鈕，改說「伺服器版本太舊，請管理員更新」。
+func TestAsk_LegacyKeyOnOldServerSaysServerTooOldNotReconnect(t *testing.T) {
+	tempHome(t)
+	a := newFakeChat(t, "dk1.only-this-works") // 這台只認 dk1；舊租戶金鑰一律 401
+	withKeyExchange(a, 404, `{"error":"not found"}`)
+	cfg := &directConfig{Accounts: []accountCfg{{InstanceName: "mis@kencnc.com", Email: "mis@kencnc.com", CypherURL: a.server.URL, Namespace: "ns", KbdbKey: "TENANT-WIDE-KEY"}}}
+	r := askCore(cfg, "問", nil)
+	if r.NeedsReconnect {
+		t.Fatalf("不准叫人按沒用的重新連線：%+v", r)
+	}
+	if !strings.Contains(r.Error, "版本太舊") || !strings.Contains(r.Error, "管理員") {
+		t.Fatalf("該說伺服器版本太舊、請管理員更新：%q", r.Error)
+	}
+	if strings.Contains(r.Error, "重新連線一次") {
+		t.Fatalf("不准出現「重新連線一次」：%q", r.Error)
+	}
+}
+
+// 同一個情境下 App 清單（兩條路都 401）與首頁卡片、嵌入 Portal 也一樣不叫人重連。
+func TestApps_LegacyKeyOnOldServerSaysServerTooOld(t *testing.T) {
+	tempHome(t)
+	fi := &fakeInstance{sessionToken: "dk1.only-this-works", apiKey: "other-tenant"}
+	srv := fi.server(t)
+	defer srv.Close()
+	collector.ForgetKeyExchangeSupport()
+	writeCfgWithAccount(t, srv.URL, accountCfg{InstanceName: "公司", Email: "a@b.c", APIKey: "ns-test", KbdbKey: "TENANT-WIDE-KEY"})
+	got := (&App{}).ListApps(0)
+	if !strings.Contains(got.Error, "版本太舊") || strings.Contains(got.Error, "重新連線一次") {
+		t.Fatalf("App 清單 401 該說伺服器太舊：%+v", got)
+	}
+}

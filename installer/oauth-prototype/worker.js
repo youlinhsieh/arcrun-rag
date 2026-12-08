@@ -749,6 +749,16 @@ function sessionCookie(sid) {
   return `${SESSION_COOKIE}=${encodeURIComponent(sid)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL}`;
 }
 
+// inkstone/arcrun-rag#420：這個瀏覽器是否已經裝過 Arcrun（只用來決定 App 頁要不要出現「會一起裝好平台」那一行；
+// 不是授權、不是身分——真正認人仍然是 Email＋辨識碼＋伺服器端紀錄）。
+const KNOWN_COOKIE = 'arcrun_known';
+function knownCookie() {
+  return `${KNOWN_COOKIE}=1; Path=/; Secure; SameSite=Lax; Max-Age=31536000`;
+}
+function hasKnownCookie(request) {
+  return getCookie(request, KNOWN_COOKIE) === '1';
+}
+
 function escapeHtml(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;')
@@ -5947,6 +5957,8 @@ header.brand{display:flex;align-items:center;margin-bottom:40px}
    dark 顯示 -paper-on-ink（淺字），light 顯示 -ink（深字）。
    本頁 wrap 寬 720px，屬「夠寬版面」——用橫式 lockup 當預設，不用方形 icon。 */
 .lockup{display:inline-flex;align-items:center}
+.appmark{display:inline-flex;align-items:center;gap:14px}
+.appmark-icon{display:inline-flex;align-items:center;justify-content:center;width:64px;height:64px;border-radius:16px;background:var(--panel);border:1px solid var(--line);font-size:38px;line-height:1}
 .lockup img{height:clamp(32px,8.5vw,48px);width:auto;display:block;max-width:100%}
 .lockup .wm-ink{display:none}
 .lockup .wm-paper{display:block}
@@ -6032,7 +6044,12 @@ function alreadyInstalledPage(env, email) {
   );
 }
 
-function pageShell(title, bodyHtml, extraHead = '', env = null) {
+function pageShell(title, bodyHtml, extraHead = '', env = null, app = null) {
+  // inkstone/arcrun-rag#420：從 App 網址進來時，頁籤標題、圖示、頁首都是那個 App（取自市集目錄同一行），不是「Arcrun 知識庫」。
+  const appFavicon = app ? `<link rel="icon" href="${AppEntry.appFaviconHref(app.icon)}">` : '';
+  const brandHtml = app
+    ? `<div class="appmark" role="img" aria-label="${escapeHtml(app.name)}"><span class="appmark-icon" aria-hidden="true">${escapeHtml(app.icon)}</span></div>`
+    : `<div class="lockup" role="img" aria-label="Arcrun 知識庫">${WORDMARK_HTML}</div>`;
   // 導覽列連結：env 有值就照該環境算（stage 導去 stage、prod 導去 prod）；
   // env 沒傳（少數呼叫端還沒線）就落回 prod 網址——與改動前行為一致，不會變更壞。
   // 「安裝」用相對路徑指自己，不管在哪個環境部署都對，不需要另開一個 var。
@@ -6045,8 +6062,8 @@ function pageShell(title, bodyHtml, extraHead = '', env = null) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${escapeHtml(title)}</title>
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="alternate icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+${app ? appFavicon : `<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="/favicon.ico" sizes="16x16 32x32 48x48">`}
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>${SHARED_CSS}</style>
 ${extraHead}
@@ -6069,7 +6086,7 @@ body{margin-top:0 !important}
 </nav>
 <div class="wrap">
   <header class="brand">
-    <div class="lockup" role="img" aria-label="Arcrun 知識庫">${WORDMARK_HTML}</div>
+    ${brandHtml}
   </header>
   ${bodyHtml}
   <footer>安裝過程中我們不會保存你的 Cloudflare 密碼，也不會讀取你既有的任何資料。<br><a href="${navSite}/license" target="_blank" rel="noopener">授權條款</a></footer>
@@ -6196,9 +6213,9 @@ token 保存：access_token 存在本安裝器自己的資料儲存（inkstone/a
   );
 }
 
-function installPage(env) {
+function installPage(env, app = null) {
   return pageShell(
-    '正在安裝…',
+    app ? `安裝 ${app.name}` : '正在安裝…',
     `
 <h2 id="title">安裝中</h2>
 <p class="lead" id="subtitle"></p>
@@ -6252,7 +6269,8 @@ function installPage(env) {
 .modal-skip{display:block;text-align:center;margin-top:14px;font-size:13px;color:var(--muted);cursor:pointer;background:none;border:0;font-family:inherit;text-decoration:underline}
 .modal-skip:hover{color:var(--text)}
 </style>`,
-    env
+    env,
+    app
   );
 }
 
@@ -7083,7 +7101,7 @@ async function handleAppRoute(request, env, url) {
   const row = AppEntry.findApp(idx, id);
   if (!row) return html(pageShell('市集裡沒有這個 App', AppEntry.appNotFoundBody(id.slice(0, 64), AppEntry.listedApps(idx), ctx), '', env), 404);
   if (parts.length === 1) {
-    return html(pageShell(`安裝${row.name}`, AppEntry.appEntryBody(row, { ...ctx, errorKey: url.searchParams.get('error') }), '', env));
+    return html(pageShell(`安裝 ${row.name}`, AppEntry.appEntryBody(row, { ...ctx, errorKey: url.searchParams.get('error'), known: hasKnownCookie(request) }), '', env, row));
   }
   if (parts[1] === 'go') return handleAppGo(env, url, row);
   return null;
@@ -7116,7 +7134,10 @@ async function handleAppGo(env, url, row) {
   await env.INSTALLER_KV.put(`appins:${sid}`, JSON.stringify({ accountId, app: row.id, createdAt: Date.now() }), { expirationTtl: 1800 }); // kv-ok: 30 分鐘的一次性安裝憑條（nonce），過期自動消失，不是資料
   const body = AppEntry.appProgressBody(row, { esc: escapeHtml })
     + `<script>window.ARCRUN_APP=${JSON.stringify({ id: row.id, name: row.name, wait: false }).replace(/</g, '\\u003c')};</script><script src="/app-install.js"></script>`;
-  return html(pageShell(`正在裝${row.name}`, body, '', env), 200, { 'set-cookie': sessionCookie(sid), 'cache-control': 'no-store' });
+  const h = new Headers({ 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  h.append('set-cookie', sessionCookie(sid));
+  h.append('set-cookie', knownCookie());
+  return new Response(pageShell(`安裝 ${row.name}`, body, '', env, row), { status: 200, headers: h });
 }
 
 /** 這個請求要裝哪個帳號的哪個 App——只從伺服器端紀錄推，不信請求內容。 */
@@ -7157,7 +7178,13 @@ async function handleAppInstall(request, env) {
     authHeaders: await cypherAuthHeaders(ns, kbdbToken),
     from: body.from, hash: body.h,
   });
-  if (out.state === 'done') out.url = r.url || null;
+  if (out.state === 'done') {
+    out.url = AppEntry.appOpenUrl(r.url, row.id);
+    out.open_label = `打開「${row.name}」`;
+    const res = json(out);
+    res.headers.append('set-cookie', knownCookie());
+    return res;
+  }
   return json(out);
 }
 
@@ -8076,16 +8103,18 @@ async function handleInstallPage(request, env) {
   const sess = await env.INSTALLER_KV.get(`sess:${sid}`, 'json');
   if (!sess) return Response.redirect(new URL('/?error=session', request.url).toString(), 302);
   let extra = '';
+  let appRow = null;
   if (sess.app) {
     const idx = await loadAppIndex(env, new URL(request.url).origin);
     const row = idx && AppEntry.findApp(idx, sess.app);
     if (row) {
+      appRow = row;
       extra = `<div id="app-wrap">${AppEntry.appProgressBody(row, { esc: escapeHtml })}</div>`
         + `<script>window.ARCRUN_APP=${JSON.stringify({ id: row.id, name: row.name, wait: true }).replace(/</g, '\\u003c')};</script>`
         + `<script src="/app-install.js"></script>`;
     }
   }
-  return html(installPage(env).replace('</body>', extra + '<script src="/install.js"></script></body>'));
+  return html(installPage(env, appRow).replace('</body>', extra + '<script src="/install.js"></script></body>'));
 }
 
 async function handleInstallStart(request, env, ctx) {

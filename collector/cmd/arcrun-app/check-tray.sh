@@ -73,7 +73,7 @@ PY2
 
 # ③ ShowWindow 要能叫回「已開但被蓋住」的視窗
 for f in WindowUnminimise WindowShow WindowSetAlwaysOnTop; do
-  grep -q "runtime.$f" app.go && ok "ShowWindow 有 $f" || ng "ShowWindow 缺 $f（叫不回被蓋住的視窗）"
+  grep -q "runtime.$f" app.go && ok "ShowWindow 有 $f" || ng "ShowWindow 缺 ${f}（叫不回被蓋住的視窗）"
 done
 
 # ④ 結束路徑：收訊號 → 停子行程 → 等它真的不見

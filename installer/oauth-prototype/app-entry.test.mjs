@@ -48,7 +48,8 @@ test('清單與 App 頁只從 /apps/index.json 來；目錄沒有或已下架的
   const page = await call(e, '/notes');
   assert.equal(page.status, 200);
   const t = await page.text();
-  assert.match(t, /安裝「筆記」/);
+  assert.match(t, /<title>安裝 筆記<\/title>/);
+  assert.match(t, /<h2>安裝 筆記<\/h2>/);
   assert.match(t, /action="\/notes\/go"/);
   for (const id of ['nope', 'old_one', 'x%20y', 'NOTES']) {
     const r = await call(e, '/' + id);
@@ -106,7 +107,9 @@ test('(a) 已有 Arcrun：辨識碼對 → 只對實例的 /apps/import 送 App 
     const r = await call(e, '/api/app/install', { method: 'POST', headers: { cookie: ck, 'content-type': 'application/json' }, body: '{}' });
     const j = await r.json();
     assert.equal(j.state, 'done');
-    assert.equal(j.url, 'https://ui.test/portal/');
+    assert.equal(j.url, 'https://ui.test/portal/#/app/notes'); // #420：裝完落在那個 App，不是 Portal 首頁
+    assert.equal(j.open_label, '打開「筆記」');
+    assert.match(r.headers.get('set-cookie') || '', /arcrun_known=1/);
     assert.ok(seen.includes('https://cy.test/apps/import'));
     // 不碰授權同意頁、沒有任何部署動作：只允許 verify-code、既有授權的換票／唯讀探測、/apps/import
     assert.ok(!seen.some((u) => /oauth2\/auth(?!\w)|consent/.test(u)), seen.join('\n'));
@@ -216,4 +219,38 @@ test('(b) 授權回來後：sess 帶著 app；/install 頁出現 App 進度區�
   await e.INSTALLER_KV.put(`progress:${sid}`, JSON.stringify({ state: 'done', result: { accountId: 'ACC9' } }));
   const js = await (await call(e, '/app-install.js')).text();
   assert.match(js, /\/api\/app\/install/);
+});
+
+test('#420 App 頁：標題、圖示是那個 App；「會一起裝好平台」只對沒裝過的人出現一行，裝過的整行不出現、也不提 CF 授權', async () => {
+  const e = env();
+  const fresh = await (await call(e, '/notes')).text();
+  assert.match(fresh, /<title>安裝 筆記<\/title>/);
+  assert.match(fresh, /rel="icon" href="data:image\/svg\+xml,/);
+  assert.match(fresh, /class="appmark-icon"[^>]*>📝</);
+  assert.doesNotMatch(fresh, /Arcrun 知識庫/); // 頁首不是 Arcrun 品牌
+  assert.doesNotMatch(fresh, /按下去會發生什麼/);
+  assert.equal((fresh.match(/會一起裝好 Arcrun 平台，裝在你自己的 Cloudflare/g) || []).length, 1);
+  assert.match(fresh, /Cloudflare 的官方頁面請你確認授權一次/);
+  const known = await (await call(e, '/notes', { headers: { cookie: 'arcrun_known=1' } })).text();
+  assert.doesNotMatch(known, /會一起裝好 Arcrun 平台/);
+  assert.doesNotMatch(known, /確認授權一次|跳到 Cloudflare/);
+  assert.match(known, /<h2>安裝 筆記<\/h2>/);
+});
+
+test('#420 App 名稱圖示只讀市集目錄：換目錄那一行，頁面跟著換（沒有第二份清單）', async () => {
+  const idx2 = JSON.stringify({ schema: 1, apps: [{ id: 'ahub', name: 'AHub', icon: '🧭', summary: '票與簽核', version: '1.0.0', author: 'x', package: { url: 'packages/ahub-1.0.0.json' } }] });
+  const e = env({ DIST: fakeR2({ 'apps/index.json': idx2 }) });
+  const t = await (await call(e, '/ahub')).text();
+  assert.match(t, /<title>安裝 AHub<\/title>/);
+  assert.match(t, /<h2>安裝 AHub<\/h2>/);
+  assert.match(t, /class="appmark-icon"[^>]*>🧭</);
+});
+
+test('#420 沒有 Arcrun 的人授權回來走 /install：頁籤與頁首也是那個 App；有 Arcrun 的人 /go 頁同樣', async () => {
+  const e = env();
+  const sid = 'SID420';
+  await e.INSTALLER_KV.put(`sess:${sid}`, JSON.stringify({ access_token: 'a', inviteVerified: true, app: 'notes', createdAt: Date.now() }));
+  const t = await (await call(e, '/install', { headers: { cookie: `arcrun_sid=${sid}` } })).text();
+  assert.match(t, /<title>安裝 筆記<\/title>/);
+  assert.match(t, /class="appmark-icon"[^>]*>📝</);
 });

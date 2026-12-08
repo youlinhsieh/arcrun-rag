@@ -37,6 +37,8 @@ import (
 // App 是 Wails 綁定的後端物件；前端呼叫的方法都掛在它身上。
 type App struct {
 	ctx context.Context
+	// 視窗狀態（portalshell.go／shell.go）：目前載入的是哪個帳號的 Portal、是不是停在本機連線畫面。
+	shell shellState
 }
 
 func NewApp() *App { return &App{} }
@@ -1552,6 +1554,7 @@ func (a *App) ShowWindow() {
 	runtime.WindowShow(a.ctx)
 	runtime.WindowSetAlwaysOnTop(a.ctx, true)
 	runtime.WindowSetAlwaysOnTop(a.ctx, false) // 只用來搶焦點，不真的釘在最上層
+	ensureWindowOnScreen()                     // #418 第 8 則：視窗跑到螢幕外就拉回來
 }
 
 // Quit 真的結束程式（＝停止看守）。只有托盤右鍵那一項會呼叫。

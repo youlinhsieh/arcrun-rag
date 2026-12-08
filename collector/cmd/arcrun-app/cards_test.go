@@ -93,12 +93,12 @@ func TestCards_NoKeyOrRejectedKeyAsksToReconnect(t *testing.T) {
 	if r := (&App{}).ListCardLibraries(0); !r.NeedsReconnect || r.Error == "" {
 		t.Fatalf("沒憑證要請重新連線: %+v", r)
 	}
-	saveAcc(t, sessAcc("公司", srv.URL, "stale"))
+	saveAcc(t, sessAcc("公司", srv.URL, "dk1.stale"))
 	r := (&App{}).ListLibraryCards(0, "公司庫")
 	if !r.NeedsReconnect {
-		t.Fatalf("後端 401 要轉成請重新連線: %+v", r)
+		t.Fatalf("綁本人的憑證被雲端拒絕（401）要請重新連線: %+v", r)
 	}
-	if cfg, _ := loadCfg(); cfg.Accounts[0].KbdbKey != "stale" {
+	if cfg, _ := loadCfg(); cfg.Accounts[0].KbdbKey != "dk1.stale" {
 		t.Fatal("憑證不能被清掉（清掉＝同步也斷）")
 	}
 }

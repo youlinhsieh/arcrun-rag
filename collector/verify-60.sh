@@ -107,7 +107,7 @@ echo
 echo "── 檢查三：template 殘留被搬走而不是被刪掉（東西還在） ──"
 for f in system-dev/wiki/status.md system-dev/wiki/mistakes.md scripts/sdd-active-check.sh; do
   if [ -f "$VAULT/.arcrun-rag/legacy-template/$f" ]; then
-    echo "  ✅ $f → .arcrun-rag/legacy-template/$f（內容還在）"
+    echo "  ✅ $f → .arcrun-rag/legacy-template/${f}（內容還在）"
   else
     echo "  ❌ $f 不見了"; FAIL=1
   fi

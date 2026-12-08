@@ -66,8 +66,15 @@ if [ "$CHANNEL" = "stage" ]; then
 fi
 trap 'mv -f wails.json.bak wails.json 2>/dev/null || true; mv -f build/appicon.png.bak build/appicon.png 2>/dev/null || true' EXIT
 
-echo "② wails build"
-wails build -clean -ldflags "${LDFLAGS_VER}"
+# 🔴 inkstone/arcrun-rag#424（leo 2026-12-08：「小幫手不支援 Mac Intel CPU，很多人還在使用」）：
+#   以前這裡沒帶 -platform ⇒ wails 只編打包那台 Mac 的原生架構（leo 的 Apple Silicon ⇒ 只有 arm64），
+#   Intel Mac 下載後根本打不開。改成 darwin/universal：一顆執行檔同時含 arm64＋x86_64，
+#   DMG、manifest 的 mac 欄位、出貨線、自動更新全部不必分架構，Intel 機拿到的就是對的檔。
+#   ARCH=native 只給本機開發快打（只編本機架構），產物走 build-dmg.sh 會被導去 dist-native/，進不了出貨線。
+MAC_PLATFORM="darwin/universal"
+[ "${ARCH:-universal}" = "native" ] && MAC_PLATFORM="darwin"
+echo "② wails build（${MAC_PLATFORM}）"
+wails build -platform "${MAC_PLATFORM}" -clean -ldflags "${LDFLAGS_VER}"
 
 APP="build/bin/${APP_NAME}.app"
 [ -d "build/bin/arcrun-app.app" ] && { rm -rf "$APP"; mv "build/bin/arcrun-app.app" "$APP"; }
@@ -76,6 +83,16 @@ APP="build/bin/${APP_NAME}.app"
 BID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null || true)"
 [ "$BID" = "com.wails.${BUNDLE_NAME}" ] || { echo "❌ bundle id 不對：${BID:-（讀不到）}，預期 com.wails.${BUNDLE_NAME}" >&2; exit 1; }
 echo "   ✅ bundle id：$BID"
+# 🔴 #424 機械閘：打完自己驗架構真的是 universal（不是只信 -platform 有帶）。少一個就不准往下打包。
+EXE="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+ARCHS="$(lipo -archs "$EXE" 2>/dev/null || true)"
+if [ "${ARCH:-universal}" = "native" ]; then
+  echo "   ⚠️  ARCH=native：只有 ${ARCHS}（本機開發用，不可出貨）"
+else
+  case " $ARCHS " in *" arm64 "*) ;; *) echo "❌ 執行檔缺 arm64（lipo：${ARCHS:-讀不到}）" >&2; exit 1;; esac
+  case " $ARCHS " in *" x86_64 "*) ;; *) echo "❌ 執行檔缺 x86_64，Intel Mac 會打不開（lipo：${ARCHS:-讀不到}）" >&2; exit 1;; esac
+  echo "   ✅ 架構：${ARCHS}（Apple Silicon＋Intel 都能開）"
+fi
 
 echo "③ 同綑 collector 進 .app（App 用 os.Executable() 找同層）"
 

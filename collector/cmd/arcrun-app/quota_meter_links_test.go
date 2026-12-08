@@ -14,9 +14,7 @@
 package main
 
 import (
-	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -47,74 +45,6 @@ func slugify(heading string) string {
 	s = regexp.MustCompile(`[^\p{L}\p{N}\p{M}\- ]`).ReplaceAllString(s, "")
 	s = strings.ReplaceAll(s, " ", "-")
 	return s
-}
-
-// mainJS 讀前端原始檔（按鈕的網址寫在那裡，不是在 Go 這邊）。
-func mainJS(t *testing.T) string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join("frontend", "src", "main.js"))
-	if err != nil {
-		t.Fatalf("讀不到前端原始檔：%v", err)
-	}
-	return string(b)
-}
-
-func TestQuotaMeterButtonsPointAtSomethingReal(t *testing.T) {
-	js := mainJS(t)
-
-	// ① 兩顆按鈕都要在（少一顆＝票上「付費那條路點得下去」那一格沒兌現）。
-	for _, label := range []string{"升級", "額度怎麼算"} {
-		if !strings.Contains(js, label) {
-			t.Fatalf("「今天的用量」那張卡少了「%s」那顆按鈕", label)
-		}
-	}
-
-	// ② 把卡上所有 quota 文件連結挖出來。
-	re := regexp.MustCompile(`data-openurl="(https://rag\.arcrun\.dev/docs/use/quota/[^"]*)"`)
-	found := re.FindAllStringSubmatch(js, -1)
-	if len(found) < 2 {
-		t.Fatalf("至少要有兩條指向額度說明頁的連結，找到 %d 條", len(found))
-	}
-
-	doc, err := os.ReadFile(quotaDocPath)
-	if err != nil {
-		t.Fatalf("額度說明頁的原始檔不見了（%s）——那兩顆按鈕會按到 404：%v", quotaDocPath, err)
-	}
-	// 標題 → slug，做成一張表。
-	headings := map[string]string{}
-	for _, line := range strings.Split(string(doc), "\n") {
-		if m := regexp.MustCompile(`^#{2,6}\s+(.+?)\s*$`).FindStringSubmatch(line); m != nil {
-			headings[slugify(m[1])] = m[1]
-		}
-	}
-	if len(headings) == 0 {
-		t.Fatal("那一頁一個標題都沒有——錨點必然失效")
-	}
-
-	var anchored int
-	for _, m := range found {
-		u, perr := url.Parse(m[1])
-		if perr != nil {
-			t.Fatalf("按鈕上的網址解不開：%q（%v）", m[1], perr)
-		}
-		if u.Fragment == "" {
-			continue // 「額度怎麼算」那顆指整頁，沒有錨點是對的
-		}
-		anchored++
-		// url.Parse 會把 %E6%80%8E… 解回中文，正好拿來跟原始標題比。
-		if _, ok := headings[u.Fragment]; !ok {
-			have := make([]string, 0, len(headings))
-			for slug := range headings {
-				have = append(have, slug)
-			}
-			t.Fatalf("「怎麼升級付費」指向的錨點 #%s 在那一頁找不到——"+
-				"按下去只會停在頁首，而且不會有任何錯誤。那一頁現在的標題是：%v",
-				u.Fragment, have)
-		}
-	}
-	if anchored < 1 {
-		t.Fatalf("該剛好有一顆按鈕帶錨點（直接跳到升級步驟），得 %d 顆", anchored)
-	}
 }
 
 // 升級步驟那一段要真的是**步驟**，不是一句「可以升級」——票面紅線的字面意思。

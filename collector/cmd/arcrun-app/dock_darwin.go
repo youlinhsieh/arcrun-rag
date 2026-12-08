@@ -1,42 +1,43 @@
 //go:build darwin
 
-// dock_darwin.go — 托盤唯一指示器（leo 07-24 裁決）的 macOS 實作。
+// dock_darwin.go — Dock icon 一直在、視窗可原生全螢幕（inkstone/arcrun-rag#418）。
 //
-// 🔴 **這段是取回 `604704a`（07-24，fyne 版）的原版，不是重新發明。**
-// 當時已真機驗證通過（`lsappinfo` 實測 `type=UIElement`），換 Wails 時整段掉了
-// ⇒ leo 08-06 又撞同一個病：「托盤顯示 icon 時通常 Dock 就不顯示了，但現在是兩邊都顯示」。
+// 🔴 這支推翻 07-24／08-06 的「托盤唯一指示器、Dock 不出現」（leo 12-05 定調：托盤＋Dock 都有，
+//    像 ChatGPT／Gemini 桌面版；只有一個 App、一個下載檔、送審一個）。
 //
-// 原版註解說的是 fyne/glfw，**Wails 的死法一模一樣**（已查原始碼確認）：
-//
-//	wails/v2@v2.13.0 internal/frontend/desktop/darwin/AppDelegate.m:44
-//	  - (void)applicationWillFinishLaunching:… {
-//	        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-//
-//	⇒ `Info.plist` 的 `LSUIElement=true` **只決定啟動當下的初始 policy**，
-//	  app 起來後自己呼叫 setActivationPolicy 就把它蓋掉了。
-//	  （我們的 plist 實測確實有 `LSUIElement => true`，但 Dock 照樣出 icon——就是這個原因。）
-//	⇒ 而 Wails v2.13 的 `mac.ActivationPolicy` 選項在原始碼裡是**註解掉的**，設不了。
-//	⇒ 唯一可靠解＝app 起來後 runtime 直接把 policy 切成 Accessory（就是本檔）。
-//
-// 附帶解掉的第三個症狀：leo「別的托盤 daemon 都不列在強制結束列表裡，只有 Arcrun 有」——
-// 因為 Regular policy 的 app 才會被列進「強制結束」；切成 Accessory 後就不列了。
+// 為什麼以前綠色按鈕進不了全螢幕（雲端讀 Wails v2.13.0 原始碼的真因）：
+//   ① OnStartup 的 hideDockIcon() 把 App 切成 Accessory ⇒ 沒有 Dock、沒有正常的主視窗身分。
+//   ② Wails 只在 StartFullscreen 時才給視窗 NSWindowCollectionBehaviorFullScreenPrimary
+//      （AppDelegate.m:55-58／WailsContext.m），一般視窗沒有這個旗標 ⇒ 綠色按鈕不是「全螢幕」。
+//   現在：維持 Regular（Wails 自己在 applicationWillFinishLaunching 就設成 Regular）＋
+//   視窗補上 FullScreenPrimary。細節在 dock_darwin.m。
+//   ⚠️ 需要 Mac 實機驗證（見 inkstone/arcrun-rag#418 的地端驗收清單）：雲端沒有 macOS 可跑。
 package main
 
 /*
 #cgo CFLAGS: -x objective-c
 #cgo LDFLAGS: -framework AppKit
-#import <AppKit/AppKit.h>
-static void arcrunHideDock(void) {
-	dispatch_async(dispatch_get_main_queue(), ^{
-		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-	});
-}
+void arcrunPrepareDockAndFullscreen(void);
+void arcrunEnsureWindowOnScreen(void);
 */
 import "C"
 
-// hideDockIcon 把 app 切成 Accessory（選單列有、Dock 無）。
-//
-// 須在 NSApp 起來**之後**呼叫——fyne 版掛在 `Lifecycle().SetOnStarted`，
-// Wails 版掛在 `OnStartup`（見 main.go）。裡面已經 dispatch 回主佇列，
-// 呼叫端不必自己處理執行緒。
-func hideDockIcon() { C.arcrunHideDock() }
+//export dockOnReopen
+func dockOnReopen() {
+	if shellApp != nil {
+		shellApp.ShowWindow()
+	}
+}
+
+// shellApp 讓 C 回呼找得到 App（cgo 匯出函式不能帶 Go 參數）。
+var shellApp *App
+
+// prepareDockAndFullscreen 在 NSApp 起來之後呼叫（OnStartup）：
+// 確保 Dock icon 在、視窗可全螢幕、點 Dock icon 會把隱藏的視窗叫回來。
+func prepareDockAndFullscreen(app *App) {
+	shellApp = app
+	C.arcrunPrepareDockAndFullscreen()
+}
+
+// ensureWindowOnScreen：視窗不在任何螢幕可見範圍內就移回主螢幕置中，並帶到前景（#418 第 8 則）。
+func ensureWindowOnScreen() { C.arcrunEnsureWindowOnScreen() }

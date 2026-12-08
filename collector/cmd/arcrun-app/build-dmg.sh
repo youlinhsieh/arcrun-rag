@@ -13,15 +13,18 @@ source ./channel-env.sh   # #135：CHANNEL=stage → dist-stage/、Arcrun Stage.
 #   理由與算法全文見 daemon-version.py。
 VERSION="${VERSION:-$(./daemon-version.py --stamp)}"
 
-echo "① 先確保 .app 是最新的"
-CHANNEL="$CHANNEL" VERSION="$VERSION" bash build-mac.sh >/dev/null
+echo "① 先確保 .app 是最新的（universal：arm64＋x86_64，#424）"
+CHANNEL="$CHANNEL" VERSION="$VERSION" ARCH="${ARCH:-universal}" bash build-mac.sh >/dev/null
 
 APP="build/bin/${APP_NAME}.app"
 [ -d "$APP" ] || { echo "❌ 找不到 $APP" >&2; exit 1; }
 
 # 🔴 #135：檔名兩個頻道相同（Arcrun-<版>.dmg，出貨線的檔名規則不動），**目錄不同**（dist／dist-stage），內容不同——
 #    出貨線 daemon-sync 依登錄簿 targets.<目標>.daemonDist 取檔，不會把正式版的 DMG 送進 stage。
-OUT="$DIST_DIR"; DMG="$OUT/Arcrun-${VERSION}.dmg"
+OUT="$DIST_DIR"
+# 🔴 #424：ARCH=native 只編本機架構（Intel Mac 打不開）⇒ 不准落進 dist／dist-stage（出貨線從那裡取檔）。
+[ "${ARCH:-universal}" = "native" ] && OUT="dist-native"
+DMG="$OUT/Arcrun-${VERSION}.dmg"
 STAGE="$(mktemp -d)/${DMG_VOLUME}"
 mkdir -p "$OUT" "$STAGE"
 

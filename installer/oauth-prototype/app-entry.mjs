@@ -55,6 +55,26 @@ export function findApp(index, id) {
   return listedApps(index).find((a) => a.id === id) || null;
 }
 
+/**
+ * inkstone/arcrun-rag#420：頁籤圖示＝那個 App 的圖示（目錄那一行的 icon，通常是一個 emoji）。
+ * 用 data: SVG 把字畫成 favicon，不另存任何圖檔。
+ */
+export function appFaviconHref(icon) {
+  const t = String(icon || '📦').replace(/[<>&"']/g, '').slice(0, 8);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">${t}</text></svg>`;
+  return 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
+
+/**
+ * 裝完要落在哪：那個 App 自己（Portal 的 `#/app/<id>`），不是 Portal 首頁。
+ * portalUrl 是實例的 Portal 網址（例 https://arcrun-rag-ui.xxx.workers.dev/portal/）；沒有就回 null。
+ */
+export function appOpenUrl(portalUrl, appId) {
+  if (!portalUrl || !APP_ID_RE.test(String(appId))) return null;
+  const base = String(portalUrl).split('#')[0];
+  return `${base}#/app/${encodeURIComponent(appId)}`;
+}
+
 async function sha256Hex(buf) {
   const d = await crypto.subtle.digest('SHA-256', buf);
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -154,23 +174,19 @@ export async function importIntoInstance({ apiUrl, authHeaders, pkg, name, from 
 // 頁面主體（外框 pageShell 由 worker.js 套）。esc 由呼叫端傳入，避免兩份實作漂移。
 // ---------------------------------------------------------------------------
 
-export function appEntryBody(row, { esc, siteUrl, errorKey }) {
+export function appEntryBody(row, { esc, siteUrl, errorKey, known = false }) {
   // #383：錯誤提示統一用 recovery.mjs 的目錄（發生什麼／你的東西現在怎樣／按鈕），按鈕回這頁的表單
   const key = errorKey === 'session' ? 'state' : errorKey;
   const notice = key && RECOVERY[key] ? renderRecoveryCard(buildRecovery(key, { primaryHref: '#email' })) : '';
+  // #420：標題就是「安裝 <App>」（圖示在頁首）。「會一起裝好平台」只對還沒有 Arcrun 的人說一行；
+  // 這個瀏覽器已經裝過（known）就整行不出現，也不提 Cloudflare 授權。
+  const platformLine = known ? '' : `\n<p id="platform-line" style="margin:0 0 14px;padding:10px 14px;font-size:15px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2)">會一起裝好 Arcrun 平台，裝在你自己的 Cloudflare。</p>`;
+  const cfHint = known ? '' : `\n  <p class="hint" style="text-align:center;margin-top:14px">第一次使用會跳到 Cloudflare 的官方頁面請你確認授權一次，確認完會自動跳回來。</p>`;
   return `
 ${notice}
-<h2>${esc(row.icon)} ${esc(row.name)}</h2>
-<p class="lead">${esc(row.summary)}</p>
-<p class="hint" style="margin-top:-18px;margin-bottom:24px">版本 ${esc(row.version)}${row.author ? `｜${esc(row.author)}` : ''}</p>
-
-<div class="card">
-  <h3>按下去會發生什麼</h3>
-  <ul class="plain">
-    <li><b>還沒有 Arcrun</b>——先幫你裝好 Arcrun，再裝「${esc(row.name)}」，裝完直接看得到</li>
-    <li><b>已經有 Arcrun</b>——只裝「${esc(row.name)}」，不重裝、不用再授權 Cloudflare</li>
-  </ul>
-</div>
+<h2>安裝 ${esc(row.name)}</h2>
+<p class="lead" style="margin-bottom:16px">${esc(row.summary)}</p>${platformLine}
+<p class="hint" style="margin-top:0;margin-bottom:24px">版本 ${esc(row.version)}${row.author ? `｜${esc(row.author)}` : ''}</p>
 
 <form class="card" method="GET" action="/${esc(row.id)}/go">
   <label for="email">你登記用的 Email</label>
@@ -183,8 +199,7 @@ ${notice}
   <p class="hint" style="margin:0">授權：Sustainable Use License。自用免費、可做內部業務；不可轉售或包成服務賣給別人。<a href="${esc(siteUrl)}/license" target="_blank" rel="noopener">看全文</a></p>
   <label for="agree" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="agree" name="agree" type="checkbox" value="1" required style="width:auto;margin:0">我已閱讀並同意授權條款</label>
   <div style="height:20px"></div>
-  <button class="btn" type="submit">安裝「${esc(row.name)}」</button>
-  <p class="hint" style="text-align:center;margin-top:14px">第一次使用會跳到 Cloudflare 的官方頁面請你確認授權一次，確認完會自動跳回來。</p>
+  <button class="btn" type="submit">安裝 ${esc(row.name)}</button>${cfHint}
 </form>`;
 }
 
@@ -212,7 +227,7 @@ export function appUnavailableBody() {
 
 /** 安裝進度區塊（已有 Arcrun：直接開始；新裝：等主程式裝完再開始）。 */
 export function appProgressBody(row, { esc }) {
-  return `<h2>${esc(row.icon)} 正在裝「${esc(row.name)}」</h2>
+  return `<h2>正在裝「${esc(row.name)}」</h2>
 <p class="lead" id="app-sub">請稍候，不用做任何事。</p>
 <div id="app-install" class="card"><p style="margin:0" id="app-msg">準備中…</p></div>
 <div id="app-actions"></div>`;
@@ -244,7 +259,14 @@ export function appInstallScript() {
       .then(function(r){ return r.json().catch(function(){ return null; }); })
       .then(function(j){
         if (!j) { fin(false, '這次安裝沒有完成，請再試一次。'); return; }
-        if (j.state === 'done') { fin(true, j.message || '裝好了', j.url ? '<a class="btn" style="margin-top:12px" href="' + j.url + '">打開我的 Arcrun</a>' : ''); return; }
+        if (j.state === 'done') {
+          // #420：裝完直接打開那個 App（伺服器給的 url 指到 Portal 的 #/app/<id>）。已有 Arcrun 的人自動帶進去；
+          // 新裝的人頁面上還有別的事（建帳號等），只給按鈕、不自動跳走。
+          var openLabel = j.open_label || '打開 App';
+          fin(true, j.message || '裝好了', j.url ? '<a class="btn" id="app-open" style="margin-top:12px" href="' + esc(j.url) + '">' + esc(openLabel) + '</a>' : '');
+          if (j.url && !cfg.wait) { say((j.message || '裝好了') + ' 正在帶你進去…'); setTimeout(function(){ location.href = j.url; }, 1800); }
+          return;
+        }
         if (j.state === 'in_progress') { from = j.resume_from || 0; hash = j.resume_hash || ''; say('還在裝，請稍候…'); setTimeout(step, 300); return; }
         if (j.state === 'retry') { if (++tries > 20) { fin(false, j.message || '暫時連不上，請稍後再試一次。'); return; } from = j.resume_from || from; hash = j.resume_hash || hash; say(j.message || '稍等一下…'); setTimeout(step, 6000); return; }
         fin(false, j.message || '這次安裝沒有完成，請再試一次。', '', j.action);

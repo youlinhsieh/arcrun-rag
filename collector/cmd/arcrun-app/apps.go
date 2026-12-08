@@ -148,6 +148,25 @@ func reconnectMsg(name string) string {
 	return "「" + name + "」需要重新連線一次（這台電腦的連線憑證已失效或太舊）"
 }
 
+// staleServerMsg：手上是舊的整台租戶金鑰（不是 dk1），而這台雲端沒有換發端點、Portal 又不認它。
+// 這時「重新連線」沒有用——精靈重新登入，舊伺服器發的還是同一種金鑰，再打一次還是 401——
+// 所以不叫用戶按，改說實話：是伺服器版本太舊（inkstone/arcrun-rag#421）。
+func staleServerMsg(name string) string {
+	return "「" + name + "」所在的知識庫伺服器版本太舊，還不認這台電腦的連線憑證。請管理員把地端版更新到最新版（重新連線沒有用）"
+}
+
+// unauthorizedMsg：打 Portal 端點吃到 401 時的畫面用語。回 (句子, 要不要請用戶重新連線)。
+//
+//	dk1（綁本人）被拒 ⇒ 憑證真的失效（停用／被移出／被撤）⇒ 請重新連線
+//	不是 dk1 ⇒ prepareKey 已經試過換發而沒換成（雲端沒這支）⇒ 是伺服器太舊，不叫用戶按沒用的鈕
+//	沒有鑰匙 ⇒ 舊版連的帳號，重新連線才會拿到
+func unauthorizedMsg(acc accountCfg) (string, bool) {
+	if k := syncKey(acc); k != "" && !collector.IsBoundKey(k) {
+		return staleServerMsg(accountName(acc)), false
+	}
+	return reconnectMsg(accountName(acc)), true
+}
+
 // prepareKey（inkstone/arcrun-rag#402，leo：同步鑰匙有效時不准叫用戶重新連線）：
 // 帳號手上若是舊的整台租戶金鑰（不是 dk1），先用它加上 email 背景向雲端換綁本人的 dk1，換到就存起來，
 // 用戶看不到。回傳：
@@ -269,7 +288,7 @@ func (a *App) listAppsCore(accIdx int) UIAppList {
 		return out
 	}
 	if status == http.StatusUnauthorized {
-		out.Error = reconnectMsg(out.Account)
+		out.Error, _ = unauthorizedMsg(acc)
 		return out
 	}
 	if status != http.StatusOK {

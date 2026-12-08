@@ -108,7 +108,7 @@ while IFS= read -r f; do
   cp "$COLLECTOR/$f" "$DEST/$f"
   N=$((N+1))
 done < <(files_list)
-echo "  ℹ️ 臨時樹：$DEST（$N 個檔，不在原 repo 底下）"
+echo "  ℹ️ 臨時樹：${DEST}（$N 個檔，不在原 repo 底下）"
 # 這裡是全新的 git repo——`git rev-parse --show-toplevel` 只會指到 $DEST 自己，
 # 任何原本靠 repo 根才拿得到的東西都會在這裡消失。
 git -C "$DEST" init -q

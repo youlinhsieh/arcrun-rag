@@ -52,6 +52,16 @@ test('diffMarket：新上架／升版／下架／不變，列得出「從幾版�
   assert.match(t, /不變：notes@1\.4\.0/);
 });
 
+test('diffMarket：版本一樣但介紹改了＝intro，算變動、進簽核清單（inkstone/Arcrun#622）', () => {
+  const oldI = { apps: [{ id: 'kb', version: '1.1.0', intro: { body: ['舊'], screenshots: [] } }, { id: 'kb_map', version: '1.2.0' }] };
+  const newI = { apps: [{ id: 'kb', version: '1.1.0', intro: { body: ['新'], screenshots: [] } }, { id: 'kb_map', version: '1.2.0' }] };
+  const d = diffMarket(oldI, newI);
+  assert.deepEqual(d.map((x) => [x.id, x.kind]), [['kb', 'intro'], ['kb_map', 'unchanged']]);
+  assert.ok(hasChanges(d));
+  assert.match(renderDiff(d, '2026.12.06-abcdef0'), /kb：1\.1\.0 改了介紹/);
+  assert.ok(!hasChanges(diffMarket(newI, newI)), '介紹沒變就不算變動');
+});
+
 test('第一次上架（線上沒有指標）：全部算新上架', () => {
   const d = diffMarket(null, { apps: [{ id: 'notes', version: '1.4.0' }] });
   assert.deepEqual(d.map((x) => x.kind), ['added']);

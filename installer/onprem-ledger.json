@@ -8,6 +8,15 @@
       "ticket": null,
       "sha256": "d396e8541715e2239728a629ded66ce5815d6a530c726a2b985a8ab2b55afaa1",
       "previous": null
+    },
+    {
+      "version": "1.4.394-onprem.1",
+      "target": "stage",
+      "at": "2026-12-06T09:53:45.534Z",
+      "release": "1.4.394",
+      "ticket": null,
+      "sha256": "6f0b89d85f52ec509a38f460c184a271fdf27a1153d65d810e50cb6b4210ee60",
+      "previous": "1.4.295-onprem.7"
     }
   ]
 }

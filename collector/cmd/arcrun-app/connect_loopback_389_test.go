@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,5 +50,53 @@ func TestDiscoverAPIBaseKeyStyles(t *testing.T) {
 			t.Errorf("%q → %q", b, got)
 		}
 		srv.Close()
+	}
+}
+
+func TestPairingKeepsAuthenticatedHTTPSOrigin(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/portal/daemon/config" {
+			t.Errorf("unexpected path %q", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"config":{"cypher_url":"http://127.0.0.1:8081","namespace":"onprem"}}`))
+	}))
+	defer srv.Close()
+	old := http.DefaultTransport
+	http.DefaultTransport = srv.Client().Transport
+	defer func() { http.DefaultTransport = old }()
+	cfg, err := fetchConfigByLogin(srv.URL, "test@example.test", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Config.CypherURL != srv.URL {
+		t.Fatalf("paired URL = %s, want %s", cfg.Config.CypherURL, srv.URL)
+	}
+}
+
+func TestUpgradeRepairsExistingAccountWithoutRePairing(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	defer srv.Close()
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	defer tr.CloseIdleConnections()
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	old := http.DefaultTransport
+	http.DefaultTransport = tr
+	defer func() { http.DefaultTransport = old }()
+	a := map[string]any{"cypher_url": "http://example.com:8443", "watch_folders": []string{"existing-folder"}, "future_field": "keep"}
+	if err := writeRawCfg(map[string]any{"accounts": []any{a}, "manifest": "test"}); err != nil {
+		t.Fatal(err)
+	}
+	repairSavedEndpoints()
+	cfg, err := loadCfg()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.Accounts[0]
+	if got.CypherURL != "https://example.com:8443" || len(got.WatchFolders) != 1 || got.WatchFolders[0] != "existing-folder" || cfg.raw["accounts"].([]any)[0].(map[string]any)["future_field"] != "keep" {
+		t.Fatal("saved endpoint or folder migration failed")
 	}
 }

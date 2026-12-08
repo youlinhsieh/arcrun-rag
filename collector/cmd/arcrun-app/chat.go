@@ -141,8 +141,7 @@ func askCore(cfg *directConfig, question string, history []ChatTurn) UIChatResul
 	if len(cfg.Accounts) > 1 {
 		linked, lerr := listPrimaryLinks(pbase, syncKey(primary))
 		if lerr != nil && lerr.unauthorized {
-			out.NeedsReconnect = true
-			out.Error = reconnectMsg(pname)
+			out.Error, out.NeedsReconnect = unauthorizedMsg(primary)
 			return out
 		}
 		for i := 1; i < len(cfg.Accounts); i++ {
@@ -191,8 +190,7 @@ func askCore(cfg *directConfig, question string, history []ChatTurn) UIChatResul
 		return out
 	}
 	if status == http.StatusUnauthorized {
-		out.NeedsReconnect = true
-		out.Error = reconnectMsg(pname)
+		out.Error, out.NeedsReconnect = unauthorizedMsg(primary)
 		return out
 	}
 	var body struct {
@@ -300,7 +298,8 @@ func linkAccount(pbase, pkey string, acc accountCfg, name string) (msg string, n
 		return "連不上「" + name + "」：" + err.Error(), false, ""
 	}
 	if status == http.StatusUnauthorized {
-		return reconnectMsg(name), true, ""
+		msg, needs := unauthorizedMsg(acc)
+		return msg, needs, ""
 	}
 	var issued struct {
 		Code string `json:"code"`
@@ -348,7 +347,11 @@ func proxyUnreachable(cfg *directConfig, question string, out *UIChatResult) {
 			continue
 		}
 		if status == http.StatusUnauthorized {
-			x.Reason, x.Detail = "needs_reconnect", reconnectMsg(name)
+			msg, needs := unauthorizedMsg(acc)
+			x.Reason, x.Detail = "link_failed", msg
+			if needs {
+				x.Reason = "needs_reconnect"
+			}
 			continue
 		}
 		var b struct {

@@ -52,7 +52,7 @@ export function marketVersionOf(indexText, now = new Date()) {
 export function appVersions(index) {
   const out = {};
   for (const a of (index && Array.isArray(index.apps) ? index.apps : [])) {
-    if (a && a.id && a.version) out[a.id] = { version: String(a.version), engine_min: a.engine_min ?? null, retired: !!a.retired };
+    if (a && a.id && a.version) out[a.id] = { version: String(a.version), engine_min: a.engine_min ?? null, retired: !!a.retired, intro: a.intro ? JSON.stringify(a.intro) : '' };
   }
   return out;
 }
@@ -67,7 +67,7 @@ export function semverLess(a, b) {
 
 /**
  * 這次上架跟「現在線上那份」比：哪些 App 從幾版到幾版。這張表就是 AHub 簽核單要貼的內容。
- * @returns {{id:string, from:string|null, to:string|null, kind:'added'|'updated'|'downgraded'|'removed'|'unchanged', engine_min:string|null}[]}
+ * @returns {{id:string, from:string|null, to:string|null, kind:'added'|'updated'|'downgraded'|'removed'|'intro'|'unchanged', engine_min:string|null}[]}
  */
 export function diffMarket(oldIndex, newIndex) {
   const a = appVersions(oldIndex);
@@ -76,7 +76,9 @@ export function diffMarket(oldIndex, newIndex) {
   return ids.map((id) => {
     const from = a[id] ? a[id].version : null;
     const to = b[id] ? b[id].version : null;
-    const kind = from === null ? 'added' : to === null ? 'removed' : from === to ? 'unchanged' : semverLess(to, from) ? 'downgraded' : 'updated';
+    // 版本一樣、但介紹（說明段落／截圖，inkstone/Arcrun#622）改了＝'intro'：介紹是資料，不升 App 版本也要能上架、也要進簽核清單。
+    const sameVersion = from !== null && to !== null && from === to;
+    const kind = from === null ? 'added' : to === null ? 'removed' : sameVersion ? (a[id].intro !== b[id].intro ? 'intro' : 'unchanged') : semverLess(to, from) ? 'downgraded' : 'updated';
     return { id, from, to, kind, engine_min: b[id] ? b[id].engine_min : null };
   });
 }
@@ -92,6 +94,7 @@ export function renderDiff(diff, marketVersion) {
     const tail = d.engine_min ? `（需要平台 ≥ ${d.engine_min}）` : '';
     if (d.kind === 'added') lines.push(`- ${d.id}：新上架 ${d.to}${tail}`);
     else if (d.kind === 'removed') lines.push(`- ${d.id}：下架（原 ${d.from}）`);
+    else if (d.kind === 'intro') lines.push(`- ${d.id}：${d.to} 改了介紹（說明或截圖）`);
     else if (d.kind === 'downgraded') lines.push(`- ${d.id}：${d.from} → ${d.to}（⚠ 降版）${tail}`);
     else lines.push(`- ${d.id}：${d.from} → ${d.to}${tail}`);
   }

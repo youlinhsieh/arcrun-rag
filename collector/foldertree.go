@@ -186,6 +186,9 @@ type FolderErrorItem struct {
 	// Detail＝上一次失敗的真因（LastError 截短、單行）。只有「重試中」三個字時，
 	// 使用者和回報的人都看不出卡在哪、也不知道它其實一直在燒額度——畫面放進 hover 與那一列。
 	Detail string `json:"detail,omitempty"`
+	// Reported＝使用者已按過「回報」（inkstone/arcrun-rag#418 第 19 則）。由小幫手在交給 Portal 前填，
+	// collector 寫快照時不填；與整個 ErrorItems 一樣只存本機、不進雜湊。
+	Reported bool `json:"reported,omitempty"`
 }
 
 // errorItemDetail 把 manifest 的 LastError 收成畫面放得下的一句：壓成單行、最多 120 字。

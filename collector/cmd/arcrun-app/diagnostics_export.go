@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -92,6 +93,7 @@ type engineDiagnostics struct {
 type accountDiagnostics struct {
 	InstanceName string         `json:"instance_name"`
 	Host         string         `json:"host"`
+	APIScheme    string         `json:"api_scheme,omitempty"`
 	Cloud        map[string]any `json:"cloud,omitempty"`
 	CloudError   string         `json:"cloud_error,omitempty"`
 }
@@ -188,6 +190,10 @@ func (a *App) buildDiagnosticsPayloadFor(onlyHost string) exportedDiagnostics {
 			continue
 		}
 		ad := accountDiagnostics{InstanceName: accountName(acc), Host: shortHost(acc.CypherURL)}
+		if u, err := url.Parse(acc.CypherURL); err == nil {
+			ad.APIScheme = u.Scheme
+			ad.Host = u.Host
+		}
 		key := acc.APIKey
 		if strings.TrimSpace(key) == "" {
 			key = acc.Namespace // 同 collector/direct.go 的既有 fallback（api_key 空值時退回 namespace）

@@ -13,6 +13,7 @@ dist-msix/root/
 dist/
 # Stage 版（`CHANNEL=stage`）的打包產物（inkstone/arcrun-rag#135）：同一個 commit、同樣的檔名、不同的內容，所以分目錄放。
 dist-stage/
+dist-native/
 dist-msix/
 
 # Python 匯入快取（daemon-version.py 被 import 時產生）。可重現的產物，且綁 Python 版本

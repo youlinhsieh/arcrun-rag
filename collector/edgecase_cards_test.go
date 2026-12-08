@@ -157,14 +157,6 @@ func TestEdgeCaseCards_MatchGoRegistry(t *testing.T) {
 			t.Errorf("標籤 %q 沒有登記在 EdgeCases", want)
 		}
 	}
-	// 前端提示必須與程式一致
-	js, err := os.ReadFile(filepath.Join("cmd", "arcrun-app", "frontend", "src", "main.js"))
-	if err != nil {
-		t.Fatalf("讀不到 main.js：%v", err)
-	}
-	for _, l := range labels {
-		if !strings.Contains(string(js), "'"+l.Label+"': '"+l.FixHint+"'") {
-			t.Errorf("main.js 的 FIX_HINT 缺或不同於 %q → %q", l.Label, l.FixHint)
-		}
-	}
+	// 🔴 inkstone/arcrun-rag#418：小幫手不再有自己的畫面（FIX_HINT 以前在 main.js），
+	//    「怎麼處理」那一句改由 Portal 自己顯示；FixHint 仍是這裡登記的單一來源。
 }

@@ -1,0 +1,112 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func sampleState() UIState {
+	return UIState{
+		Version: "0.18.130",
+		Accounts: []UIAccount{{
+			Name: "公司", Host: "arcrun-cypher-executor.a.workers.dev",
+			Progress: &UIProgress{Total: 352, Done: 340, Waiting: 11, Errors: 1},
+			Status:   UIAccountStatus{Syncing: true},
+			Battery:  &UIBattery{Percent: 80, PctKnown: true, Level: "ok", Line: "今日剩餘用量 80%"},
+			Folders: []UIFolder{
+				{Path: "/Users/x/公司文件", Total: 100, Done: 97, Errors: 1, Sync: "working"},
+				{Path: "/Users/x/報價", Total: 10, Done: 10, Sync: "ok"},
+			},
+		}},
+	}
+}
+
+// 約定 v1（inkstone/Arcrun#619 第 3 則）的欄位形狀逐項核對。
+func TestBuildHelperStatusMatchesContractV1(t *testing.T) {
+	m := buildHelperStatus(sampleState())
+	if m.Type != "arcrun:helper-status" || m.V != 1 {
+		t.Fatalf("type/v 不對：%s %d", m.Type, m.V)
+	}
+	if m.Helper.Version != "0.18.130" || m.Helper.State != "ok" {
+		t.Errorf("helper：%+v", m.Helper)
+	}
+	a := m.Accounts[0]
+	if a.Origin != "https://arcrun-rag-ui.a.workers.dev" || a.Label != "公司" || a.State != "ok" {
+		t.Errorf("account：%+v", a)
+	}
+	if a.Upload.State != "uploading" || a.Upload.Queued != 11 || a.Upload.Done != 340 || a.Upload.Failed != 1 {
+		t.Errorf("upload：%+v", a.Upload)
+	}
+	if len(a.Folders) != 2 || a.Folders[0].State != "syncing" || a.Folders[0].Pending != 3 || a.Folders[0].Failed != 1 || a.Folders[1].State != "ok" {
+		t.Errorf("folders：%+v", a.Folders)
+	}
+	if a.Folders[0].ID == a.Folders[1].ID || !strings.HasPrefix(a.Folders[0].ID, "f") {
+		t.Errorf("folder id 要穩定且不同：%v", a.Folders)
+	}
+	if a.Meter == nil || a.Meter.Line == "" {
+		t.Errorf("碼表那一行應帶上：%+v", a.Meter)
+	}
+}
+
+// JSON 線上形狀：欄位名與約定一模一樣（snake_case 的 bytes_pending）、沒有任何憑證欄位。
+func TestHelperStatusJSONShapeAndNoSecrets(t *testing.T) {
+	raw := buildHelperStatus(sampleState()).encode()
+	var generic map[string]any
+	if err := json.Unmarshal([]byte(raw), &generic); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"type", "v", "helper", "accounts"} {
+		if _, ok := generic[key]; !ok {
+			t.Errorf("缺頂層欄位 %s", key)
+		}
+	}
+	for _, must := range []string{`"bytes_pending"`, `"queued"`, `"current":null`, `"caps"`, `"folders"`} {
+		if !strings.Contains(raw, must) {
+			t.Errorf("JSON 缺 %s：%s", must, raw)
+		}
+	}
+	for _, banned := range []string{"token", "api_key", "kbdb_key", "password", "dk1"} {
+		if strings.Contains(strings.ToLower(raw), banned) {
+			t.Errorf("快照不准帶憑證相關欄位：%s", banned)
+		}
+	}
+}
+
+func TestHelperCapsAreHonest(t *testing.T) {
+	caps := strings.Join(buildHelperStatus(UIState{}).Helper.Caps, ",")
+	for _, must := range []string{"pick-folder", "open-folder", "retry"} {
+		if !strings.Contains(caps, must) {
+			t.Errorf("caps 缺 %s", must)
+		}
+	}
+	// 同步引擎沒有暫停功能：列了就是假的，Portal 會顯示一顆按了沒用的按鈕。
+	for _, banned := range []string{"pause", "resume"} {
+		if strings.Contains(caps, banned) {
+			t.Errorf("沒有實作的動作不准列進 caps：%s", banned)
+		}
+	}
+}
+
+func TestHelperStatusStatesAndEmptyAccounts(t *testing.T) {
+	m := buildHelperStatus(UIState{EngineTrouble: true})
+	if m.Helper.State != "error" || m.Accounts == nil || len(m.Accounts) != 0 {
+		t.Errorf("引擎壞掉要回 error，帳號要是空陣列不是 null：%+v", m)
+	}
+	if !strings.Contains(m.encode(), `"accounts":[]`) {
+		t.Errorf("accounts 要序列化成 []：%s", m.encode())
+	}
+	st := sampleState()
+	st.Accounts[0].Status.Syncing = false
+	st.Accounts[0].Trouble = &UITrouble{Count: 2}
+	m = buildHelperStatus(st)
+	if m.Accounts[0].State != "error" || m.Accounts[0].Upload.State != "error" {
+		t.Errorf("有失敗且沒在同步：upload.error／account.error：%+v", m.Accounts[0])
+	}
+}
+
+func TestEncodeIsStableForChangeDetection(t *testing.T) {
+	if buildHelperStatus(sampleState()).encode() != buildHelperStatus(sampleState()).encode() {
+		t.Error("同一份狀態必須序列化成同一串，推送端才能判斷「沒變就不送」")
+	}
+}

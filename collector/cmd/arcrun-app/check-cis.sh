@@ -8,7 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")"
 # 色票/字體/紋理在共用底層；版面在 style.css ⇒ 兩份都要看
 CSS=frontend/src/arcrun-cis.css
-LAYOUT=frontend/src/style.css
+LAYOUT=frontend/src/loader.css
 HTML=frontend/index.html
 FAIL=0
 ok(){ printf "  ✅ %s\n" "$1"; }
@@ -37,8 +37,7 @@ grep -q "arcrun-lockup-h-paper-trimmed.png" "$HTML" && ok "深色 lockup（裁�
 [ -f frontend/src/assets/arcrun-lockup-h-ink-trimmed.png ] && ok "lockup 檔案存在" || ng "lockup 檔案不存在"
 # 🔴 不准用未裁淨的原始 PNG：1840x560 只有 32% 高是字形，同 height 看起來字很小
 grep -qE 'lockup-h-(ink|paper-on-ink)\.png' "$HTML" && ng "用到未裁淨的原始 lockup（字會太小）" || ok "沒用未裁淨的原始圖"
-# 側邊欄選中態要照 portal（amber 字＋8% 底＋右緣 2px），不是實心膠囊
-grep -q "border-right-color: var(--amber)" "$LAYOUT" && ok "選中態同 portal（右緣 amber）" || ng "選中態未照 portal"
+# （側邊欄選中態那條已移除：小幫手不再有側邊欄，#418）
 grep -q "border-radius: 999px" "$LAYOUT" && ng "還在用膠囊選中態（leo 已否決）" || ok "沒有膠囊選中態"
 grep -q "lockup-h.svg" "$HTML" 2>/dev/null && ng "用到已作廢的 SVG lockup（字腔缺失）" || ok "沒用作廢的 SVG lockup"
 

@@ -151,19 +151,14 @@ func TestPathInsidePackageStore(t *testing.T) {
 	}
 }
 
-// 前端：msix 身分下「版本與更新」頁不放任何更新按鈕。
-func TestFrontendHidesUpdateButtonsWhenStoreManaged(t *testing.T) {
-	b, err := os.ReadFile("frontend/src/main.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
-	i := strings.Index(s, "function pageUpdate(")
-	if i < 0 {
-		t.Fatal("找不到 pageUpdate")
-	}
-	body := s[i : i+1200]
-	if !strings.Contains(body, "channelInfo.storeManaged") || !strings.Contains(body, "action = ''") {
-		t.Fatalf("pageUpdate 缺少 Store 版分支")
+// 托盤面板（inkstone/arcrun-rag#418）：msix 身分下不出現「重新啟動以更新」。
+// 以前這裡驗的是前端「版本與更新」頁的分支；那頁已隨小幫手自有畫面拿掉，更新入口只剩托盤這一項。
+func TestStoreManaged_TrayNeverOffersUpdate(t *testing.T) {
+	asPackage(t, true)
+	prev := currentStaged
+	defer func() { currentStaged = prev }()
+	currentStaged = stagedUpdate{Ready: true, Version: "9.9.9"}
+	if updateReady() {
+		t.Fatal("Store 版更新只由 Store 發，托盤不該出現「重新啟動以更新」")
 	}
 }
