@@ -174,7 +174,7 @@ type helperStatusMsg struct {
 // 每一個都在 helperbridge.go 接好才列。
 var helperCaps = []string{"pick-folder", "open-folder", "retry", "connect-account", "local-app",
 	"open-logs", "open-errors", "report-stall", "remove-folder", "restart-update", "folder-tree",
-	"include-node", "exclude-node", "report-file", "check-update"}
+	"include-node", "exclude-node", "report-file", "check-update", "account-login"}
 
 // folderID 由資料夾路徑得到穩定 id（id 只在本機對回路徑）。
 func folderID(path string) string {

@@ -44,7 +44,7 @@ function showConnect(t) {
   $('u').value = re ? t.reconnectTo : (t.default || '');
   $('e').value = re ? (t.email || '') : '';
   $('p').value = '';
-  showErr('');
+  showErr(t.notice || '');
   $('connect').hidden = false;
   (re ? $('p') : $('u')).focus();
 }

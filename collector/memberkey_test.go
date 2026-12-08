@@ -57,8 +57,8 @@ func TestExchangeLegacyKey(t *testing.T) {
 	if ex := ExchangeLegacyKey(httptest.NewServer(http.NotFoundHandler()).URL, "co", "a@b", "K"); !ex.Unsupported {
 		t.Fatalf("舊雲端沒有端點＝照舊行為：%+v", ex)
 	}
-	if ex := ExchangeLegacyKey("http://x", "co", "", "K"); !ex.Unsupported {
-		t.Fatalf("沒有 email 換不了，照舊行為：%+v", ex)
+	if ex := ExchangeLegacyKey(keyServer(t, 401, `{"error":"session 無效或已過期"}`, nil, nil).URL, "co", "", "K"); !ex.Unsupported {
+		t.Fatalf("沒有 email 又不是有效登入票，照舊行為：%+v", ex)
 	}
 }
 
@@ -77,5 +77,44 @@ func TestUpgradeLegacyKeysWritesConfig(t *testing.T) {
 	}
 	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), "dk1.bGVv.sig") {
 		t.Fatalf("要回寫 config：%v", err)
+	}
+}
+
+// 總管第 15 則：舊金鑰有兩種——租戶金鑰（帶 ?email=）與舊 Portal 登入票（不帶 ?email=）；兩種都要換得到 dk1。
+// 假伺服器照 Arcrun portal.ts 的 /portal/daemon/key 兩條路：帶 email＝只認租戶金鑰（否則 401 key_invalid）；不帶＝只認登入票。
+func TestExchangeLegacyKeyBothKinds(t *testing.T) {
+	var hits []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bearer := r.Header.Get("Authorization")
+		hits = append(hits, r.URL.RawQuery+"|"+bearer)
+		if r.URL.Query().Get("email") != "" {
+			if bearer == "Bearer TENANT64" {
+				_, _ = w.Write([]byte(`{"success":true,"kbdb_key":"dk1.tenant.sig","scope":"member"}`))
+				return
+			}
+			w.WriteHeader(401)
+			_, _ = w.Write([]byte(`{"code":"reconnect_required","reason":"key_invalid"}`))
+			return
+		}
+		if bearer == "Bearer OLDSESSION22" {
+			_, _ = w.Write([]byte(`{"success":true,"kbdb_key":"dk1.session.sig","scope":"member"}`))
+			return
+		}
+		w.WriteHeader(401)
+		_, _ = w.Write([]byte(`{"error":"session 無效或已過期"}`))
+	}))
+	defer srv.Close()
+	ForgetKeyExchangeSupport()
+	if ex := ExchangeLegacyKey(srv.URL, "ns", "leo@x.io", "TENANT64"); ex.Key != "dk1.tenant.sig" {
+		t.Fatalf("租戶金鑰要換到 dk1：%+v", ex)
+	}
+	if ex := ExchangeLegacyKey(srv.URL, "ns", "leo@x.io", "OLDSESSION22"); ex.Key != "dk1.session.sig" {
+		t.Fatalf("舊 Portal 登入票要換到 dk1（第二條路）：%+v hits=%v", ex, hits)
+	}
+	if ex := ExchangeLegacyKey(srv.URL, "ns", "", "OLDSESSION22"); ex.Key != "dk1.session.sig" {
+		t.Fatalf("沒有 email 也能用登入票換：%+v", ex)
+	}
+	if ex := ExchangeLegacyKey(srv.URL, "ns", "leo@x.io", "GARBAGE"); ex.Key != "" || ex.Inactive || ex.Err != nil || !ex.Unsupported {
+		t.Fatalf("兩種都不是：照舊行為，不當錯誤、不叫重連：%+v", ex)
 	}
 }

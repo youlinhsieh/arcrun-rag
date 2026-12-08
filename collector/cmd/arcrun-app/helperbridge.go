@@ -5,6 +5,7 @@ package main
 // 形狀：
 //   小幫手→Portal  arcrun:embed-token ／ arcrun:helper-status      （helperbridge 的 send）
 //   Portal→小幫手  arcrun:embed-ready ／ arcrun:embed-reconnect ／ arcrun:helper-action
+//   別的帳號的抽屜（#402）：Portal→小幫手 arcrun:account-token-request{account_origin} ⇒ 小幫手→Portal arcrun:account-token{account_origin,token|needs_reconnect}
 //
 // 通道：Portal 呼叫頁面上的 window.__arcrunHelper.post(msg)（見 helperInjectJS，在頁面載入完成後注入），
 //   它走 WebView 原生訊息（Windows chrome.webview／macOS webkit.messageHandlers）呼叫唯一被綁定的物件
@@ -108,6 +109,27 @@ func handleHelperMessage(h bridgeHost, cfg *directConfig, currentIdx int, raw st
 		}
 		// 憑證拿不到時不回 token：Portal 會自己送 embed-reconnect（或顯示它的錯誤），不留壞掉的登入頁。
 		h.send(buildHelperStatus(h.status()))
+	case "arcrun:account-token-request":
+		// inkstone/arcrun-rag#402（leo 12-08）：Portal 裡打開「別的已連帳號」的抽屜時，那個帳號的 Portal 在內嵌框裡，
+		// 不該又要登入一次。頂層 Portal 向小幫手要那個帳號的同步憑證，再轉給內嵌框。
+		// 🔴 與 embed-token 分開成另一種訊息：回覆帶 account_origin，頂層 Portal 不會把別人的憑證當成自己的。
+		// 🔴 只認「小幫手自己連著的帳號」：origin 必須完全等於某個已連帳號的 Portal origin，不給 origin 不回退成目前帳號。
+		origin := strings.TrimRight(strings.TrimSpace(firstNonEmpty(m.AccountOrigin, m.Origin)), "/")
+		if origin == "" {
+			return
+		}
+		idx := accountIdxForOrigin(cfg, origin, -1)
+		if idx < 0 {
+			return
+		}
+		t := h.embedToken(idx)
+		msg := map[string]any{"type": "arcrun:account-token", "v": helperProtoV, "account_origin": origin}
+		if t.Token != "" {
+			msg["token"] = t.Token
+		} else {
+			msg["needs_reconnect"] = true // 沒有憑證就老實說，不叫內嵌框去打密碼
+		}
+		h.send(msg)
 	case "arcrun:embed-reconnect":
 		h.showConnect(accountIdxForOrigin(cfg, firstNonEmpty(m.AccountOrigin, m.Origin), currentIdx))
 	case "arcrun:helper-action":

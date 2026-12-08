@@ -353,3 +353,35 @@ process.exit(ok?0:1);`
 		t.Fatalf("注入腳本在 JS 引擎裡行為不對：%v\n%s", err, out)
 	}
 }
+
+// #402：抽屜裡別的已連帳號——頂層 Portal 要那個帳號的憑證，回覆帶 account_origin、與自己的 embed-token 分開。
+func TestAccountTokenRequestForOtherConnectedAccount(t *testing.T) {
+	cfg := &directConfig{Accounts: []accountCfg{
+		{InstanceName: "geek", CypherURL: "https://arcrun-cypher-executor.a.workers.dev"},
+		{InstanceName: "leo21c", CypherURL: "https://arcrun-cypher-executor.c.workers.dev"},
+	}}
+	h := newFakeHost()
+	h.token = UIEmbedToken{Token: "DK1-LEO"}
+	handleHelperMessage(h, cfg, 0, `{"type":"arcrun:account-token-request","account_origin":"https://arcrun-rag-ui.c.workers.dev/"}`)
+	if len(h.sent) != 1 {
+		t.Fatalf("應回一則，得到 %v", h.sent)
+	}
+	m := h.sent[0].(map[string]any)
+	if m["type"] != "arcrun:account-token" || m["token"] != "DK1-LEO" || m["account_origin"] != "https://arcrun-rag-ui.c.workers.dev" {
+		t.Fatalf("回覆不對：%v", m)
+	}
+	// 沒連過的 origin、沒給 origin：什麼都不回（不退回目前帳號）
+	h2 := newFakeHost()
+	handleHelperMessage(h2, cfg, 0, `{"type":"arcrun:account-token-request","account_origin":"https://evil.example.com"}`)
+	handleHelperMessage(h2, cfg, 0, `{"type":"arcrun:account-token-request"}`)
+	if len(h2.sent) != 0 {
+		t.Fatalf("沒連過的帳號不該拿到憑證：%v", h2.sent)
+	}
+	// 沒有憑證：只說要重新連線，不帶 token
+	h3 := newFakeHost()
+	h3.token = UIEmbedToken{NeedsReconnect: true}
+	handleHelperMessage(h3, cfg, 0, `{"type":"arcrun:account-token-request","account_origin":"https://arcrun-rag-ui.c.workers.dev"}`)
+	if m := h3.sent[0].(map[string]any); m["token"] != nil || m["needs_reconnect"] != true {
+		t.Fatalf("無憑證回覆不對：%v", m)
+	}
+}

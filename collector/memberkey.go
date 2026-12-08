@@ -60,17 +60,42 @@ func ForgetKeyExchangeSupport() {
 func ExchangeLegacyKey(cypherURL, tenant, email, legacyKey string) KeyExchange {
 	base := strings.TrimSuffix(strings.TrimSpace(cypherURL), "/")
 	tenant, email, legacyKey = strings.TrimSpace(tenant), strings.TrimSpace(email), strings.TrimSpace(legacyKey)
-	if base == "" || tenant == "" || email == "" || legacyKey == "" {
+	if base == "" || legacyKey == "" {
 		return KeyExchange{Unsupported: true}
 	}
 	if v, no := exchangeUnsupported.Load(base); no && time.Since(v.(time.Time)) < exchangeUnsupportedTTL {
 		return KeyExchange{Unsupported: true}
 	}
-	req, err := http.NewRequest(http.MethodGet, base+"/portal/daemon/key?email="+url.QueryEscape(email), nil)
+	// 舊金鑰有兩種（雲端 /portal/daemon/key 兩條路都認，Arcrun portal.ts）：
+	//   ① 舊的整台租戶金鑰（64 碼 HMAC）：要帶 ?email=，雲端比對租戶金鑰並確認帳號啟用中
+	//   ② 舊的 Portal 登入票（#390 時代存的 portal_session，leo21c 那把 22 碼很可能是這種）：不帶 ?email=，
+	//      雲端當登入票認人。帶了 ?email= 反而會被當租戶金鑰比對而回 key_invalid。
+	// 先試 ①（有 email 才試），對不上（key_invalid／舊雲端不認）再試 ②；任何一條換到 dk1 就算成功。
+	if tenant != "" && email != "" {
+		ex := exchangeOnce(base, tenant, email, legacyKey)
+		if ex.Key != "" || ex.Inactive || ex.Err != nil || !ex.Unsupported {
+			return ex
+		}
+		if _, no := exchangeUnsupported.Load(base); no {
+			return ex // 雲端根本沒有這支端點（404／405），第二條也一樣沒有
+		}
+	}
+	return exchangeOnce(base, "", "", legacyKey)
+}
+
+// exchangeOnce 打一次 GET /portal/daemon/key。email 空＝②（Bearer 當 Portal 登入票）。
+func exchangeOnce(base, tenant, email, legacyKey string) KeyExchange {
+	u := base + "/portal/daemon/key"
+	if email != "" {
+		u += "?email=" + url.QueryEscape(email)
+	}
+	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
 		return KeyExchange{Err: err}
 	}
-	req.Header.Set("X-Arcrun-API-Key", tenant)
+	if tenant != "" {
+		req.Header.Set("X-Arcrun-API-Key", tenant)
+	}
 	req.Header.Set("Authorization", "Bearer "+legacyKey)
 	resp, err := memberKeyHTTP.Do(req)
 	if err != nil {
@@ -84,7 +109,8 @@ func ExchangeLegacyKey(cypherURL, tenant, email, legacyKey string) KeyExchange {
 			KbdbKey string `json:"kbdb_key"`
 		}
 		if json.Unmarshal(raw, &out) != nil || !IsBoundKey(out.KbdbKey) {
-			return KeyExchange{Err: fmt.Errorf("換發回應看不懂")}
+			// 200 卻沒有綁本人的憑證：這台雲端不是這個換法（例如別的端點剛好也回 200），照舊行為，不當成暫時錯誤
+			return KeyExchange{Unsupported: true}
 		}
 		return KeyExchange{Key: out.KbdbKey}
 	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed:
@@ -99,7 +125,7 @@ func ExchangeLegacyKey(cypherURL, tenant, email, legacyKey string) KeyExchange {
 		if out.Reason == "account_inactive" || out.Code == "account_inactive" {
 			return KeyExchange{Inactive: true}
 		}
-		// 其他 401（舊雲端不認這個換法）：不當成錯誤，照舊行為
+		// 其他 401（key_invalid、登入票過期、舊雲端不認這個換法）：不當成錯誤，照舊行為
 		return KeyExchange{Unsupported: true}
 	}
 	return KeyExchange{Err: fmt.Errorf("知識庫回了 HTTP %d", resp.StatusCode)}

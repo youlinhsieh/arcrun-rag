@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	collector "arcrun-rag/collector"
 )
 
 type shellState struct {
@@ -80,6 +82,8 @@ type startTarget struct {
 	Idx         int    `json:"idx"`
 	// NeedRestart＝剛連上的知識庫網頁網址不在啟動時放行的名單裡，要重開小幫手一次狀態列才接得上。
 	NeedRestart bool `json:"needRestart,omitempty"`
+	// Notice＝連線畫面上方的一句人話（為什麼要重新連線）。
+	Notice string `json:"notice,omitempty"`
 }
 
 func (a *App) resolveStartTarget() startTarget {
@@ -142,16 +146,44 @@ func (a *App) handleLoaderMessage(raw string) bool {
 		t := a.resolveStartTarget()
 		if t.Screen == "" && t.URL != "" {
 			// #418 第 8 則：目前帳號連不上就換下一個連得上的；全都連不上 ⇒ 離線畫面（自動重試）。
+			// #402（正式版 0.18.137 緊急）：同時先把舊的租戶金鑰背景換成 dk1，並優先開「登入票備妥」的帳號；
+			// 沒有可用憑證的帳號不再丟用戶到 Portal 登入頁（打密碼只會被拒），改開預填好網址與 email 的連線畫面。
 			if cfg, _ := loadCfg(); cfg != nil {
-				switch i := pickReachableAccount(cfg, t.Idx, portalReachable); {
+				i, rank, ranks := pickLoginAccount(cfg, t.Idx, portalReachable, func(i int) bool {
+					inactive, transient := prepareKey(cfg, i)
+					name := accountName(cfg.Accounts[i])
+					switch {
+					case inactive:
+						appLog("帳號 %d（%s）：雲端說這個帳號已停用或被移出，需要重新連線", i, name)
+					case transient != "":
+						appLog("帳號 %d（%s）：舊憑證暫時換不到 dk1（%s）", i, name, transient)
+					case collector.IsBoundKey(cfg.Accounts[i].KbdbKey):
+						appLog("帳號 %d（%s）：舊憑證已換成綁本人的 dk1", i, name)
+					default:
+						appLog("帳號 %d（%s）：這台雲端沒有換發功能（版本較舊），維持舊憑證", i, name)
+					}
+					return inactive
+				}, func(i int) int { return linkedMainScore(cfg, i) })
+				switch {
 				case i < 0:
 					appLog("所有知識庫都連不上，顯示離線畫面並自動重試")
 					a.sendLoader(startTarget{Screen: "offline", Idx: t.Idx})
 					return true
-				case i != t.Idx:
-					appLog("帳號 %d 連不上，改開帳號 %d", t.Idx, i)
+				case ranks[i] >= rankNoKey:
 					acc := cfg.Accounts[i]
+					appLog("開啟帳號 %d（%s，%s）：沒有可用的同步憑證（%s），顯示重新連線畫面（不開 Portal 登入頁）", i, accountName(acc), shortHost(acc.CypherURL), rankName(ranks[i]))
+					t = computeStartTarget(cfg, true, i, i, a.GetChannel().DefaultConnect)
+					t.Notice = reconnectNotice(acc, ranks[i])
+					a.shell.mu.Lock()
+					a.shell.connectIdx = i
+					a.shell.mu.Unlock()
+				default:
+					acc := cfg.Accounts[i]
+					if i != t.Idx {
+						appLog("預設帳號 %d 不能直接登入或連不上，改開帳號 %d", t.Idx, i)
+					}
 					t = startTarget{URL: portalStartURL(shortHost(acc.CypherURL), acc.PortalURL), Idx: i}
+					appLog("開啟帳號 %d（%s）Portal：%s（登入票：%s；開的是整合頁所在的主帳號，沒有主帳號時才照順序）", i, accountName(acc), t.URL, rankName(rank))
 				}
 			}
 		}
@@ -227,6 +259,7 @@ func (a *App) onDomReady() {
 		for _, js := range portalSeedScripts(cfg.Accounts) {
 			runtime.WindowExecJS(a.ctx, js)
 		}
+		appLog("登入票：%s", seedSummary(cfg.Accounts))
 	}
 	runtime.WindowExecJS(a.ctx, helperInjectJS(allowedPortalOrigins(cfg.Accounts), bridgeSecret))
 	a.pushStatus(true)
