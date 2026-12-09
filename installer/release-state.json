@@ -1,7 +1,7 @@
 {
- "fingerprint": "dc29c09734acae458ebc056cba13100c30250d7330500e7775aaa75ff7eef444",
- "release": "1.4.410",
- "built": "2026-12-08",
+ "fingerprint": "99b2e811454ea5f5bf57f0b44fe9e548fafa3966e6f8a297696879bff7930f46",
+ "release": "1.4.411",
+ "built": "2026-12-09",
  "installer": {
   "fingerprint": "eb960a3056fdfd2ac1022e1d0c7018155b4cf54f5d0b94c8155a622baf61d533",
   "version": "1.0.123"

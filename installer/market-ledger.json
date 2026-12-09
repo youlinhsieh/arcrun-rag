@@ -1465,6 +1465,16 @@
       "previous": "2026.12.08-d0ec1c2",
       "floor_bundle_version": "1.4.410",
       "ui_fingerprint": "a05fd873343dd0ce61cc0d541813a7f55bc48a8185123ad2128cfb8e538c87ea"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.09-9df6fb5",
+      "target": "stage",
+      "at": "2026-12-09T03:27:06.052Z",
+      "ticket": null,
+      "previous": "2026.12.08-a05fd87",
+      "floor_bundle_version": "1.4.411",
+      "ui_fingerprint": "9df6fb5fdb550ad36c05f7f8cead7cf2c27b8f1d05294bd30fc139c9acf1cc18"
     }
   ]
 }
