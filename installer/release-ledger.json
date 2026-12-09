@@ -1861,7 +1861,24 @@
    "fingerprint": "fac48ec725b874c42cbbf5603d72537cf565657fa87bc6f49c0c733e7305e203",
    "built": "2026-12-08",
    "shipped": {
-    "stage": "2026-12-08T13:51:57.496Z"
+    "stage": "2026-12-08T13:51:57.496Z",
+    "prod": "2026-12-08T14:15:43.188Z"
+   }
+  },
+  "1.4.409": {
+   "commit": "5944095ceee826de5043a83d3f8b2e4c418a773d",
+   "fingerprint": "e17179ed8f975858d4d58f81bbc380671759134132a0aef8e753152ede362f62",
+   "built": "2026-12-08",
+   "shipped": {
+    "stage": "2026-12-08T14:39:42.349Z"
+   }
+  },
+  "1.4.410": {
+   "commit": "5e503b238e324103a7ce236de0b85cf121ffbabd",
+   "fingerprint": "dc29c09734acae458ebc056cba13100c30250d7330500e7775aaa75ff7eef444",
+   "built": "2026-12-08",
+   "shipped": {
+    "stage": "2026-12-08T15:08:37.355Z"
    }
   }
  }
