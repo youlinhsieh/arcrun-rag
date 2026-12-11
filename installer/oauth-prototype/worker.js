@@ -300,8 +300,8 @@ const STALL_MS = 300000; // 5 分鐘
 // 對 @<commit> 則**永久不變、永不供舊**。⇒ 推 bundle 的收尾步驟＝
 //   ① cd bundles repo && git rev-parse HEAD ② 換掉下面這行 ③ 部署本 worker（見 install-flow-map §3.5）
 // **漏做 ②③ ＝ 用戶永遠拿舊版**，比 @main 更明確地壞 ⇒ 好處是「壞法可預測、驗一次就知道」。
-const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@2a871450e2f4cfea7e61e28a0c71028f0b127853';
-const BUNDLE_BUILT = '2026-12-10'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
+const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@85638243dd34f610bd02dba5740d8967c634f274';
+const BUNDLE_BUILT = '2026-12-11'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
 function bundleBase(env) {
   return (env && env.BUNDLE_BASE ? String(env.BUNDLE_BASE) : DEFAULT_BUNDLE_BASE).replace(/\/+$/, '');
 }
@@ -3042,6 +3042,66 @@ export async function ensureInstanceSecretsToken(token, accountId, opts = {}) {
 }
 
 /**
+ * inkstone/Arcrun#650（意圖 inkstone/InkStoneCo#386）：替實例種網頁推播金鑰 `VAPID_KEYS`。
+ *
+ * 病灶：cypher 沒有 `VAPID_KEYS` ⇒ `/portal/push/config` 回 `enabled:false` ⇒ AR 設定的推播鈴鐺
+ * 顯示「還沒開通」。#646 的金鑰只由人手放在 youlin stage，leo21c 與所有新裝實例都沒有。
+ *
+ * 規則（與 cli `vapid-keys.ts`、cypher `parseVapidKeys` 同形，不另造一條路）：
+ *   ① 實例身上已經有 `VAPID_KEYS` ⇒ 零寫入（換了金鑰，所有舊訂閱全失效）。
+ *      每次安裝／更新都會經過這裡：cypher 重新部署若讓 Secret 掉了，這一輪會補回來。
+ *   ② 沒有 ⇒ 產一組 P-256（JWK JSON：kty／crv／x／y／d），用手上這把 OAuth token 寫成 Workers Secret。
+ *   ③ 讀不到清單／沒有寫入權 ⇒ 回報實情，不假裝種好。
+ *
+ * 紅線：私鑰只在這個函式的區域變數與那一次 PUT 的 body；不 log、不進回傳值、錯誤訊息不含值。
+ *
+ * @returns {Promise<{state:'present'|'seeded'|'needs-grant'|'failed', message:string}>} 不含金鑰值
+ */
+export const VAPID_SECRET_NAME = 'VAPID_KEYS';
+
+export async function generateVapidKeysJson() {
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  return JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y, d: jwk.d });
+}
+
+export async function ensureVapidKeys(token, accountId, opts = {}) {
+  const targetScript = opts.targetScript || 'arcrun-cypher-executor';
+  const path = `/accounts/${accountId}/workers/scripts/${targetScript}/secrets`;
+  const errMsg = (e) => String((e && (e.cfMessage || e.message)) || e).slice(0, 200);
+
+  // ① 已經有就不動
+  try {
+    const list = await cfFetch(token, path);
+    if (Array.isArray(list) && list.some((x) => x && x.name === VAPID_SECRET_NAME)) {
+      return { state: 'present', message: `${VAPID_SECRET_NAME} 已在 ${targetScript} 身上，不動（換了舊訂閱會全失效）` };
+    }
+  } catch (e) {
+    return { state: 'failed', message: `讀不到 ${targetScript} 的 secrets 清單：${errMsg(e)}` };
+  }
+
+  // ② 沒有 ⇒ 產生並寫入（值只進這次 PUT 的 body）
+  try {
+    const text = await generateVapidKeysJson();
+    await cfFetch(token, path, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: VAPID_SECRET_NAME, text, type: 'secret_text' }),
+    });
+  } catch (e) {
+    const status = e && e.status;
+    if (status === 401 || status === 403) {
+      return {
+        state: 'needs-grant',
+        message: `這次的授權沒有寫入 ${targetScript} secrets 的權限，所以這台的推播鈴鐺還不能開通；重新安裝／更新並完成授權後會自動種好。`,
+      };
+    }
+    return { state: 'failed', message: `寫入 ${VAPID_SECRET_NAME} 失敗：${errMsg(e)}` };
+  }
+  return { state: 'seeded', message: `已替 ${targetScript} 種好 ${VAPID_SECRET_NAME}（推播鈴鐺開通；之後不會再換）` };
+}
+
+/**
  * inkstone/arcrun-rag#334（母票 inkstone/Arcrun#399）：打 cypher 要帶合法憑證。
  *
  * 相容期（cypher 的 CYPHER_AUTH_COMPAT_UNTIL）之後，只有租戶名（`X-Arcrun-API-Key: <ns>`）
@@ -4339,7 +4399,7 @@ export {
   GrantUnavailable, GRANT_TTL, UPDATE_REUSE_STEPS,
   readPrepared, writePrepared, activatePreparedVersion, switchWithSecretGuard, prepareChainGuard, handleInstanceUpdateStatus,
   emailIndexKey, liveGrantForEmail, instanceIsGone, ensureUpdateToken, timingSafeEqual, alreadyInstalledPage,
-  backfillEmailIndex,
+  backfillEmailIndex, instanceAlreadyCurrent,
 };
 
 /**
@@ -5470,6 +5530,17 @@ async function runInstallSteps(env, sid, progress, force) {
       progress.result.secretsTokenError = String((e && e.message) || e).slice(0, 400);
     }
 
+    // inkstone/Arcrun#650：網頁推播金鑰（`VAPID_KEYS`）。每一輪無條件跑、已有就不動（冪等）；
+    // cypher 重部署讓 Secret 掉了這裡會補。失敗不擋安裝，記進結果（不含金鑰值）。
+    try {
+      const v = await ensureVapidKeys(token, accountId);
+      progress.result.vapidKeys = v.state;
+      if (v.state === 'needs-grant' || v.state === 'failed') progress.result.vapidKeysError = v.message;
+    } catch (e) {
+      progress.result.vapidKeys = 'failed';
+      progress.result.vapidKeysError = String((e && e.message) || e).slice(0, 300);
+    }
+
     // inkstone/arcrun-rag#212：cron trigger 同步（`wrangler.toml` 的 `[triggers]` 只有
     // `wrangler deploy` 讀得到，而用戶走的是 script API ⇒ 排程從來沒被設上去過）。
     //
@@ -6079,6 +6150,7 @@ body{margin-top:0 !important}
 <nav class="xnav">
   <div class="xwrap">
     <a href="${navSite}/">首頁</a>
+    <a href="${navSite}/apps">App</a>
     <a href="/" class="on">安裝</a>
     <a href="${navDocs}/">📖 說明文件</a>
   </div>
@@ -7576,6 +7648,57 @@ async function handleGrantRevoke(request, env) {
 }
 
 /**
+ * inkstone/Arcrun#318：這台實例現在是不是**真的**已經是最新——快速、唯讀、不開始任何更新。
+ *
+ * 五格全部成立才回 current:true，任何一格不成立或問不到都回 false（呼叫端照舊跑完整更新）：
+ *   ① 上一趟**完整做完**的快照記的釘點 ＝ 現在這條通道的釘點（快照只在安裝／更新 state=done 才前進，
+ *      所以被中斷的更新＝快照還停在舊釘點＝不會被當成最新）
+ *   ② 實例自己的版本探針：cypher／ui 的版號、commit、mail relay 設定都對得上（probeInstanceStale scope 'none'）
+ *   ③ MCP 自己報的版本沒落後（cypher 新不代表 MCP 也新，Arcrun#310）
+ *   ④ 資料層世代跟得上（cypher /health 的 data_layer.ok）——版號一樣但資料層落後必須讓更新照跑
+ *   ⑤ 帳號上 manifest 要求的每一顆 worker 都在（#179 帳號現實）
+ *
+ * @returns {Promise<{current:boolean, reason:string}>}
+ */
+async function instanceAlreadyCurrent(env, accountId) {
+  try {
+    const snap = await env.INSTALLER_KV.get(instanceKey(accountId), 'json');
+    if (!snap || !snap.result || !snap.result.subdomain) return { current: false, reason: 'no_snapshot' };
+    if (snap.bundleBase !== bundleBase(env)) return { current: false, reason: 'pin_changed' };
+    const subdomain = snap.result.subdomain;
+    const manifest = await fetchBundleManifest(env);
+    if (!manifest || !Array.isArray(manifest.core)) return { current: false, reason: 'no_manifest' };
+    const wantVer = manifest.release
+      ? String(manifest.release)
+      : (manifest.built || '') + '+' + (bundleBase(env).split('@')[1] || '').slice(0, 7);
+    const cypherHealth = `https://arcrun-cypher-executor.${subdomain}.workers.dev/health`;
+    const [probe, mcp, health] = await Promise.all([
+      probeInstanceStale({
+        healthUrl: cypherHealth,
+        uiVersionUrl: `https://arcrun-rag-ui.${subdomain}.workers.dev/__version`,
+        wantVer,
+        wantCommit: sourceCommitOf(manifest.source),
+        timeoutMs: 4000,
+      }),
+      manifest.release
+        ? probeMcpLagging({ healthUrl: `https://arcrun-mcp.${subdomain}.workers.dev/health`, wantVer: String(manifest.release), timeoutMs: 4000 })
+        : Promise.resolve({ lagging: false }),
+      fetch(cypherHealth, { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).catch(() => null),
+    ]);
+    if (probe.scope !== 'none') return { current: false, reason: 'instance_stale:' + probe.scope };
+    if (mcp.lagging !== false) return { current: false, reason: 'mcp_lagging' };
+    if (!health || !health.data_layer || health.data_layer.ok !== true) return { current: false, reason: 'data_layer' };
+    const tok = await grantAccessToken(env, accountId);
+    const present = await listAccountWorkerNames(tok.access_token, accountId);
+    const missing = missingFromAccount(manifest.core.map((c) => c.name), present);
+    if (missing.length) return { current: false, reason: 'missing_workers' };
+    return { current: true, reason: 'ok' };
+  } catch (_) {
+    return { current: false, reason: 'unknown' };
+  }
+}
+
+/**
  * POST /api/instance/update — **Portal 的「更新到最新版」按鈕打的就是這支。**
  *
  * leo 2026-08-29：「如果他已經在 portal 登入狀態，應該可以直接更新」
@@ -7626,6 +7749,16 @@ async function handleInstanceUpdate(request, env, ctx) {
   const live = await readUpdateChain(env, accountId);
   if (live && Date.now() - Number(live.at || 0) < UPDATE_CHAIN_STALE_MS) {
     return json({ ok: true, state: 'busy', reason: 'background', message: UPDATE_BACKGROUND_MESSAGE });
+  }
+
+  // inkstone/Arcrun#318：實例**已經是最新**就直接說「已是最新」，不開始更新、不佔冷卻、不回 busy。
+  // 過去這裡一律跑完整一趟 runUpdate；「什麼都沒變」的那一趟光是問帳號現實／探針／schema 就常超過 FIRST_BATCH_WAIT_MS，
+  // 於是 leo 在已是最新版（1.4.418）按下去，畫面卻顯示「更新中」。
+  // 判準偏保守：任何一格問不到或不一致 ⇒ 不當成最新，照舊跑完整更新（寧可多跑，不假裝最新）。
+  const current = await instanceAlreadyCurrent(env, accountId);
+  if (current.current) {
+    return json({ ok: true, state: 'done', deployed: 0, switched: 0, guards: [], reason: null, upToDate: true, ms: 0,
+      message: '你已經是最新版，沒有需要更新的東西。' });
   }
 
   // 冷卻期：擋連打（同一台實例 60 秒內只跑一次）。
@@ -8373,6 +8506,15 @@ function installWarnings(result) {
       title: '之後改密碼或新增金鑰，需要再授權一次 Cloudflare',
       body: '功能都能用，只是那幾個動作會多一步',
       detail: String(r.secretsTokenError),
+      audience: 'user',
+    });
+  }
+  if (r.vapidKeysError) {
+    // inkstone/Arcrun#650：推播金鑰沒種成 ⇒ AR 設定的推播鈴鐺顯示「還沒開通」（其餘功能不受影響）。
+    out.push({
+      title: '推播鈴鐺還沒開通',
+      body: '其他功能都能用，只是通知推播暫時不會送出',
+      detail: String(r.vapidKeysError),
       audience: 'user',
     });
   }

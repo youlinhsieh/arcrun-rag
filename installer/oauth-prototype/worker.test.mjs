@@ -54,6 +54,8 @@ import worker, {
   verifyStepVerdict,
   // inkstone/Arcrun#246 c18505：常駐最小權限 CF_SECRETS_API_TOKEN
   ensureInstanceSecretsToken,
+  ensureVapidKeys,
+  VAPID_SECRET_NAME,
   SECRETS_TOKEN_PREFIX,
   OAUTH_TOKEN_MINT_SCOPE,
   // inkstone/Arcrun#196 comment 6144：警告的收件人（用戶／我們）分流
@@ -5437,6 +5439,74 @@ test('#246 常駐 token 沒種成 ⇒ 警告卡給用戶（有出路），且 ru
   const src = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
   assert.ok(src.indexOf('await ensureInstanceSecretsToken(token, accountId)') > src.indexOf("progress.result.secretsSynced = true"),
     '呼叫點要在 secretsSynced 之後（cypher 部署完才寫得進 secret）');
+});
+
+// ── inkstone/Arcrun#650：安裝／更新時替實例種 VAPID_KEYS（網頁推播金鑰）──
+function installFetchVapid({ existing = [], listStatus = 200, putStatus = 200 } = {}) {
+  const log = [];
+  installFetch((url, init) => {
+    const method = (init.method || 'GET').toUpperCase();
+    log.push({ url, method, body: init.body });
+    if (!/\/workers\/scripts\/[^/]+\/secrets$/.test(url)) return { status: 404, json: {} };
+    if (method === 'GET') {
+      return listStatus === 200 ? cfOk(existing) : { status: listStatus, json: { success: false, errors: [{ code: 10000, message: 'Authentication error' }] } };
+    }
+    if (method === 'PUT') {
+      return putStatus === 200 ? cfOk({}) : { status: putStatus, json: { success: false, errors: [{ code: 10000, message: 'Authentication error' }] } };
+    }
+    return { status: 404, json: {} };
+  });
+  return log;
+}
+
+test('#650 推播金鑰：沒有 VAPID_KEYS ⇒ 種一次（P-256 JWK、寫在 cypher），回傳與錯誤都不含私鑰', async () => {
+  const log = installFetchVapid({ existing: [{ name: 'KBDB_INTERNAL_TOKEN' }] });
+  let out;
+  try { out = await ensureVapidKeys('oauth-tok', 'acct-1'); } finally { restoreFetch(); }
+  assert.equal(out.state, 'seeded');
+  const puts = log.filter((c) => c.method === 'PUT');
+  assert.equal(puts.length, 1);
+  assert.match(puts[0].url, /scripts\/arcrun-cypher-executor\/secrets$/);
+  const body = JSON.parse(puts[0].body);
+  assert.equal(body.name, VAPID_SECRET_NAME);
+  assert.equal(body.type, 'secret_text');
+  const jwk = JSON.parse(body.text);
+  assert.equal(jwk.kty, 'EC');
+  assert.equal(jwk.crv, 'P-256');
+  assert.ok(jwk.x && jwk.y && jwk.d, '形狀要和 cypher parseVapidKeys 讀的一致');
+  assert.ok(!JSON.stringify(out).includes(jwk.d), '🔴 回傳值不含私鑰');
+});
+
+test('#650 推播金鑰：已有 VAPID_KEYS ⇒ 零寫入（換了舊訂閱全失效）；連跑兩次也不寫', async () => {
+  const log = installFetchVapid({ existing: [{ name: VAPID_SECRET_NAME }] });
+  let a, b;
+  try { a = await ensureVapidKeys('oauth-tok', 'acct-1'); b = await ensureVapidKeys('oauth-tok', 'acct-1'); } finally { restoreFetch(); }
+  assert.equal(a.state, 'present');
+  assert.equal(b.state, 'present');
+  assert.equal(log.filter((c) => c.method !== 'GET').length, 0, '不得有任何寫入');
+});
+
+test('#650 推播金鑰：沒有寫入權 ⇒ 誠實回 needs-grant，不假裝種好；讀不到清單 ⇒ failed 且不亂寫', async () => {
+  let log = installFetchVapid({ putStatus: 403 });
+  let out;
+  try { out = await ensureVapidKeys('oauth-tok', 'acct-1'); } finally { restoreFetch(); }
+  assert.equal(out.state, 'needs-grant');
+  assert.match(out.message, /權限/);
+  assert.equal(log.filter((c) => c.method === 'PUT').length, 1);
+
+  log = installFetchVapid({ listStatus: 403 });
+  try { out = await ensureVapidKeys('oauth-tok', 'acct-1'); } finally { restoreFetch(); }
+  assert.equal(out.state, 'failed');
+  assert.equal(log.filter((c) => c.method === 'PUT').length, 0, '清單都讀不到就不能冒險覆蓋');
+});
+
+test('#650 推播金鑰沒種成 ⇒ 警告卡；種成／已有就不示警；呼叫點在 secretsSynced 之後', () => {
+  const c = installWarnings({ vapidKeysError: '沒有寫入權' }).find((x) => /推播鈴鐺/.test(x.title));
+  assert.ok(c);
+  assert.equal(c.audience, 'user');
+  assert.ok(!installWarnings({ vapidKeys: 'seeded' }).some((x) => /推播鈴鐺/.test(x.title)));
+  const src = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+  assert.ok(src.indexOf('await ensureVapidKeys(token, accountId)') > src.indexOf("progress.result.secretsSynced = true"));
 });
 
 test('#246 OAuth client 還沒登記 token scope（invalid_scope）⇒ 退回基礎五項重走一次，不讓安裝／更新全斷；只退一次', async () => {

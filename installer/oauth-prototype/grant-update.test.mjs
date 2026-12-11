@@ -35,6 +35,7 @@ import worker, {
   writePrepared,
   activatePreparedVersion, switchWithSecretGuard, prepareChainGuard,
   runUpdateChainBatch, kickUpdateChain, readUpdateChain,
+  instanceAlreadyCurrent,
 } from './worker.js';
 
 // --- 測試替身 -------------------------------------------------------------
@@ -945,3 +946,68 @@ test('#408 runUpdate 帶 resume：游標只在版本對得上時才還原；對�
     assert.ok(!names.includes('stale-from-snapshot'), '快照裡的舊游標一律不信');
   }
 });
+
+
+// ---------------------------------------------------------------------------
+// inkstone/Arcrun#318：已是最新時按「更新」不再回 busy／更新中
+// ---------------------------------------------------------------------------
+const PIN = 'https://cdn.test/x@aaaaaaa1111111';
+function currentWorld({ cypherVer = '1.4.9', dataLayerOk = true, missing = null, mcpBuild = '1.4.9' } = {}) {
+  const core = [{ name: 'arcrun-cypher-executor', sha256: 's1' }, { name: 'arcrun-http-request', sha256: 's2' }];
+  const tok = tokenEndpoint();
+  return (url, init) => {
+    if (url.endsWith('/manifest.json')) return { status: 200, json: { release: '1.4.9', built: '2026-12-11', core } };
+    if (url.includes('arcrun-cypher-executor.sub1.workers.dev/health')) {
+      return { status: 200, json: { ok: true, status: dataLayerOk ? 'ok' : 'degraded', data_layer: { ok: dataLayerOk },
+        bundle_version: cypherVer, mail_relay_configured: true } };
+    }
+    if (url.includes('arcrun-rag-ui.sub1.workers.dev/__version')) return { status: 200, json: { ui_fingerprint: 'f', bundle_version: '1.4.9' } };
+    if (url.includes('arcrun-mcp.sub1.workers.dev/health')) return { status: 200, json: { build: mcpBuild } };
+    if (url.includes('/workers/scripts')) {
+      const names = core.map((c) => c.name).filter((n) => n !== missing);
+      return { status: 200, json: { success: true, result: names.map((id) => ({ id })) } };
+    }
+    return tok(url, init);
+  };
+}
+async function seedCurrent(env, acct, bundleBase = PIN) {
+  await env.INSTALLER_KV.put('grant:' + acct, JSON.stringify({ refresh_token: 'rt-0', accountId: acct }));
+  await env.INSTALLER_KV.put('instance:' + acct, JSON.stringify({ at: 1, bundleBase, result: { subdomain: 'sub1', accountId: acct } }));
+}
+
+test('#318 實例已是最新（釘點、版號、資料層、帳號上的 worker 都對）⇒ 回「已是最新」，不回 busy、也不進冷卻', async () => {
+  const env = { INSTALLER_KV: makeKV(), BUNDLE_BASE: PIN };
+  await seedCurrent(env, 'acct-cur');
+  const tok = await ensureUpdateToken(env, 'acct-cur');
+  installFetch(currentWorld());
+  try {
+    const res = await worker.fetch(new Request('https://i.test/api/instance/update', {
+      method: 'POST', headers: { authorization: 'Bearer ' + tok }, body: JSON.stringify({ accountId: 'acct-cur' }) }), env, { waitUntil() {} });
+    const b = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(b.ok, true);
+    assert.equal(b.state, 'done');
+    assert.equal(b.deployed, 0);
+    assert.match(b.message, /已經是最新版/);
+    assert.equal(await env.INSTALLER_KV.get('updcool:acct-cur'), null, '沒有開始更新就不該佔冷卻');
+  } finally { restoreFetch(); }
+});
+
+for (const [label, opts, seedBase] of [
+  ['上一趟被中斷（快照釘點還是舊的）', {}, 'https://cdn.test/x@oldoldold0000'],
+  ['cypher 版號落後', { cypherVer: '1.4.8' }, PIN],
+  ['資料層沒跟上', { dataLayerOk: false }, PIN],
+  ['帳號上少一顆 worker', { missing: 'arcrun-http-request' }, PIN],
+  ['MCP 自報落後', { mcpBuild: '1.4.1' }, PIN],
+]) {
+  test(`#318 不是最新就不能說最新：${label}`, async () => {
+    const env = { INSTALLER_KV: makeKV(), BUNDLE_BASE: PIN };
+    await seedCurrent(env, 'acct-x', seedBase);
+    installFetch(currentWorld(opts));
+    try {
+      const r = await instanceAlreadyCurrent(env, 'acct-x');
+      assert.equal(r.current, false, label + ' ⇒ 要照舊跑完整更新：' + r.reason);
+      assert.notEqual(r.reason, 'unknown', '要因為正確的原因被判不是最新，不是探針本身炸掉：' + r.reason);
+    } finally { restoreFetch(); }
+  });
+}

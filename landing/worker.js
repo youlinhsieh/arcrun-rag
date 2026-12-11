@@ -908,6 +908,7 @@ body{margin-top:0 !important}
 <nav class="xnav">
   <div class="xwrap">
     <a href="/" class="on">首頁</a>
+    <a href="/apps">App</a>
     <a href="__INSTALL_BASE__/">安裝</a>
     <a href="__DOCS_BASE__/">📖 說明文件</a>
   </div>
