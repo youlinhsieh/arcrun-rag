@@ -16,6 +16,17 @@ const SEMVER = /^\d+\.\d+\.\d+$/;
 /** 單一請求內最多接力幾輪（Workers 每請求 subrequest 有上限；剩下的交回前端再打）。 */
 export const IMPORT_ROUNDS_PER_REQUEST = 4;
 
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+const SVG_PATH_RE = /^[MmLlHhVvCcSsQqTtAaZz0-9eE.,\s-]{1,600}$/;
+/** 安裝頁大圖示用：目錄那一行 intro 裡的 tile（底色）與 icon_path（線條圖示）；壞的略過。 */
+function introLook(intro) {
+  if (!intro || typeof intro !== 'object') return {};
+  const out = {};
+  if (typeof intro.tile === 'string' && HEX_RE.test(intro.tile)) out.tile = intro.tile;
+  if (typeof intro.icon_path === 'string' && SVG_PATH_RE.test(intro.icon_path)) out.icon_path = intro.icon_path;
+  return out;
+}
+
 /** 把目錄檔收成可顯示的列。壞的一行略過（不整份丟掉）；格式不對回 null。 */
 export function parseIndex(text) {
   let j;
@@ -38,6 +49,7 @@ export function parseIndex(text) {
       version: a.version,
       author: typeof a.author === 'string' ? a.author : '',
       retired: a.retired === true,
+      ...introLook(a.intro),
       engine_min: typeof a.engine_min === 'string' ? a.engine_min : undefined,
       package: { url: a.package.url, sha256: typeof a.package.sha256 === 'string' ? a.package.sha256.toLowerCase() : undefined },
     });
@@ -178,29 +190,108 @@ export function appEntryBody(row, { esc, siteUrl, errorKey, known = false }) {
   // #383：錯誤提示統一用 recovery.mjs 的目錄（發生什麼／你的東西現在怎樣／按鈕），按鈕回這頁的表單
   const key = errorKey === 'session' ? 'state' : errorKey;
   const notice = key && RECOVERY[key] ? renderRecoveryCard(buildRecovery(key, { primaryHref: '#email' })) : '';
-  // #420：標題就是「安裝 <App>」（圖示在頁首）。「會一起裝好平台」只對還沒有 Arcrun 的人說一行；
-  // 這個瀏覽器已經裝過（known）就整行不出現，也不提 Cloudflare 授權。
-  const platformLine = known ? '' : `\n<p id="platform-line" style="margin:0 0 14px;padding:10px 14px;font-size:15px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2)">會一起裝好 Arcrun 平台，裝在你自己的 Cloudflare。</p>`;
-  const cfHint = known ? '' : `\n  <p class="hint" style="text-align:center;margin-top:14px">第一次使用會跳到 Cloudflare 的官方頁面請你確認授權一次，確認完會自動跳回來。</p>`;
+  // 排版照設計稿 system-dev/design/20261210-App介紹頁與安裝頁（Install）：大圖示＋「安裝 X」、
+  // 表單左名右值、只有一顆主按鈕、字跟著狀態換（取得辨識碼 → 安裝 X）、寄出用 toast（U3／U4／U8）。
+  // 第一次來的人不認得 Arcrun：頁面不解釋平台；授權那一步只在還沒有 Arcrun 的人身上出現（known＝裝過就不出現）。
+  // 有錯誤退回來時（辨識碼不對…）直接站在第二步，不用再寄一次。
+  const step2 = !!(key && RECOVERY[key]);
+  const auth = known ? '' : `<div id="in-auth" class="in-auth"${step2 ? '' : ' hidden'}><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6zM9 12l2 2 4-4"></path></svg><span>下一步：授權你的 Cloudflare 帳號</span></div>`;
   return `
+<style>${INSTALL_CSS}</style>
+<div id="in-toast" class="in-toast" role="status" hidden></div>
 ${notice}
-<h2>安裝 ${esc(row.name)}</h2>
-<p class="lead" style="margin-bottom:16px">${esc(row.summary)}</p>${platformLine}
-<p class="hint" style="margin-top:0;margin-bottom:24px">版本 ${esc(row.version)}${row.author ? `｜${esc(row.author)}` : ''}</p>
+${appTileHtml(row, esc)}
+<h2 class="in-title" style="text-align:center;margin-bottom:28px">安裝 ${esc(row.name)}</h2>
 
-<form class="card" method="GET" action="/${esc(row.id)}/go">
-  <label for="email">你登記用的 Email</label>
-  <input id="email" name="email" type="email" placeholder="you@example.com" autocomplete="email" spellcheck="false" required>
-  <div style="height:14px"></div>
-  <label for="code">辨識碼</label>
-  <input id="code" name="code" type="text" placeholder="例如 BLKYLR9M" autocomplete="off" spellcheck="false" required>
-  <p class="hint">填你登記那封信裡的 Email 和辨識碼——這是確認是你本人，不是要你的密碼。找不到？<a href="${esc(siteUrl)}" target="_blank" rel="noopener">重新申請一組</a>，用同一個 Email 就會再寄給你。</p>
-  <div style="height:14px"></div>
-  <p class="hint" style="margin:0">授權：Sustainable Use License。自用免費、可做內部業務；不可轉售或包成服務賣給別人。<a href="${esc(siteUrl)}/license" target="_blank" rel="noopener">看全文</a></p>
-  <label for="agree" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="agree" name="agree" type="checkbox" value="1" required style="width:auto;margin:0">我已閱讀並同意授權條款</label>
-  <div style="height:20px"></div>
-  <button class="btn" type="submit">安裝 ${esc(row.name)}</button>${cfHint}
-</form>`;
+<form class="in-form" method="GET" action="/${esc(row.id)}/go" id="in-form">
+  <div class="in-row"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" spellcheck="false" required></div>
+  <div class="in-row" id="in-code-row"${step2 ? '' : ' hidden'}><label for="code">辨識碼</label><input id="code" name="code" type="text" autocomplete="one-time-code" spellcheck="false" style="letter-spacing:3px;font-weight:700"><button type="button" class="in-link" id="send-code" hidden aria-label="重寄辨識碼" title="重寄辨識碼"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 11-2.6-5.9M20 4v5h-5"></path></svg></button></div>
+  <label for="agree" class="in-agree" id="in-agree"${step2 ? '' : ' hidden'}><input id="agree" name="agree" type="checkbox" value="1" style="width:auto;margin:0">我已閱讀並同意<a href="${esc(siteUrl)}/license" target="_blank" rel="noopener">授權條款</a></label>
+  ${auth}
+  <button class="in-btn" type="button" id="in-go" data-step="${step2 ? 2 : 1}" data-name="${esc(row.name)}" data-known="${known ? 1 : 0}">${step2 ? `安裝 ${esc(row.name)}` : '取得辨識碼'}</button>
+</form>
+<script>${installFormScript(row.id)}</script>`;
+}
+
+/** 大圖示（設計稿 Install：88px 圓角底色＋線條圖示；目錄沒有 tile／icon_path 就用 emoji）。 */
+export function appTileHtml(row, esc) {
+  const tile = row.tile || '#B04A2F';
+  const mark = row.icon_path
+    ? `<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${esc(row.icon_path)}"></path></svg>`
+    : `<span style="font-size:42px;line-height:1">${esc(row.icon)}</span>`;
+  return `<div class="in-head"><div class="in-tile" aria-hidden="true" style="background:${esc(tile)}">${mark}</div></div>`;
+}
+
+const INSTALL_CSS = `
+.in-head{display:flex;justify-content:center;margin:12px 0 16px}
+.in-tile{width:88px;height:88px;border-radius:23px;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(23,24,26,.16),0 1px 2px rgba(23,24,26,.10)}
+.in-title{margin:0;font-size:28px;font-weight:700}
+.in-form{display:flex;flex-direction:column;gap:12px;max-width:440px;margin:0 auto}
+.in-row{display:flex;align-items:center;gap:12px}
+.in-row label{width:64px;flex-shrink:0;font-size:15px;font-weight:500;margin:0}
+.in-row input{flex:1;min-width:0;height:46px;box-sizing:border-box;margin:0}
+.in-row[hidden],.in-agree[hidden],.in-auth[hidden],.in-link[hidden]{display:none}
+.in-agree{display:flex;gap:8px;align-items:center;font-size:14px;font-weight:400;margin:0}
+.in-auth{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #E4E1DA;border-radius:12px;padding:16px;color:#B04A2F}
+.in-auth span{color:#24262A;font-size:16px}
+.in-btn{width:100%;min-height:50px;border:0;border-radius:10px;background:#B04A2F;color:#fff;font-weight:700;font-size:17px;font-family:inherit;cursor:pointer;margin-top:8px}
+.in-btn:hover{background:#963F27}.in-btn:active{background:#7F3520}
+.in-btn:focus-visible,.in-link:focus-visible{outline:3px solid #B04A2F;outline-offset:2px}
+.in-btn:disabled{background:#D9D5CD;color:#4A4D54;cursor:default}
+.in-link{flex-shrink:0;width:40px;height:40px;border:0;border-radius:8px;background:transparent;color:#4A4D54;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.in-link:hover{background:rgba(23,24,26,.07)}
+.in-toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);z-index:50;white-space:normal;overflow-wrap:anywhere;word-break:break-word;text-align:center;box-sizing:border-box;width:max-content;background:#2B2D31;color:#fff;font-size:14px;border-radius:10px;padding:10px 16px;box-shadow:0 3px 12px rgba(0,0,0,.25);max-width:calc(100vw - 32px)}
+.in-toast[hidden]{display:none}
+`;
+
+/** 安裝表單的前端：一顆主按鈕、字隨狀態換（取得辨識碼 → 安裝 X）；寄出／失敗用 toast；重寄＝冷卻後出現的圖示鈕。 */
+export function installFormScript(appId = '') {
+  const app = JSON.stringify(String(appId)).replace(/</g, '\\u003c');
+  return `(function(){var f=document.getElementById('in-form'),b=document.getElementById('in-go'),e=document.getElementById('email'),c=document.getElementById('code'),
+cr=document.getElementById('in-code-row'),ag=document.getElementById('in-agree'),au=document.getElementById('in-auth'),rs=document.getElementById('send-code'),t=document.getElementById('in-toast');if(!f||!b)return;
+var name=b.getAttribute('data-name'),known=b.getAttribute('data-known')==='1',tm=0;
+function toast(m){t.textContent=m;t.hidden=false;clearTimeout(tm);tm=setTimeout(function(){t.hidden=true;},4000);}
+function step2(){b.setAttribute('data-step','2');cr.hidden=false;ag.hidden=false;if(au)au.hidden=false;b.textContent='安裝 '+name;}
+function send(){if(!e.value||!e.checkValidity()){toast('Email：格式不對');e.focus();return;}
+var prev=b.textContent;b.disabled=true;b.textContent='寄送中';rs.hidden=true;
+fetch('/api/app/request-code',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:e.value,app:${app}})})
+.then(function(r){return r.json().catch(function(){return null;});})
+.then(function(j){var ok=!!(j&&j.sent);toast((j&&j.message)||'寄送：失敗');
+if(ok){step2();b.disabled=false;c.focus();setTimeout(function(){rs.hidden=false;},30000);}else{b.disabled=false;b.textContent=prev;if(b.getAttribute('data-step')==='2')rs.hidden=false;}})
+.catch(function(){toast('寄送：失敗，稍後再試');b.disabled=false;b.textContent=prev;});}
+b.addEventListener('click',function(){
+if(b.getAttribute('data-step')==='1'){send();return;}
+if(!c.value.trim()){toast('辨識碼：還沒填');c.focus();return;}
+if(!document.getElementById('agree').checked){toast('授權條款：請先勾選');return;}
+b.disabled=true;b.textContent=known?'安裝中':'前往授權';f.submit();});
+rs.addEventListener('click',send);
+f.addEventListener('submit',function(ev){ev.preventDefault();b.click();});
+})();`;
+}
+
+/**
+ * 向 landing 要一組辨識碼寄給這個 Email（第一次來的人沒有碼，就在這頁拿）。
+ * 回 { status, sent, message }：sent 只在 landing 明說信已寄出（email_sent===true）才為 true——
+ * 沒開寄信的環境不假裝成功（回 sent:false＋實話）。
+ */
+export async function requestCode({ landingBase, email, returnBase, app, fetchImpl = fetch }) {
+  const em = String(email || '').trim().toLowerCase().slice(0, 254);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return { status: 400, sent: false, message: 'Email：格式不對' };
+  let res, data = null;
+  try {
+    res = await fetchImpl(`${landingBase}/api/request-code`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: em, subscribe: false, ...(returnBase ? { return_base: returnBase } : {}), ...(app ? { app } : {}) }),
+    });
+    data = await res.json().catch(() => null);
+  } catch (_) {
+    return { status: 502, sent: false, message: '寄送：暫時連不上，稍後再試' };
+  }
+  if (res.status === 429) return { status: 429, sent: false, message: '寄送：太頻繁，一分鐘後再試' };
+  if (res.ok && data && data.ok === true && data.email_sent === true) return { status: 200, sent: true, message: `已寄到 ${em}` };
+  if (res.ok && data && data.ok === true) return { status: 200, sent: false, message: '寄送：這個環境沒開寄信' };
+  return { status: 502, sent: false, message: '寄送：失敗，稍後再試' };
 }
 
 export function appNotFoundBody(id, rows, { esc }) {
@@ -215,7 +306,7 @@ ${list}
 
 export function appIndexBody(rows, { esc }) {
   return `<h2>選一個 App 來裝</h2>
-<p class="lead">每個 App 都有自己的安裝網址，沒有 Arcrun 的話會一起幫你裝好。</p>
+
 <div class="card"><ul class="plain">${rows.map((r) => `<li><a href="/${esc(r.id)}"><b>${esc(r.icon)} ${esc(r.name)}</b></a>　<span class="hint">${esc(r.summary).slice(0, 60)}</span></li>`).join('')}</ul></div>`;
 }
 
@@ -227,7 +318,8 @@ export function appUnavailableBody() {
 
 /** 安裝進度區塊（已有 Arcrun：直接開始；新裝：等主程式裝完再開始）。 */
 export function appProgressBody(row, { esc }) {
-  return `<h2>正在裝「${esc(row.name)}」</h2>
+  return `<style>${INSTALL_CSS}</style>${appTileHtml(row, esc)}
+<h2>正在裝「${esc(row.name)}」</h2>
 <p class="lead" id="app-sub">請稍候，不用做任何事。</p>
 <div id="app-install" class="card"><p style="margin:0" id="app-msg">準備中…</p></div>
 <div id="app-actions"></div>`;

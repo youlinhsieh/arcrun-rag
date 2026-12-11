@@ -157,6 +157,8 @@ import {
 } from './github-release.mjs';
 import { redactToken } from './gitea-release.mjs';
 import { resolveShipPushRemote, buildShipPush } from './ship-branch-push.mjs';
+import { checkLedgerNotBehind, checkNotOlderThanLive } from './ledger-landing.mjs';
+import { artifactsGitAuth } from './line-source-repo.mjs';
 import { githubSlugOf, httpsUrlOf, probeGithubPush, pushProbeError } from './github-push-probe.mjs';
 import { releaseForgeApi } from './release-forge.mjs';
 
@@ -612,6 +614,25 @@ function publishToR2() {
  */
 function marketOwnsApps(T) {
   return !!(T && T.market && T.market.mainShipCarriesApps !== true);
+}
+
+/**
+ * 在 REPO_ROOT 跑 git，目的地是 Artifacts 時帶 credential helper 認證（token 不進網址、不印）。
+ * 給「出貨前讀遠端帳本」用（inkstone/arcrun-rag#396；只讀，不推）。
+ */
+function ledgerGit(args) {
+  const urlOf = (name) => {
+    const r = spawnSync('git', ['remote', 'get-url', name], { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return r.status === 0 ? r.stdout.trim() : null;
+  };
+  let prefix = []; let env = process.env;
+  const url = urlOf('origin');
+  if (url && isArtifactsRemote(url)) {
+    const a = artifactsGitAuth(url, { srcRoot: REPO_ROOT });
+    prefix = a.prefix; env = { ...process.env, ...a.env };
+  }
+  const r = spawnSync('git', [...prefix, ...args], { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, timeout: 120_000 });
+  return { status: r.status === null ? 1 : r.status, out: `${r.stdout || ''}${r.stderr || ''}`.replace(/\/\/[^/@\s]+:[^/@\s]+@/g, '//***:***@') };
 }
 
 /**
@@ -2041,6 +2062,22 @@ const STEPS = [
     try { sh('git', ['fetch', '-q', 'origin', T.bundles.branch], ctx.bundlesDir); } catch { /* 抓不到：用現有 ref；推送前的預留閘仍會擋 */ }
     isReserved = makeIsReserved({ git: (a) => sh('git', a, ctx.bundlesDir), remoteRef: `origin/${T.bundles.branch}` });
   }
+  // inkstone/arcrun-rag#396：算版號前先取遠端 main 的帳本；本機落後就明確停下，不用舊號算。
+  //   取不到遠端（離線／憑證）只警告——同版號查核與「不得小於線上版」兩關仍在後面。
+  if (shared && !ctx.signedEntry && T.bundles.remote !== 'local-selftest') {
+    const f = ledgerGit(['fetch', '-q', 'origin', 'main']);
+    if (f.status !== 0) {
+      console.log(`   ⚠️ 沒取到遠端 origin/main（${f.out.trim().split('\n').pop()}）——跳過「本機帳本不落後遠端」查核`);
+    } else {
+      const readJson = (rel) => { const r = ledgerGit(['show', `origin/main:${rel}`]); try { return r.status === 0 ? JSON.parse(r.out) : null; } catch { return null; } };
+      const lb = checkLedgerNotBehind({
+        local: (() => { try { return JSON.parse(readFileSync(join(REPO_ROOT, RELEASE_STATE_FILE), 'utf8')); } catch { return null; } })(), remote: readJson(RELEASE_STATE_FILE),
+        localLedger: readLedger(REPO_ROOT), remoteLedger: readJson(LEDGER_FILE),
+      });
+      if (!lb.ok) throw new Error(lb.message);
+      console.log(`   ${lb.message}`);
+    }
+  }
   const { release, fingerprint: builtFingerprint, skipped: skippedReleases } = syncManifest(ctx.bundlesDir, {
     repoRoot: REPO_ROOT, quiet: true, sharedState: shared, isReserved,
     // inkstone/Arcrun#471：App 市集目錄（AHub／報社…）進內容指紋——只換 App 也要出新的累計版號（與 #141 工作流、#353 daemon 同病）。
@@ -2070,6 +2107,9 @@ const STEPS = [
     const sv = checkSameVersion({ ledger: readLedger(REPO_ROOT), release, fingerprint: builtFingerprint, commit: ctx.arcrunHeadSha, ahubStage, isAncestor: sourceIsAncestor });
     if (!sv.ok) throw new Error(sv.message);
     console.log(`   ${sv.message}`);
+    const nl = checkNotOlderThanLive({ release, live: ahubStage, ledger: readLedger(REPO_ROOT) });
+    if (!nl.ok) throw new Error(nl.message);
+    console.log(`   ${nl.message}`);
   }
   const problems = verifyManifest(ctx.bundlesDir, { repoRoot: REPO_ROOT });
   if (problems.length) throw new Error('manifest 機械閘不過：\n' + problems.map((p) => `       • ${p}`).join('\n'));
@@ -3973,6 +4013,14 @@ if (T.bundles.remote !== 'local-selftest') {
     const mark = r.status === 'skip' ? '⏭ 跳過' : '✅ 已落帳';
     console.log(`   📒 出貨落帳 ${mark}`);
     for (const d of r.detail) console.log(`     ${d}`);
+    // inkstone/arcrun-rag#396：出貨線**不自動推 main**（總監裁決：推 main 由主 CC 審過才跑）。
+    //   落帳 commit 沒回 main ⇒ 下一條線會從舊帳算版號；所以這裡把「該推什麼」印清楚，交給主 CC 一行跑。
+    if (r.status !== 'skip' && r.sha) {
+      const sha = String(r.sha);
+      console.log(`\n   📌 落帳 commit ${sha.slice(0, 12)} 還只在本機，**尚未進遠端 main**（出貨線不自動推 main）。`);
+      console.log(`      下一條線出貨前要先看到它——請主 CC 審過後跑 push-main：`);
+      console.log(`        python3 <ISEP>/scripts/push-main --repo ${REPO_ROOT} ${sha}   # 只准快轉、不 force；遠端 main 已往前就先 rebase 再交件`);
+    }
   } catch (e) {
     // 竄改偵測命中（或 git 出錯）：ship 已經部署出去了，但版控落不了帳 ⇒ 這是稽核缺口，
     // 要**吵到讓人看見**，不能安靜吞掉（同 push 站留痕失敗的處理）。

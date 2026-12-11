@@ -204,7 +204,7 @@ func TestSyncWikiIndexCards_失敗記帳顯示並重試(t *testing.T) {
 	if res[0].Status != "failed" || m.WikiIndexFails["00-INDEX"] == nil {
 		t.Fatalf("失敗沒記帳：%+v", res)
 	}
-	if p := m.Progress(); p.Errors() < 1 {
+	if p := m.Progress(); p.Retrying() < 1 { // #428：退避重試中算「自動重試中」，不算 !N 出錯
 		t.Fatalf("畫面 !N 沒算到目錄卡：%+v", p)
 	}
 	// 退避窗口內不重撞
@@ -247,7 +247,7 @@ func TestSyncWikiIndexCards_收卡路退避時看得到且退避結束立刻補�
 	if m.WikiIndexFails["00-INDEX"] == nil {
 		t.Fatal("退避中的目錄卡沒記帳")
 	}
-	if p := m.Progress(); p.Errors() < 1 {
+	if p := m.Progress(); p.Retrying() < 1 { // #428：退避重試中算「自動重試中」，不算 !N 出錯
 		t.Fatalf("畫面 !N 沒算到：%+v", p)
 	}
 	// 退避結束

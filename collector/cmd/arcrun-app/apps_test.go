@@ -107,91 +107,6 @@ func (f *fakeInstance) authed(r *http.Request) bool {
 
 // ── 驗收條件 1：清單來自實例，兩條路都通 ────────────────────────────────
 
-func TestListApps_UsesPortalEndpointWithSyncKey(t *testing.T) {
-	tempHome(t)
-	fi := &fakeInstance{sessionToken: "sess-a", apiKey: "ns-test"}
-	srv := fi.server(t)
-	defer srv.Close()
-	writeCfgWithAccount(t, srv.URL, accountCfg{
-		InstanceName: "我的庫", Email: "a@b.c", APIKey: "ns-test",
-		KbdbKey: "sess-a",
-	})
-
-	got := (&App{}).ListApps(0)
-	if got.Error != "" {
-		t.Fatalf("不該有錯：%s", got.Error)
-	}
-	if got.Source != "portal" {
-		t.Fatalf("該走 Portal 端點，實際走 %q", got.Source)
-	}
-	if len(got.Apps) != 2 || got.Apps[0].ID != "note" || got.Apps[0].Icon != "🗒️" || !got.Apps[0].HasUI {
-		t.Fatalf("清單沒有原樣接住實例的回應：%+v", got.Apps)
-	}
-	if got.Account != "我的庫" {
-		t.Fatalf("知識庫名字不對：%q", got.Account)
-	}
-}
-
-func TestListApps_FallsBackToApiKeyWithoutSyncKey(t *testing.T) {
-	tempHome(t)
-	fi := &fakeInstance{sessionToken: "", apiKey: "ns-test"}
-	srv := fi.server(t)
-	defer srv.Close()
-	// 完全沒有 kbdb_key（＝舊版連的帳號）——九宮格照樣要看得到真資料
-	writeCfgWithAccount(t, srv.URL, accountCfg{Email: "a@b.c", APIKey: "ns-test"})
-
-	got := (&App{}).ListApps(0)
-	if got.Error != "" || got.Source != "apikey" || len(got.Apps) != 2 {
-		t.Fatalf("沒有憑證時該退回舊路 並照樣列出來：%+v", got)
-	}
-}
-
-func TestListApps_StaleKeyFallsBackAndListStillWorks(t *testing.T) {
-	tempHome(t)
-	// 實例已經不認這把憑證（f.sessionToken 與 config 裡那把不同）
-	fi := &fakeInstance{sessionToken: "sess-new", apiKey: "ns-test"}
-	srv := fi.server(t)
-	defer srv.Close()
-	writeCfgWithAccount(t, srv.URL, accountCfg{
-		Email: "a@b.c", APIKey: "ns-test", KbdbKey: "sess-old",
-	})
-
-	got := (&App{}).ListApps(0)
-	if got.Error != "" || got.Source != "apikey" || len(got.Apps) != 2 {
-		t.Fatalf("憑證太舊時清單仍該看得到（退回舊路）：%+v", got)
-	}
-	// 憑證只有 config 裡那一把：不准被清掉（清掉＝同步也斷）
-	cfg, _ := loadCfg()
-	if cfg.Accounts[0].KbdbKey != "sess-old" {
-		t.Fatalf("憑證不該被動：%q", cfg.Accounts[0].KbdbKey)
-	}
-}
-
-// 🔴「問不到」不准偽裝成「一個都沒裝」——實例 5xx 時不准悄悄退回 API key 假裝正常。
-func TestListApps_InstanceErrorIsNotDisguisedAsEmpty(t *testing.T) {
-	tempHome(t)
-	fi := &fakeInstance{sessionToken: "sess-a", apiKey: "ns-test", listStatus: 500}
-	srv := fi.server(t)
-	defer srv.Close()
-	writeCfgWithAccount(t, srv.URL, accountCfg{Email: "a@b.c", APIKey: "ns-test", KbdbKey: "sess-a"})
-
-	got := (&App{}).ListApps(0)
-	if got.Error == "" {
-		t.Fatalf("實例回 500 卻沒有回報錯誤：%+v", got)
-	}
-	if len(got.Apps) != 0 {
-		t.Fatalf("出錯時不該給半份清單：%+v", got.Apps)
-	}
-}
-
-func TestListApps_UnknownAccountSaysSo(t *testing.T) {
-	tempHome(t)
-	writeCfgWithAccount(t, "https://example.invalid", accountCfg{Email: "a@b.c", APIKey: "k"})
-	if got := (&App{}).ListApps(7); got.Error == "" {
-		t.Fatalf("越界的索引該回錯，不是空清單")
-	}
-}
-
 // 驗收 1（#402）：config 裡沒有 portal_session，詳情／動作照常；舊 config 殘留的 portal_session 載入時被抹掉。
 func TestLegacyPortalSessionIsScrubbedAndKeyStillWorks(t *testing.T) {
 	tempHome(t)
@@ -219,13 +134,6 @@ func TestLegacyPortalSessionIsScrubbedAndKeyStillWorks(t *testing.T) {
 }
 
 // ── 純函式 ──────────────────────────────────────────────────────────────
-
-func TestParseAppList_FallsBackToIdWhenNameMissing(t *testing.T) {
-	apps := parseAppList([]byte(`{"apps":[{"id":"x","name":"","icon":"","has_ui":false,"version":"1"}]}`))
-	if len(apps) != 1 || apps[0].Name != "x" {
-		t.Fatalf("沒有名字時該退回 id：%+v", apps)
-	}
-}
 
 // ── 方向 A：嵌入 Portal 時交出的憑證 ─────────────────────────────────────
 

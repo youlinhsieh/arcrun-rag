@@ -1887,7 +1887,64 @@
    "fingerprint": "99b2e811454ea5f5bf57f0b44fe9e548fafa3966e6f8a297696879bff7930f46",
    "built": "2026-12-09",
    "shipped": {
-    "stage": "2026-12-09T03:44:43.547Z"
+    "stage": "2026-12-09T03:44:43.547Z",
+    "prod": "2026-12-09T04:29:59.621Z"
+   }
+  },
+  "1.4.412": {
+   "commit": "9c02f7387e6faaec2ade8604e5fde6d6649631fb",
+   "fingerprint": "01c948c52eee0899ff24ec214f60bc298c3adfc9081bb881f11688a73989bfe6",
+   "built": "2026-12-09",
+   "shipped": {
+    "stage": "2026-12-09T11:26:04.842Z"
+   }
+  },
+  "1.4.413": {
+   "commit": "37102402215483a08f9fa2b68db09a31932776b5",
+   "fingerprint": "40cd55af3cdc07e74a49a198793f3a0d41d407f4b222ecb3c30f3bed6ce2bf99",
+   "built": "2026-12-09",
+   "shipped": {
+    "stage": "2026-12-09T13:05:13.181Z"
+   }
+  },
+  "1.4.414": {
+   "commit": "8f922fe47c9085eb3f026ae8dd1fb97a4643e1a5",
+   "fingerprint": "bc503239f44fb5d69a5881135c4ef3b31cdf0074da941d0c5e574e057a5960af",
+   "built": "2026-12-10",
+   "shipped": {
+    "stage": "2026-12-10T10:23:07.021Z"
+   }
+  },
+  "1.4.415": {
+   "commit": "36689743ff57c6e4eea10c3002cb60b1761ac619",
+   "fingerprint": "fe77c5be5f9e8a43229f31429d42cea016ec026991c08840ce62771633dad810",
+   "built": "2026-12-10",
+   "shipped": {
+    "stage": "2026-12-10T12:57:29.607Z"
+   }
+  },
+  "1.4.416": {
+   "commit": "6af11b6da5c86601e165826b34bec25ebff49a6b",
+   "fingerprint": "b3bd60805f796e40cf66552589eaae1c4118b78bfad98c6c524c1a62347daa2e",
+   "built": "2026-12-10",
+   "shipped": {
+    "stage": "2026-12-10T13:55:49.201Z"
+   }
+  },
+  "1.4.417": {
+   "commit": "eeec27afcb6684bbac9cf49225fc5af1faa69cf9",
+   "fingerprint": "5ca314164a09a29803c66d1c67d3f6c183335bdaefaac595ff0697530b67bd07",
+   "built": "2026-12-10",
+   "shipped": {
+    "stage": "2026-12-10T14:36:21.914Z"
+   }
+  },
+  "1.4.418": {
+   "commit": "dbe97604a647636929e777d7198dbd30f3eb577d",
+   "fingerprint": "713de8b05ceeff7f1754f62c22d54fe53a371ea697e993da8ec2c261f50dd4f1",
+   "built": "2026-12-10",
+   "shipped": {
+    "stage": "2026-12-10T15:57:10.469Z"
    }
   }
  }

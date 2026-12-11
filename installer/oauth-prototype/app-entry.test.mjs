@@ -49,7 +49,7 @@ test('清單與 App 頁只從 /apps/index.json 來；目錄沒有或已下架的
   assert.equal(page.status, 200);
   const t = await page.text();
   assert.match(t, /<title>安裝 筆記<\/title>/);
-  assert.match(t, /<h2>安裝 筆記<\/h2>/);
+  assert.match(t, /<h2[^>]*>安裝 筆記<\/h2>/);
   assert.match(t, /action="\/notes\/go"/);
   for (const id of ['nope', 'old_one', 'x%20y', 'NOTES']) {
     const r = await call(e, '/' + id);
@@ -221,20 +221,62 @@ test('(b) 授權回來後：sess 帶著 app；/install 頁出現 App 進度區�
   assert.match(js, /\/api\/app\/install/);
 });
 
-test('#420 App 頁：標題、圖示是那個 App；「會一起裝好平台」只對沒裝過的人出現一行，裝過的整行不出現、也不提 CF 授權', async () => {
+test('#420 App 頁：標題、圖示是那個 App；頁面不解釋平台、不叫人去別處申請；CF 那句只講接下來做什麼、裝過的不出現', async () => {
   const e = env();
   const fresh = await (await call(e, '/notes')).text();
   assert.match(fresh, /<title>安裝 筆記<\/title>/);
   assert.match(fresh, /rel="icon" href="data:image\/svg\+xml,/);
-  assert.match(fresh, /class="appmark-icon"[^>]*>📝</);
+  assert.match(fresh, /class="in-tile"[^>]*>[^]*?📝</);
   assert.doesNotMatch(fresh, /Arcrun 知識庫/); // 頁首不是 Arcrun 品牌
-  assert.doesNotMatch(fresh, /按下去會發生什麼/);
-  assert.equal((fresh.match(/會一起裝好 Arcrun 平台，裝在你自己的 Cloudflare/g) || []).length, 1);
-  assert.match(fresh, /Cloudflare 的官方頁面請你確認授權一次/);
+  assert.doesNotMatch(fresh, /會一起裝好|裝在你自己的 Cloudflare|平台/);
+  assert.doesNotMatch(fresh, /重新申請|你登記|登記那封信/); // 第一次來的人沒有登記過
+  assert.match(fresh, /id="in-go"[^>]*>取得辨識碼</); // 就在這頁拿碼：同一顆按鈕，字隨狀態換
+  assert.match(fresh, /下一步：授權你的 Cloudflare 帳號/);
   const known = await (await call(e, '/notes', { headers: { cookie: 'arcrun_known=1' } })).text();
-  assert.doesNotMatch(known, /會一起裝好 Arcrun 平台/);
-  assert.doesNotMatch(known, /確認授權一次|跳到 Cloudflare/);
-  assert.match(known, /<h2>安裝 筆記<\/h2>/);
+  assert.doesNotMatch(known, /下一步：授權你的 Cloudflare/);
+  assert.match(known, /<h2[^>]*>安裝 筆記<\/h2>/);
+});
+
+test('#420 toast 窄螢幕：可換行、長 Email 會斷行、寬度不超過螢幕（不再 nowrap 被切）', async () => {
+  const html = await (await call(env(), '/notes')).text();
+  const css = (html.match(/\.in-toast\{[^}]*\}/) || [''])[0];
+  assert.ok(css, '找得到 .in-toast 樣式');
+  assert.doesNotMatch(css, /white-space:nowrap/);
+  assert.match(css, /overflow-wrap:anywhere/);
+  assert.match(css, /max-width:calc\(100vw - 32px\)/);
+});
+
+test('#420 寄辨識碼：Email 當場要碼；信真的寄出才說已寄到，沒開寄信的環境不假裝成功', async () => {
+  const mk = (resp, status = 200) => async (url, init) => {
+    mk.last = { url, body: JSON.parse(init.body) };
+    return new Response(JSON.stringify(resp), { status });
+  };
+  const L = 'https://landing.example';
+  const ok = await AppEntry.requestCode({ landingBase: L, email: ' Leo@Example.com ', fetchImpl: mk({ ok: true, email_sent: true }) });
+  assert.deepEqual([ok.status, ok.sent, ok.message], [200, true, '已寄到 leo@example.com']);
+  assert.equal(mk.last.url, `${L}/api/request-code`);
+  assert.equal(mk.last.body.email, 'leo@example.com');
+  const off = await AppEntry.requestCode({ landingBase: L, email: 'a@b.co', fetchImpl: mk({ ok: true, message: '已登記！' }) });
+  assert.equal(off.sent, false);
+  assert.match(off.message, /沒開寄信/);
+  const bad = await AppEntry.requestCode({ landingBase: L, email: 'nope', fetchImpl: mk({}) });
+  assert.equal(bad.status, 400);
+  const rate = await AppEntry.requestCode({ landingBase: L, email: 'a@b.co', fetchImpl: mk({ ok: false }, 429) });
+  assert.equal(rate.status, 429);
+  const down = await AppEntry.requestCode({ landingBase: L, email: 'a@b.co', fetchImpl: async () => { throw new Error('x'); } });
+  assert.equal(down.sent, false);
+});
+
+test('#420 /api/app/request-code：走 worker 打到 landing /api/request-code', async () => {
+  const e = env({ LANDING_BASE: 'https://landing.example' });
+  const seen = [];
+  globalThis.fetch = async (url, init) => { seen.push(String(url)); return new Response(JSON.stringify({ ok: true, email_sent: true }), { status: 200 }); };
+  try {
+    const r = await call(e, '/api/app/request-code', { method: 'POST', body: JSON.stringify({ email: 'x@y.co' }) });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { sent: true, message: '已寄到 x@y.co' });
+    assert.ok(seen.includes('https://landing.example/api/request-code'));
+  } finally { restore(); }
 });
 
 test('#420 App 名稱圖示只讀市集目錄：換目錄那一行，頁面跟著換（沒有第二份清單）', async () => {
@@ -242,8 +284,8 @@ test('#420 App 名稱圖示只讀市集目錄：換目錄那一行，頁面跟�
   const e = env({ DIST: fakeR2({ 'apps/index.json': idx2 }) });
   const t = await (await call(e, '/ahub')).text();
   assert.match(t, /<title>安裝 AHub<\/title>/);
-  assert.match(t, /<h2>安裝 AHub<\/h2>/);
-  assert.match(t, /class="appmark-icon"[^>]*>🧭</);
+  assert.match(t, /<h2[^>]*>安裝 AHub<\/h2>/);
+  assert.match(t, /class="in-tile"[^>]*>[^]*?🧭</);
 });
 
 test('#420 沒有 Arcrun 的人授權回來走 /install：頁籤與頁首也是那個 App；有 Arcrun 的人 /go 頁同樣', async () => {
@@ -252,5 +294,21 @@ test('#420 沒有 Arcrun 的人授權回來走 /install：頁籤與頁首也是�
   await e.INSTALLER_KV.put(`sess:${sid}`, JSON.stringify({ access_token: 'a', inviteVerified: true, app: 'notes', createdAt: Date.now() }));
   const t = await (await call(e, '/install', { headers: { cookie: `arcrun_sid=${sid}` } })).text();
   assert.match(t, /<title>安裝 筆記<\/title>/);
-  assert.match(t, /class="appmark-icon"[^>]*>📝</);
+  assert.match(t, /class="in-tile"[^>]*>[^]*?📝</);
+});
+
+test('#420 安裝頁照設計稿：大圖示取目錄 intro 的 tile／icon_path、一顆主按鈕、勾選框保留、清單頁不說會一起裝好', async () => {
+  const intro = { tile: '#3B3E44', icon_path: 'M4 5.5A1.5 1.5 0 015.5 4H10' };
+  const idx2 = JSON.stringify({ schema: 1, apps: [{ id: 'kb', name: '知識庫', icon: '📁', summary: 'x', version: '1.0.0', author: 'x', intro, package: { url: 'packages/kb-1.0.0.json' } }] });
+  const e = env({ DIST: fakeR2({ 'apps/index.json': idx2 }) });
+  const t = await (await call(e, '/kb')).text();
+  assert.match(t, /class="in-tile"[^>]*background:#3B3E44/);
+  assert.match(t, /<path d="M4 5\.5A1\.5 1\.5 0 015\.5 4H10">/);
+  assert.equal((t.match(/class="in-btn"/g) || []).length, 1); // 一個動作只有一顆按鈕（重寄是圖示鈕，在冷卻後才出現）
+  assert.match(t, /id="agree" name="agree" type="checkbox"/);
+  assert.match(t, /id="in-code-row" hidden/); // 第一步只有 Email
+  const idx = await (await call(e, '/app')).text();
+  assert.doesNotMatch(idx, /一起幫你裝好|沒有 Arcrun/);
+  const bad = await (await call(env({ DIST: fakeR2({ 'apps/index.json': idx2.replace('#3B3E44', 'red;x') }) }), '/kb')).text();
+  assert.doesNotMatch(bad, /red;x/); // 壞色碼丟掉，不進頁面
 });

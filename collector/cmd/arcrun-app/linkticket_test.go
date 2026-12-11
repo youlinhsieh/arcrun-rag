@@ -172,28 +172,6 @@ func TestSeedSummary_ShowsBorrowedTicketWithoutSecrets(t *testing.T) {
 	}
 }
 
-// 聊天：左欄第一個是沒有 dk1 的舊帳號 ⇒ 問題改送有 dk1 的帳號，回傳索引仍是設定檔原本的。
-func TestAsk_ApiKeyOnlyFirstAccountDoesNotBlockChat(t *testing.T) {
-	tempHome(t)
-	a := newFakeChat(t, "dk1.sa")
-	cfg := &directConfig{Accounts: []accountCfg{
-		{InstanceName: "舊", CypherURL: "http://127.0.0.1:1", APIKey: "oldoldol"},
-		sessAcc("公司", a.server.URL, "dk1.sa"),
-	}}
-	r := askCore(cfg, "特休幾天？", nil)
-	if r.Error != "" || r.NeedsReconnect || r.Answer == "" || a.asks != 1 {
-		t.Fatalf("不該被第一個舊帳號擋住：%+v asks=%d", r, a.asks)
-	}
-	if len(r.Cards) < 1 || r.Cards[0].AccIdx != 1 || r.Cards[0].Account != "公司" {
-		t.Fatalf("本帳號的卡要指回原索引 1：%+v", r.Cards)
-	}
-	for _, x := range r.Accounts {
-		if x.Label == "舊" && x.AccIdx != 0 {
-			t.Fatalf("舊帳號的索引要是 0：%+v", x)
-		}
-	}
-}
-
 func writeCfgFile(t *testing.T, cfg *directConfig) {
 	t.Helper()
 	if err := saveCfg(cfg); err != nil {

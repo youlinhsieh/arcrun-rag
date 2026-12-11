@@ -145,6 +145,13 @@ type helperAccount struct {
 	Usage    *UIUsage       `json:"usage,omitempty"` // 用量儀表（碼表）整份：各計費項、已用／上限、重置、每分鐘增量、方案
 }
 
+// helperNotify＝這台電腦的小幫手有沒有在推系統通知、最近推過哪些事（#436）。
+// Portal（Web Push，Arcrun#646）看它避免對同一件事再推一次；key 與 notify.go 的 notifyItem.Key 同一套。
+type helperNotify struct {
+	Native bool     `json:"native"`
+	Keys   []string `json:"keys,omitempty"`
+}
+
 type helperInfo struct {
 	Version string   `json:"version"`
 	State   string   `json:"state"` // ok|paused|offline|error
@@ -153,6 +160,7 @@ type helperInfo struct {
 	EngineTrouble bool           `json:"engine_trouble,omitempty"` // 狀態列「!」：同步引擎需要處理
 	Skipped       *helperSkipped `json:"skipped,omitempty"`
 	Update        *helperUpdate  `json:"update,omitempty"`
+	Notify        *helperNotify  `json:"notify,omitempty"` // #436
 }
 
 // helperUpdateReady 讓測試換掉「有沒有新版備妥」的來源。
@@ -174,7 +182,8 @@ type helperStatusMsg struct {
 // 每一個都在 helperbridge.go 接好才列。
 var helperCaps = []string{"pick-folder", "open-folder", "retry", "connect-account", "local-app",
 	"open-logs", "open-errors", "report-stall", "remove-folder", "restart-update", "folder-tree",
-	"include-node", "exclude-node", "report-file", "check-update", "account-login"}
+	"include-node", "exclude-node", "report-file", "check-update", "account-login",
+	"refresh-usage", "remove-account", "connect-login"} // #430（匯出診斷檔在托盤，設計稿沒有 Portal 位置）
 
 // folderID 由資料夾路徑得到穩定 id（id 只在本機對回路徑）。
 func folderID(path string) string {
@@ -206,6 +215,7 @@ func buildHelperStatus(st UIState) helperStatusMsg {
 	if sk := st.Skipped; sk != nil {
 		msg.Helper.Skipped = &helperSkipped{Title: sk.Title, Count: len(sk.Files) + sk.More}
 	}
+	msg.Helper.Notify = notifyForSnapshot()
 	if helperUpdateReady() {
 		msg.Helper.Update = &helperUpdate{Ready: true}
 	}
@@ -222,7 +232,8 @@ func buildHelperStatus(st UIState) helperStatusMsg {
 			State:   "ok",
 			Folders: []helperFolder{},
 		}
-		if a.Trouble != nil || a.State == "fixable" || a.State == "unsolvable" {
+		// #428：a.Trouble＝「自動重試中」的份數，會自己好，不算帳號出錯（以前算，面板就先紅字再自己變好）。
+		if a.State == "fixable" || a.State == "unsolvable" {
 			ha.State = "error"
 		}
 		up := helperUpload{State: "idle"}

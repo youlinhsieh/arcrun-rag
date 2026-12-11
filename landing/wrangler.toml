@@ -35,6 +35,8 @@ send_email = [
 # "true" 時啟用寄啟動碼信（需上方 send_email binding 與帳號已 onboard 的寄件網域）
 EMAIL_ENABLED = "true"
 EMAIL_FROM = "noreply@arcrun.dev"
+# inkstone/arcrun-rag#420：信裡安裝連結可回到呼叫方那一頁的 origin 白名單；prod 留空＝一律用 INSTALL_BASE
+RETURN_BASES = ""
 # t133：首頁「這次會裝到」顯示的版本。**每次推 bundle 後要跟著更新**
 # （與 installer 的 DEFAULT_BUNDLE_BASE 同一批動作，見 install-flow-map.md §3.7）。
 # 🔴 2026-08-05 移除手抄本（D39：一個事實抄成 N 份必然漂移）。
@@ -47,6 +49,8 @@ EMAIL_FROM = "noreply@arcrun.dev"
 # 本次部署對 prod 行為零改變。
 INSTALL_BASE = "https://install.arcrun.dev"
 DOCS_BASE = "https://rag.arcrun.dev/docs"
+# inkstone/Arcrun#622：/apps、/apps/<id> 轉接到 App 專區（頁面程式只有 Arcrun landing 那一份）
+APPS_BASE = "https://arcrun.dev"
 
 # ---------------------------------------------------------------------------
 # staging 環境（P10，2026-08-07）：與 prod 完全分離的測試場。
@@ -84,11 +88,15 @@ id = "8a19ffe38ae246929c563b530e5eb5f7"  # SIGNUPS_STAGING（2026-08-07 建，�
 [env.staging.vars]
 EMAIL_ENABLED = "true"
 EMAIL_FROM = "noreply@arcrun.dev"
+# inkstone/arcrun-rag#420：youlin stage 的辨識碼改走這一站寄（見下面 youlin-stage 段）。
+# 信裡的安裝連結只在呼叫方帶的 return_base 落在這份白名單時才回到它那一頁，其餘一律照 INSTALL_BASE。
+RETURN_BASES = "https://arcrun-installer-youlin-stage.arcrun-yuga3bse.workers.dev"
 # arcrun-rag#29（2026-08-09）：landing-staging 之前把「前往安裝」按鈕、辨識碼信、
 # /api/latest 版本查詢全部打去 prod——staging 頁面顯示的因此是 prod 的版本號，
 # 不是自己剛出的那個版本；辨識碼信裡的安裝連結也會把測試流程導去 prod 安裝器。
 INSTALL_BASE = "https://arcrun-rag-installer-staging.uncle6-me.workers.dev"
 DOCS_BASE = "https://arcrun-docs-staging.uncle6-me.workers.dev/docs"
+APPS_BASE = "https://landing-store-stage-478.arcrun-yuga3bse.workers.dev"
 
 # ---------------------------------------------------------------------------
 # youlin stage（inkstone/arcrun-rag#215，2026-09-25）：AI／雲端 stage 整套搬到
@@ -104,6 +112,9 @@ DOCS_BASE = "https://arcrun-docs-staging.uncle6-me.workers.dev/docs"
 # 所以先讓這一站的寄信路徑保持關閉——worker.js:421/470 對 EMAIL_ENABLED!=true
 # 回乾淨的 503 + email_disabled，不會 500、不會噴 stack trace。
 # 其餘行為（版本查詢、辨識碼記錄、INSTALL_BASE／DOCS_BASE 導覽）照常運作。
+# 🔴 inkstone/arcrun-rag#420（總監 2026-12-10 裁）：youlin stage 安裝器的辨識碼（LANDING_BASE）
+# 改走 uncle6 的 arcrun-landing-staging——arcrun.dev 寄信已開、SIGNUPS_STAGING 與 prod 分開。
+# 不搬 arcrun.dev（動正式網域 DNS）、不另買網域（花錢）。這一站自己仍不寄信（下面的豁免照舊）。
 [env.youlin-stage]
 name = "arcrun-landing-youlin-stage"
 account_id = "1129efd7df2e8899d537e9c8fbabb6cb"
@@ -116,7 +127,9 @@ id = "885faf2c788744359287348ee9a7c043"  # SIGNUPS_YOULIN_STAGE（2026-09-25 建
 [env.youlin-stage.vars]
 EMAIL_ENABLED = "false"
 EMAIL_FROM = "noreply@arcrun.dev"
+RETURN_BASES = ""  # 這一站不寄信；辨識碼走 uncle6 staging landing（#420）
 # 🔴 2026-09-25 c11015 總管訂正：youlin 的 workers.dev 子網域是 `arcrun-yuga3bse`，
 # 不是 `youlin-hsieh-dev`（09-07 起 DNS 已死）。第一版寫錯，總管部署後 curl 000 抓到。
 INSTALL_BASE = "https://arcrun-installer-youlin-stage.arcrun-yuga3bse.workers.dev"
 DOCS_BASE = "https://arcrun-docs-youlin-stage.arcrun-yuga3bse.workers.dev/docs"
+APPS_BASE = "https://landing-store-stage-478.arcrun-yuga3bse.workers.dev"

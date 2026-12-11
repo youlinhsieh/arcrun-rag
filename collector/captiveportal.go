@@ -41,6 +41,10 @@ func isCaptivePortalErr(err error) bool {
 	return errors.As(err, &cp)
 }
 
+// IsCaptivePortalText：一段已經存進畫面／status.json 的錯誤文字，是不是「這個網路要先登入」那一句
+// （小幫手 App 要不要推系統通知用，inkstone/arcrun-rag#436；判準只住這個檔，不在 App 端另抄一份字串）。
+func IsCaptivePortalText(s string) bool { return strings.Contains(s, captivePortalSentence) }
+
 // captivePortalFromTransport：連線層的錯是不是登入頁攔截 HTTPS 的特徵（憑證不對）。
 func captivePortalFromTransport(err error) *captivePortalError {
 	if err == nil {

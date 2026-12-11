@@ -369,6 +369,8 @@ type UIFolder struct {
 	Why      string `json:"why,omitempty"`
 	N        int    `json:"n,omitempty"`
 	Reported bool   `json:"reported,omitempty"`
+	// NeedLogin＝這個帳號沒有任何同步憑證，要重新登入才會動（#436：系統通知用；畫面不讀它）。
+	NeedLogin bool `json:"needLogin,omitempty"`
 }
 type UIAccount struct {
 	Name    string     `json:"name"`
@@ -412,6 +414,13 @@ type UIAccount struct {
 	Why      string `json:"why,omitempty"`
 	N        int    `json:"n,omitempty"`
 	Reported bool   `json:"reported,omitempty"`
+	// NeedLogin＝這個帳號沒有任何同步憑證，要重新登入才會動（#436：系統通知用；畫面不讀它）。
+	NeedLogin bool `json:"needLogin,omitempty"`
+}
+
+// accountNeedsLogin：這個帳號手上沒有任何同步憑證（新舊兩種都沒有），要重新登入才會動。
+func accountNeedsLogin(a accountCfg) bool {
+	return strings.TrimSpace(a.KbdbKey) == "" && strings.TrimSpace(a.APIKey) == ""
 }
 
 // UIBattery＝一個知識庫旁邊「今天剩多少用量」的表示。判準全在雲端（battery.state），這裡只轉成畫面用的字。
@@ -861,7 +870,8 @@ func (a *App) GetState() UIState {
 	qn := pickQuotaNotice(sync, time.Now())
 	reports := loadStallReports()
 	for i, acc := range cfg.Accounts {
-		ui := UIAccount{Name: accountName(acc), Host: shortHost(acc.CypherURL), Email: acc.Email, PortalURL: acc.PortalURL}
+		ui := UIAccount{Name: accountName(acc), Host: shortHost(acc.CypherURL), Email: acc.Email, PortalURL: acc.PortalURL,
+			NeedLogin: accountNeedsLogin(acc)}
 		var folderP []collector.SyncProgress
 		var folderKnown []bool
 		for _, f := range acc.WatchFolders {

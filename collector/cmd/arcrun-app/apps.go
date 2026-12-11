@@ -53,42 +53,6 @@ const (
 	appReadTimeout = 20 * time.Second
 )
 
-// ── 前端要的形狀 ───────────────────────────────────────────────────────────
-
-// UIApp＝九宮格上的一格。逐欄對應上游 `summarizeApp`，不多不少——
-// 多一欄就是在桌面端發明一個實例不認得的概念。
-type UIApp struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Icon string `json:"icon"`
-	// Glyph＝實例替這個 App 挑好的字形代號（`summarizeApp.glyph`）。小幫手不自己對照、不自己畫：
-	// 字形本體在 UIAppList.Glyphs，由實例提供；兩者任一缺就退回通用圖示（見 glyphs.go）。
-	Glyph   string `json:"glyph"`
-	HasUI   bool   `json:"hasUi"`
-	Version string `json:"version"`
-}
-
-// UIAppList＝一個知識庫的啟動器內容。
-//
-// 🔴 Error 與「空清單」是兩件事，不准混成同一句話（arcrun-rag#10「寧可明顯失敗」）：
-//   - `Error != ""`  ⇒ 問不到（連不上／實例太舊沒有這支端點）——畫面要說「問不到」
-//   - `Error == "" && len(Apps) == 0` ⇒ 真的一個都沒裝——畫面要說「還沒有 App」
-//
-// 兩者長得像，但使用者該做的事完全相反。
-type UIAppList struct {
-	AccIdx  int     `json:"accIdx"`
-	Account string  `json:"account"` // 知識庫顯示名（畫面上的切換器用）
-	Host    string  `json:"host"`
-	Apps    []UIApp `json:"apps"`
-	Error   string  `json:"error"`
-	// Glyphs＝實例提供的圖示字形（代號→SVG 內層標記，24×24 描邊式）。實例沒有這支端點就是 nil，
-	// 畫面退回通用圖示——「拿得到就用，拿不到退回通用圖示」（inkstone/arcrun-rag#240 c18275）。
-	Glyphs map[string]string `json:"glyphs,omitempty"`
-	// Source＝這份清單走的是哪條路（"portal"／"apikey"，帶的都是同一把憑證）。給診斷用，
-	// 畫面不依它分支——兩條路的內容是同一份安裝態。
-	Source string `json:"source"`
-}
-
 // ── 內部：HTTP 小工具 ─────────────────────────────────────────────────────
 
 // apiBaseOf 回傳這個帳號的 API base（cypher origin）。
@@ -148,25 +112,6 @@ func reconnectMsg(name string) string {
 	return "「" + name + "」需要重新連線一次（這台電腦的連線憑證已失效或太舊）"
 }
 
-// staleServerMsg：手上是舊的整台租戶金鑰（不是 dk1），而這台雲端沒有換發端點、Portal 又不認它。
-// 這時「重新連線」沒有用——精靈重新登入，舊伺服器發的還是同一種金鑰，再打一次還是 401——
-// 所以不叫用戶按，改說實話：是伺服器版本太舊（inkstone/arcrun-rag#421）。
-func staleServerMsg(name string) string {
-	return "「" + name + "」所在的知識庫伺服器版本太舊，還不認這台電腦的連線憑證。請管理員把地端版更新到最新版（重新連線沒有用）"
-}
-
-// unauthorizedMsg：打 Portal 端點吃到 401 時的畫面用語。回 (句子, 要不要請用戶重新連線)。
-//
-//	dk1（綁本人）被拒 ⇒ 憑證真的失效（停用／被移出／被撤）⇒ 請重新連線
-//	不是 dk1 ⇒ prepareKey 已經試過換發而沒換成（雲端沒這支）⇒ 是伺服器太舊，不叫用戶按沒用的鈕
-//	沒有鑰匙 ⇒ 舊版連的帳號，重新連線才會拿到
-func unauthorizedMsg(acc accountCfg) (string, bool) {
-	if k := syncKey(acc); k != "" && !collector.IsBoundKey(k) {
-		return staleServerMsg(accountName(acc)), false
-	}
-	return reconnectMsg(accountName(acc)), true
-}
-
 // prepareKey（inkstone/arcrun-rag#402，leo：同步鑰匙有效時不准叫用戶重新連線）：
 // 帳號手上若是舊的整台租戶金鑰（不是 dk1），先用它加上 email 背景向雲端換綁本人的 dk1，換到就存起來，
 // 用戶看不到。回傳：
@@ -205,126 +150,6 @@ func prepareKey(cfg *directConfig, idx int) (reconnect bool, transient string) {
 		return false, "「" + accountName(*a) + "」暫時連不上，請稍後再試（不需要重新連線）"
 	}
 	return false, ""
-}
-
-// portalGet／portalBearer：所有打 `/portal/data/*` 的請求都帶這一把。
-func portalBearer(req *http.Request, acc accountCfg) {
-	req.Header.Set("Authorization", "Bearer "+syncKey(acc))
-}
-
-// ── 前端呼叫的四支 ─────────────────────────────────────────────────────────
-
-// ListApps 回一個知識庫上「實際裝了的」App。
-//
-// 兩條路的順序與理由見檔頭。**沒有任何寫死的清單**——問不到就誠實說問不到。
-func (a *App) ListApps(accIdx int) UIAppList {
-	out := a.listAppsCore(accIdx)
-	if out.Error == "" {
-		if cfg, _ := loadCfg(); cfg != nil {
-			if acc, err := accountAt(cfg, accIdx); err == nil {
-				out.Glyphs = fetchGlyphs(acc)
-			}
-		}
-	}
-	return out
-}
-
-func (a *App) listAppsCore(accIdx int) UIAppList {
-	out := UIAppList{AccIdx: accIdx}
-	cfg, _ := loadCfg()
-	acc, err := accountAt(cfg, accIdx)
-	if err != nil {
-		out.Error = err.Error()
-		return out
-	}
-	out.Account = accountName(acc)
-	out.Host = shortHost(acc.CypherURL)
-	base := apiBaseOf(acc)
-	if base == "" {
-		out.Error = "這個知識庫沒有網址，請重新連線一次"
-		return out
-	}
-	if rc, tr := prepareKey(cfg, accIdx); rc {
-		out.Error = reconnectMsg(out.Account)
-		return out
-	} else if tr != "" {
-		out.Error = tr
-		return out
-	}
-	acc, _ = accountAt(cfg, accIdx)
-
-	// ① Portal 端點（與網頁那半同一支、同一份權限）
-	if syncKey(acc) != "" {
-		req, _ := http.NewRequest(http.MethodGet, base+"/portal/data/apps", nil)
-		portalBearer(req, acc)
-		status, raw, derr := appDo(req, appReadTimeout)
-		switch {
-		case derr != nil:
-			out.Error = derr.Error()
-			return out
-		case status == http.StatusOK:
-			out.Apps = parseAppList(raw)
-			out.Source = "portal"
-			return out
-		case status == http.StatusUnauthorized || status == http.StatusForbidden:
-			// Portal 端點不認這把憑證（太舊）⇒ 掉到 ② 去，清單照樣看得到
-		default:
-			// 其他錯（例如 5xx）**不要**掉到 ②——那會把「實例出問題」偽裝成正常。
-			out.Error = appErrMessage(status, raw)
-			return out
-		}
-	}
-
-	// ② 舊路 `/apps`（租戶名＋同一把憑證；只有清單，沒有詳情／動作）
-	if strings.TrimSpace(acc.APIKey) == "" {
-		out.Error = "這台電腦還沒有這個知識庫的鑰匙，請重新連線一次"
-		return out
-	}
-	req, _ := http.NewRequest(http.MethodGet, base+"/apps", nil)
-	collector.SetCypherAuth(req, acc.APIKey)
-	status, raw, derr := appDo(req, appReadTimeout)
-	if derr != nil {
-		out.Error = derr.Error()
-		return out
-	}
-	if status == http.StatusUnauthorized {
-		out.Error, _ = unauthorizedMsg(acc)
-		return out
-	}
-	if status != http.StatusOK {
-		out.Error = appErrMessage(status, raw)
-		return out
-	}
-	out.Apps = parseAppList(raw)
-	out.Source = "apikey"
-	return out
-}
-
-// parseAppList 讀 `{apps:[…]}`。兩支端點回的都是 summarizeApp 的形狀，所以只有一份解析。
-// 純函式（單測用）。
-func parseAppList(raw []byte) []UIApp {
-	var body struct {
-		Apps []struct {
-			ID      string `json:"id"`
-			Name    string `json:"name"`
-			Icon    string `json:"icon"`
-			Glyph   string `json:"glyph"`
-			HasUI   bool   `json:"has_ui"`
-			Version string `json:"version"`
-		} `json:"apps"`
-	}
-	if json.Unmarshal(raw, &body) != nil {
-		return nil
-	}
-	apps := make([]UIApp, 0, len(body.Apps))
-	for _, x := range body.Apps {
-		name := x.Name
-		if strings.TrimSpace(name) == "" {
-			name = x.ID
-		}
-		apps = append(apps, UIApp{ID: x.ID, Name: name, Icon: x.Icon, Glyph: x.Glyph, HasUI: x.HasUI, Version: x.Version})
-	}
-	return apps
 }
 
 // UIEmbedToken＝嵌入 Portal 時要交給它的那一把憑證（inkstone/arcrun-rag#137 方向 A）。

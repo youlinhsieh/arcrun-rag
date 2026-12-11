@@ -300,8 +300,8 @@ const STALL_MS = 300000; // 5 分鐘
 // 對 @<commit> 則**永久不變、永不供舊**。⇒ 推 bundle 的收尾步驟＝
 //   ① cd bundles repo && git rev-parse HEAD ② 換掉下面這行 ③ 部署本 worker（見 install-flow-map §3.5）
 // **漏做 ②③ ＝ 用戶永遠拿舊版**，比 @main 更明確地壞 ⇒ 好處是「壞法可預測、驗一次就知道」。
-const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@492d196a2d2dd4f19019fb0aac8374abac819aeb';
-const BUNDLE_BUILT = '2026-12-08'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
+const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@a547c231074dea53fccd4566b85682d6b3ae2eab';
+const BUNDLE_BUILT = '2026-12-09'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
 function bundleBase(env) {
   return (env && env.BUNDLE_BASE ? String(env.BUNDLE_BASE) : DEFAULT_BUNDLE_BASE).replace(/\/+$/, '');
 }
@@ -6047,9 +6047,8 @@ function alreadyInstalledPage(env, email) {
 function pageShell(title, bodyHtml, extraHead = '', env = null, app = null) {
   // inkstone/arcrun-rag#420：從 App 網址進來時，頁籤標題、圖示、頁首都是那個 App（取自市集目錄同一行），不是「Arcrun 知識庫」。
   const appFavicon = app ? `<link rel="icon" href="${AppEntry.appFaviconHref(app.icon)}">` : '';
-  const brandHtml = app
-    ? `<div class="appmark" role="img" aria-label="${escapeHtml(app.name)}"><span class="appmark-icon" aria-hidden="true">${escapeHtml(app.icon)}</span></div>`
-    : `<div class="lockup" role="img" aria-label="Arcrun 知識庫">${WORDMARK_HTML}</div>`;
+  // 設計稿（20261210-App介紹頁與安裝頁）：頁首固定是 arc >>run 字標，App 圖示改成表單上方的大圖示（不重複放兩個）。
+  const brandHtml = `<div class="lockup" role="img" aria-label="${app ? 'Arcrun' : 'Arcrun 知識庫'}">${WORDMARK_HTML}</div>`;
   // 導覽列連結：env 有值就照該環境算（stage 導去 stage、prod 導去 prod）；
   // env 沒傳（少數呼叫端還沒線）就落回 prod 網址——與改動前行為一致，不會變更壞。
   // 「安裝」用相對路徑指自己，不管在哪個環境部署都對，不需要另開一個 var。
@@ -6811,6 +6810,12 @@ export default {
         if (r) return r;
       }
       if (pathname === '/api/app/install' && request.method === 'POST') return handleAppInstall(request, env);
+      if (pathname === '/api/app/request-code' && request.method === 'POST') {
+        let b = {};
+        try { b = await request.json(); } catch (_) { /* 空 body → 格式不對 */ }
+        const out = await AppEntry.requestCode({ landingBase: landingBase(env), email: b && b.email, returnBase: url.origin, app: b && b.app });
+        return json({ sent: out.sent, message: out.message }, out.status);
+      }
       switch (`${request.method} ${url.pathname}`) {
         case 'GET /':
           return handleHome(request, env, url);

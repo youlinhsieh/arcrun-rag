@@ -92,7 +92,7 @@ func TestReportStallOnlyAskOfThisAccount(t *testing.T) {
 	handleHelperMessage(h, twoAccounts(), 0, act("report-stall", ""))
 	waitSent(t, h)
 	if strings.Join(h.reported, ",") != "A1,A3" {
-		t.Errorf("只通報本帳號、待同意的停工：%v", h.reported)
+		t.Errorf("只對本帳號、待同意的停工跳通報框：%v", h.reported)
 	}
 	h.reported = nil
 	handleHelperMessage(h, twoAccounts(), 0, act("report-stall", `,"stall":"逾時2"`))

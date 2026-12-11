@@ -37,6 +37,11 @@ type fakeHost struct {
 	forced    map[string][]string
 	repFiles  []string // root|rel（已回報）
 	reportErr error
+	// #430
+	usageAsked  []int
+	acctRemoved []int
+	acctErr     error
+	logins      []string
 }
 
 func newFakeHost() *fakeHost { return &fakeHost{done: make(chan struct{}, 8)} }
@@ -83,9 +88,25 @@ func (f *fakeHost) reveal(p string) error {
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeHost) reportStall(fp string) error {
+func (f *fakeHost) confirmStall(fp string) error {
 	f.mu.Lock()
 	f.reported = append(f.reported, fp)
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeHost) refreshUsage(i int) { f.mu.Lock(); f.usageAsked = append(f.usageAsked, i); f.mu.Unlock() }
+func (f *fakeHost) confirmRemoveAccount(i int) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.acctErr != nil {
+		return false, f.acctErr
+	}
+	f.acctRemoved = append(f.acctRemoved, i)
+	return true, nil
+}
+func (f *fakeHost) connectLogin(url, email, pw string) error {
+	f.mu.Lock()
+	f.logins = append(f.logins, url+"|"+email)
 	f.mu.Unlock()
 	return nil
 }

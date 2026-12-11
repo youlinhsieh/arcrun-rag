@@ -3127,15 +3127,22 @@ func runDirect(args []string) int {
 	pollInterval := basePoll
 	lastRun := time.Now()
 	const checkInterval = time.Second
+	// inkstone/arcrun-rag#428：退避到最長 60 秒之後，改了檔要等很久才有動靜。
+	// 輕量探針（只比對檔數／大小／修改時間，見 changeprobe.go）發現變更就提前開一輪，
+	// 並把間隔拉回基本值；沒變更時什麼都不做，所以閒置 CPU 不增加。
+	probe := &changeProbe{roots: cfg.Folders}
+	probe.Rebase(time.Now())
 	for {
 		time.Sleep(checkInterval)
 		if consumeSyncNowSignal(signalPath) {
+			probe.Rebase(time.Now())
 			runOne(true) // #256：按「立刻同步」＝這一輪忽略退避與次數上限（以前沒人把 ForceSync 設成 true）
 			lastRun = time.Now()
 			pollInterval = nextPollInterval(pollInterval, basePoll, cfg.idleMaxPoll(), true)
 			continue
 		}
-		if time.Since(lastRun) >= pollInterval {
+		if time.Since(lastRun) >= pollInterval || probe.Check(time.Now()) {
+			probe.Rebase(time.Now())
 			runOne(false)
 			lastRun = time.Now()
 			pollInterval = nextPollInterval(pollInterval, basePoll, cfg.idleMaxPoll(), lastRoundBusy)

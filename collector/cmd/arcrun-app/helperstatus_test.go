@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	collector "arcrun-rag/collector"
 )
 
 func sampleState() UIState {
@@ -99,9 +101,35 @@ func TestHelperStatusStatesAndEmptyAccounts(t *testing.T) {
 	st := sampleState()
 	st.Accounts[0].Status.Syncing = false
 	st.Accounts[0].Trouble = &UITrouble{Count: 2}
+	st.Accounts[0].State = "unsolvable"
 	m = buildHelperStatus(st)
 	if m.Accounts[0].State != "error" || m.Accounts[0].Upload.State != "error" {
-		t.Errorf("有失敗且沒在同步：upload.error／account.error：%+v", m.Accounts[0])
+		t.Errorf("有放棄的失敗且沒在同步：upload.error／account.error：%+v", m.Accounts[0])
+	}
+}
+
+// inkstone/arcrun-rag#428（leo 12-09「沒失敗顯示失敗」）：只有「自動重試中」的檔，
+// 面板不准出現任何失敗／出錯：上傳不是 error、帳號不是 error、出錯數 0，數字加得起來，重試另有一句話。
+func TestHelperStatusRetryingIsNotFailure(t *testing.T) {
+	p := collector.SyncProgress{Total: 5, Done: 4, Pending: 1, Failing: 1}
+	st := UIState{Accounts: []UIAccount{{
+		Name: "知識庫", Host: "h", PortalURL: "https://h.example",
+		Progress: &UIProgress{Total: p.Total, Done: p.Done, Pending: p.Pending, Waiting: p.Waiting(), Errors: p.Errors()},
+		Trouble:  &UITrouble{Count: 1, Title: "這個知識庫有 1 份現在送不上去"},
+		Folders:  []UIFolder{{Path: "/x", Total: 5, Done: 4, Errors: p.Errors(), Sync: folderSyncWorking}},
+	}}}
+	a := buildHelperStatus(st).Accounts[0]
+	if a.State != "ok" || a.Upload.State == "error" || a.Upload.Failed != 0 {
+		t.Fatalf("重試中不是失敗：%+v", a)
+	}
+	if a.Files.Errors != 0 || a.Files.Waiting != 1 || a.Files.Done+a.Files.Waiting+a.Files.Errors != a.Files.Total {
+		t.Fatalf("可讀 5＝已送上 4＋待上傳 1＋出錯 0 要對得起來：%+v", a.Files)
+	}
+	if a.Retry == nil || a.Retry.Count != 1 {
+		t.Fatalf("重試中要有一句「自動重試中」：%+v", a.Retry)
+	}
+	if a.Folders[0].Failed != 0 {
+		t.Fatalf("資料夾列不准顯示出錯：%+v", a.Folders[0])
 	}
 }
 

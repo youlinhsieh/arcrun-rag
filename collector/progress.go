@@ -56,17 +56,25 @@ type SyncProgress struct {
 	StuckWhy string `json:"stuck_why,omitempty"`
 }
 
-// Errors＝出錯的份數：停住（Stuck）＋讀不了（Unreadable）＋排隊中但已失敗過、等重試的（Failing）。
-// 🔴 畫面上所有「!N」（狀態列、資料夾列、同步分頁）都只准用這一個口徑（#246 c18681）。
-func (p SyncProgress) Errors() int { return p.Stuck + p.Unreadable + p.Failing }
+// Errors＝出錯的份數：只有「真的放棄了」的——停住（Stuck，重試用盡或明確拒收）＋讀不了（Unreadable）。
+// 🔴 inkstone/arcrun-rag#428（leo 2026-12-09：「它的問題是沒失敗顯示失敗」）：
+// 以前這裡還加上 Failing（排隊中、失敗過一次、正在退避等重試的）——結果改一個檔、第一次送沒成功，
+// 畫面就紅字「出錯 1／失敗 1」，幾十秒後自己好了，用戶以為檔案壞掉。會自己再試的不是出錯，
+// 它歸 Waiting（待上傳），並另用 Retrying() 給畫面一句「自動重試中」。
+// 「!N」（狀態列、資料夾列、同步分頁）仍只准用這一個口徑（#246 c18681）。
+func (p SyncProgress) Errors() int { return p.Stuck + p.Unreadable }
 
-// Waiting＝待上傳的份數：還在排隊、而且**沒有**失敗過。與 Done、Errors 三者互斥，
-// 恆等式 Total == Done + Waiting + Errors（同一份檔不會既算排隊又算出錯）。
-func (p SyncProgress) Waiting() int {
-	if w := p.Pending - p.Failing; w > 0 {
-		return w
+// Waiting＝待上傳的份數：還在排隊的全部（含失敗過、正在退避等下一輪的）。
+// 與 Done、Errors 三者互斥，恆等式 Total == Done + Waiting + Errors。
+func (p SyncProgress) Waiting() int { return p.Pending }
+
+// Retrying＝Waiting 裡「失敗過、正等著自動重試」的份數（子集合，不進恆等式）。
+// 畫面講「自動重試中」，不講「出錯」。
+func (p SyncProgress) Retrying() int {
+	if p.Failing > p.Pending {
+		return p.Pending
 	}
-	return 0
+	return p.Failing
 }
 
 // FixableKind 回「用戶自己能處理」的問題短標籤；空字串＝我們沒有現成解法（要回報）。

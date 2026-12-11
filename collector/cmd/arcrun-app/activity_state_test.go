@@ -41,7 +41,7 @@ func TestActivityOf(t *testing.T) {
 // 「!」的數字不再等於排隊數（leo 實撞：!7 與 排隊 7 是同一批，加起來 57 ≠ 54）。
 func TestProgressIdentity(t *testing.T) {
 	folders := []collector.SyncProgress{
-		{Total: 19, Done: 18, Pending: 1, Stuck: 0, Failing: 1}, // 失敗等重試的算出錯，不算待上傳
+		{Total: 19, Done: 18, Pending: 1, Stuck: 0, Failing: 1}, // #428：失敗等重試的算待上傳（另以 Retrying 顯示「自動重試中」），不算出錯
 		{Total: 9, Done: 8, Pending: 0, Stuck: 1},
 		{Total: 19, Done: 11, Pending: 5, Stuck: 3, Failing: 2},
 		{Total: 7, Done: 6, Pending: 1, Failing: 1},

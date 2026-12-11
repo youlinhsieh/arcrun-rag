@@ -158,6 +158,13 @@ export const ENV_MARKER_VALUES = new Set(['prod', 'production', 'stage', 'stagin
  * 值**不是**身分形狀、但確實跟著某個身分值走的 var。一條一個理由，不准無故長胖。
  */
 export const COMPANION_VARS = {
+  RETURN_BASES: {
+    跟著: 'INSTALL_BASE',
+    理由:
+      '它是「辨識碼信裡的安裝連結可以回到哪些安裝站」的 origin 白名單（inkstone/arcrun-rag#420），' +
+      '內容全是安裝站網址＝身分，跟 INSTALL_BASE 同一類；prod 留空＝一律用 INSTALL_BASE，' +
+      '程式路徑兩邊相同（worker.js mailInstallUrl），只有白名單裡填的網址不同。',
+  },
   BUNDLE_BUILT: {
     跟著: 'BUNDLE_BASE',
     理由:

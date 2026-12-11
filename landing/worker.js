@@ -56,6 +56,24 @@ function docsBase(env) {
   return (env && env.DOCS_BASE ? String(env.DOCS_BASE) : DEFAULT_DOCS_BASE).replace(/\/+$/, '');
 }
 
+// inkstone/Arcrun#622：每個 App 在 rag.arcrun.dev 有一頁不用登入的介紹頁（/apps、/apps/<id>）。
+// 頁面程式只有一份，住在 Arcrun landing（App 專區）；這裡只轉接，不另做一份（ONE MECHANISM）。
+// 頁面用到的 /_next/ 靜態檔一併轉接，否則樣式與腳本載不到。
+const DEFAULT_APPS_BASE = 'https://arcrun.dev';
+function appsBase(env) {
+  return (env && env.APPS_BASE ? String(env.APPS_BASE) : DEFAULT_APPS_BASE).replace(/\/+$/, '');
+}
+export function isAppsPath(pathname) {
+  return /^\/apps(\/[a-z][a-z0-9_]{0,63})?\/?$/.test(pathname) || pathname.startsWith('/_next/');
+}
+async function proxyApps(request, env, url) {
+  const up = new URL(url.pathname + url.search, appsBase(env));
+  const r = await fetch(up.toString(), { method: request.method, headers: { accept: request.headers.get('accept') || '*/*' }, redirect: 'manual' });
+  const h = new Headers(r.headers);
+  h.delete('set-cookie');
+  return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -147,8 +165,7 @@ function buildAlternativeMime({ fromHeader, to, subject, text, html, domain }) {
 }
 
 /** 辨識碼信純文字版（與 HTML 同內容） */
-function codeEmailText(code, env) {
-  const installUrl = `${installBase(env)}/`;
+function codeEmailText(code, env, installUrl = `${installBase(env)}/`) {
   return [
     "你好！",
     "",
@@ -165,8 +182,7 @@ function codeEmailText(code, env) {
 }
 
 /** 辨識碼信的正體中文 HTML（刻意樸素：白底、無品牌標頭、無大色塊按鈕，像一封一對一的交易信） */
-function codeEmailHtml(code, env) {
-  const installUrl = `${installBase(env)}/`;
+function codeEmailHtml(code, env, installUrl = `${installBase(env)}/`) {
   return `<!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8"></head>
 <body style="margin:0;padding:16px;background:#ffffff;font-family:-apple-system,'PingFang TC','Noto Sans TC','Microsoft JhengHei',system-ui,sans-serif;color:#17181A;font-size:15px;line-height:1.7;">
@@ -280,14 +296,28 @@ function b64ToBytes(b64) {
   return buf;
 }
 
+/**
+ * inkstone/arcrun-rag#420：信裡的安裝連結預設指 INSTALL_BASE。從某個 App 的安裝頁要碼時，
+ * 呼叫方可帶 `return_base`（它自己的 origin）＋`app`（App id），信裡的連結就回到那一頁。
+ * 🔴 return_base 只認 env.RETURN_BASES（逗號分隔的 origin 白名單）裡有的；沒設／不在名單＝忽略，
+ * 絕不接受任意網址（寄件網域帶 DKIM，不能變成釣魚中繼，同 D62 的紅線）。
+ */
+function mailInstallUrl(env, payload) {
+  const allow = String((env && env.RETURN_BASES) || "").split(",").map((x) => x.trim().replace(/\/+$/, "")).filter(Boolean);
+  const base = String((payload && payload.return_base) || "").trim().replace(/\/+$/, "");
+  if (!base || !allow.includes(base)) return `${installBase(env)}/`;
+  const app = String((payload && payload.app) || "");
+  return /^[a-z][a-z0-9_]{0,63}$/.test(app) ? `${base}/${app}` : `${base}/`;
+}
+
 /** 寄辨識碼信（僅在 EMAIL_ENABLED=true 且綁好 send_email binding SEND_EMAIL 時實際執行） */
-async function sendCodeEmail(env, email, code) {
+async function sendCodeEmail(env, email, code, installUrl) {
   // Cloudflare Email Service：需要 wrangler.toml 的 send_email binding（名為 SEND_EMAIL）
   // 以及帳號上已 onboard 的寄件網域（arcrun.dev，DKIM/return-path 自動配）。
   const { EmailMessage } = await import("cloudflare:email");
   const from = env.EMAIL_FROM || "noreply@arcrun.dev";
   const subject = `你的 Arcrun RAG 辨識碼：${code}`;
-  const html = codeEmailHtml(code, env);
+  const html = codeEmailHtml(code, env, installUrl);
   // 07-27 真兇：原本缺 Message-ID / Date 兩個 RFC 5322 必要表頭。
   // 走 CF REST API 直寄時服務端會自動補（故 test1 實測 Delivered）；
   // 走 send_email binding（EmailMessage）則**必須自己給**，缺了就被判 spam 拒收
@@ -298,7 +328,7 @@ async function sendCodeEmail(env, email, code) {
     fromHeader: `Arcrun RAG <${from}>`,
     to: email,
     subject,
-    text: codeEmailText(code, env),
+    text: codeEmailText(code, env, installUrl),
     html,
     domain,
   });
@@ -525,7 +555,7 @@ async function handleRequestCode(env, request) {
 
   // §3 Bug A：寄信失敗時誠實回報，不再假裝 ok:true（避免用戶空等）
   try {
-    await sendCodeEmail(env, email, record.code);
+    await sendCodeEmail(env, email, record.code, mailInstallUrl(env, payload));
   } catch (err) {
     console.error("send email failed:", err);
     // 記錄已建立（碼有效）但明確告知未寄達
@@ -587,6 +617,8 @@ export default {
     const { pathname } = url;
 
     if (pathname === "/api/health") return json({ ok: true });
+
+    if ((request.method === "GET" || request.method === "HEAD") && isAppsPath(pathname)) return proxyApps(request, env, url);
 
     // 07-27：OAuth client 升 public 需要 logo_uri（CF 錯誤 70739），且原本連 favicon 都 404。
     // 這顆 logo 同時當授權頁品牌圖示與瀏覽器分頁圖示——小白在 CF 授權頁看到的就是它。

@@ -50,5 +50,13 @@
   "arcrun-hand/497-no-busy-toast": {
     "tip": "606f513",
     "reason": "已被取代：同一修正以 fb150bba（AHub 0.64.1）進 Arcrun main（inkstone/Arcrun#497）"
+  },
+  "arcrun-hand/427-layout-skeleton": {
+    "tip": "ae03ceb",
+    "reason": "已被取代：棘輪閘與測試已 cherry-pick 併 Arcrun main ec74d514（console-ui/design-system/app-style-gate.mjs 在樹上；inkstone/Arcrun#427 c1796817762613606 裁定併、c1796817956034558 已併；inkstone/arcrun-rag#307 c1796817994373140）"
+  },
+  "t/arcrun-558": {
+    "tip": "9aa2622",
+    "reason": "已被取代：325f0114、9aa26223 已 cherry-pick 併 Arcrun main（2feef1f6、39ee3c63；migrate-comments.mjs 含 MIGRATE_PACE_MS／native_new；inkstone/Arcrun#558 c1796817752643405 裁定併、c1796817900058297 已併；inkstone/arcrun-rag#307 c1796817994373140）"
   }
 }

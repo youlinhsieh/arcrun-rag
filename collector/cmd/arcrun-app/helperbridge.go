@@ -49,7 +49,6 @@ type bridgeHost interface {
 	// v1.1（#418 第 17 則）
 	openLogs() error
 	reveal(path string) error                                    // 在 Finder／檔案總管裡選取這個檔
-	reportStall(fingerprint string) error                        // 使用者在 Portal 按「同意通報」＝同意寄出
 	confirmRemoveFolder(accIdx int, path string, purge *bool) error // 原生確認框後才移除
 	applyUpdate() error
 	checkUpdate() // #424：查→下載→換版（結果走下一份快照的 helper.update.phase）
@@ -59,6 +58,12 @@ type bridgeHost interface {
 	forcedIncludes(root string) []string                  // 這個監看根目前手動收進來的層
 	reportFile(accIdx int, root, rel string) error        // 使用者按「回報」＝同意寄出
 	reportedFiles(accIdx int) []string                    // 這個帳號已回報過的出錯檔（root|rel）
+	// #430：舊原生面板有、改成 Portal 後少掉的動作。只接到既有入口後面，Portal 不多長按鈕
+	// （規格：InkStoneCo system-dev/design/20261210-小幫手功能清單與落點/spec.md）。
+	confirmStall(fingerprint string) error            // 「同意通報」後：原生框先給看內容，再選通報／不通報
+	refreshUsage(accIdx int)                          // 重新問雲端用量（accIdx<0＝全部）
+	confirmRemoveAccount(accIdx int) (bool, error)    // 原生確認框後停掉這個帳號的同步；false＝取消
+	connectLogin(url, email, password string) error   // Portal 已驗過的帳密交給小幫手背景連線
 }
 
 type incoming struct {
@@ -72,6 +77,37 @@ type incoming struct {
 	PurgeCloud    *bool  `json:"purge_cloud"` // remove-folder：Portal 已問過就帶；不帶＝小幫手的確認框自己問
 	Node          string `json:"node"`        // include-node／exclude-node：該層 path（相對監看根，同 nodes[].path）
 	Rel           string `json:"rel"`         // report-file：error_items[].rel
+	URL           string `json:"url"`         // connect-login
+	Email         string `json:"email"`       // connect-login
+	Password      string `json:"password"`    // connect-login（只在這一刻換設定，不落檔）
+}
+
+// helperResultMsg：只有「結果要讓人知道、下一份快照又看不出來」的動作才回（移除帳號被拒、背景連線失敗的原因）。
+type helperResultMsg struct {
+	Type   string `json:"type"` // arcrun:helper-result
+	V      int    `json:"v"`
+	Action string `json:"action"`
+	OK     bool   `json:"ok"`
+	Msg    string `json:"msg,omitempty"`
+}
+
+func sendResult(h bridgeHost, action string, ok bool, msg string) {
+	h.send(helperResultMsg{Type: "arcrun:helper-result", V: helperProtoV, Action: action, OK: ok, Msg: msg})
+}
+
+// errLine：錯誤原因給畫面一行（最多 60 字）。
+func errLine(err error, fallback string) string {
+	if err == nil {
+		return fallback
+	}
+	r := []rune(strings.TrimSpace(err.Error()))
+	if len(r) == 0 {
+		return fallback
+	}
+	if len(r) > 60 {
+		r = r[:60]
+	}
+	return string(r)
 }
 
 // accountIdxForOrigin 找出 origin 對應的帳號；沒給 origin 用 fallback。找不到回 -1。
@@ -241,9 +277,40 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 				if m.Stall != "" && s.Label != m.Stall {
 					continue
 				}
-				_ = h.reportStall(s.Fingerprint)
+				_ = h.confirmStall(s.Fingerprint) // #430：先給看內容，再選通報／不通報（直接 ReportStall 會因沒看過預覽被拒）
 			}
 			h.send(buildHelperStatus(h.status()))
+		}()
+	case "refresh-usage":
+		go func() {
+			h.refreshUsage(idx)
+			h.send(buildHelperStatus(h.status()))
+		}()
+	case "remove-account":
+		i := accountIdxForOrigin(cfg, m.AccountOrigin, -1) // 一定要指名帳號，不回退成目前這個
+		if i < 0 {
+			return
+		}
+		go func() {
+			done, err := h.confirmRemoveAccount(i)
+			if err != nil {
+				sendResult(h, m.Action, false, errLine(err, "小幫手沒停掉這個帳號"))
+				return
+			}
+			if done {
+				h.send(buildHelperStatus(h.status()))
+			}
+		}()
+	case "connect-login":
+		if strings.TrimSpace(m.URL) == "" || strings.TrimSpace(m.Email) == "" || m.Password == "" {
+			return
+		}
+		go func() {
+			err := h.connectLogin(m.URL, m.Email, m.Password)
+			h.send(buildHelperStatus(h.status()))
+			if err != nil {
+				sendResult(h, m.Action, false, errLine(err, "小幫手沒連上"))
+			}
 		}()
 	}
 }
