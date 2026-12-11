@@ -901,3 +901,6 @@
 | 2026-12-10 15:05:43 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag-bundles-staging | main | ✅ 放行 | 機械檢查（stage）：fast-forward 8f05f4c→HEAD，3 個檔有變、沒有刪檔、.gitignore 沒變短 |
 | 2026-12-10 16:15:09 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag-bundles-staging | main | ✅ 放行 | 機械檢查（stage）：fast-forward 2daa86c→HEAD，1 個檔有變、沒有刪檔、.gitignore 沒變短 |
 | 2026-12-10 16:33:15 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag | claude/420-toast-wrap | ✅ 放行 | 目標不是 main／master |
+| 2026-12-11 02:18:44 | github.com/youlinhsieh/arcrun-rag-bundles | main | ✅ 放行 | preflight 已按閘（github.com/youlinhsieh/arcrun-rag-bundles，這一趟剩 19 次） |
+| 2026-12-11 02:24:21 | github.com/youlinhsieh/arcrun-rag | main | ✅ 放行 | preflight 已按閘（github.com/youlinhsieh/arcrun-rag，這一趟剩 19 次） |
+| 2026-12-11 02:07:35 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag-bundles-staging | main | ✅ 放行 | 機械檢查（stage）：fast-forward 2bc5c3a→HEAD，5 個檔有變、沒有刪檔、.gitignore 沒變短 |

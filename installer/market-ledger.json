@@ -1873,6 +1873,16 @@
       "previous": "2026.12.09-9df6fb5",
       "floor_bundle_version": "1.4.414",
       "ui_fingerprint": "57530fde5809c19caa2e1de307c5cb3a9c4b72e0ab41df35dbd40eed50a0f438"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.11-f6ddf72",
+      "target": "stage",
+      "at": "2026-12-11T02:11:54.907Z",
+      "ticket": null,
+      "previous": "2026.12.10-57530fd",
+      "floor_bundle_version": "1.4.419",
+      "ui_fingerprint": "f6ddf7257b09c677bcf98342546ec264d809a2b0f115a1676479075dcd86e4bd"
     }
   ]
 }

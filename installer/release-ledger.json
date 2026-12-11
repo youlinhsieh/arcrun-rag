@@ -1944,7 +1944,16 @@
    "fingerprint": "713de8b05ceeff7f1754f62c22d54fe53a371ea697e993da8ec2c261f50dd4f1",
    "built": "2026-12-10",
    "shipped": {
-    "stage": "2026-12-10T15:57:10.469Z"
+    "stage": "2026-12-10T15:57:10.469Z",
+    "prod": "2026-12-11T02:24:37.465Z"
+   }
+  },
+  "1.4.419": {
+   "commit": "876a9ad6e8e88704557bdeb92ee2fec220bf872f",
+   "fingerprint": "87b735e35de99d870d87585d7a4de248d81a9d49a24f460b1a4e6b0d9041aced",
+   "built": "2026-12-11",
+   "shipped": {
+    "stage": "2026-12-11T02:38:13.679Z"
    }
   }
  }
