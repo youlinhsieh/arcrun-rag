@@ -56,22 +56,45 @@ function docsBase(env) {
   return (env && env.DOCS_BASE ? String(env.DOCS_BASE) : DEFAULT_DOCS_BASE).replace(/\/+$/, '');
 }
 
-// inkstone/Arcrun#622：每個 App 在 rag.arcrun.dev 有一頁不用登入的介紹頁（/apps、/apps/<id>）。
-// 頁面程式只有一份，住在 Arcrun landing（App 專區）；這裡只轉接，不另做一份（ONE MECHANISM）。
-// 頁面用到的 /_next/ 靜態檔一併轉接，否則樣式與腳本載不到。
-const DEFAULT_APPS_BASE = 'https://arcrun.dev';
+// inkstone/Arcrun#649（總監裁定「兩站合一」）：arcrun.dev 與 rag.arcrun.dev 是同一個站、同一支 worker。
+// 這支 worker 自己出 /、/privacy、/support、/license、/api/*；其餘頁面由 Arcrun landing（Next，Pages）出，
+// 這裡只轉接——/apps、/apps/<id>（inkstone/Arcrun#622）、/_next/ 靜態檔、/integrations、/api-docs、/login、/dashboard、/mira。
+// 轉接目標（APPS_BASE）是 Pages 自己的 *.pages.dev 網址，**不是 arcrun.dev**——arcrun.dev 改綁到這支 worker 之後，
+// 指到它就會自己轉給自己、繞成迴圈。頁面頂端導覽由 Next 那邊的 XNav 畫（與首頁 xnav 同一組，見 xnav-parity 測試）。
+const DEFAULT_APPS_BASE = 'https://arcrun-landing.pages.dev';
 function appsBase(env) {
   return (env && env.APPS_BASE ? String(env.APPS_BASE) : DEFAULT_APPS_BASE).replace(/\/+$/, '');
 }
+// 公開頁（不用登入）：轉接時不帶 cookie、也不讓上游種 cookie；需要登入的頁（dashboard、mira）與 login 要帶 cookie 才運作。
+const PUBLIC_NEXT_RE = /^\/apps(\/[a-z][a-z0-9_]{0,63})?\/?$/;
+const SESSION_NEXT_RE = /^\/(login|dashboard|mira)(\/.*)?$/;
+const OTHER_NEXT_RE = /^\/(integrations|api-docs)\/?$/;
 export function isAppsPath(pathname) {
-  return /^\/apps(\/[a-z][a-z0-9_]{0,63})?\/?$/.test(pathname) || pathname.startsWith('/_next/');
+  return PUBLIC_NEXT_RE.test(pathname) || SESSION_NEXT_RE.test(pathname) || OTHER_NEXT_RE.test(pathname) || pathname.startsWith('/_next/');
 }
 async function proxyApps(request, env, url) {
-  const up = new URL(url.pathname + url.search, appsBase(env));
-  const r = await fetch(up.toString(), { method: request.method, headers: { accept: request.headers.get('accept') || '*/*' }, redirect: 'manual' });
+  const base = appsBase(env);
+  const up = new URL(url.pathname + url.search, base);
+  const withSession = SESSION_NEXT_RE.test(url.pathname);
+  const headers = { accept: request.headers.get('accept') || '*/*' };
+  if (withSession && request.headers.get('cookie')) headers.cookie = request.headers.get('cookie');
+  const r = await fetch(up.toString(), { method: request.method, headers, redirect: 'manual' });
   const h = new Headers(r.headers);
-  h.delete('set-cookie');
+  if (!withSession) h.delete('set-cookie');
+  // 上游（middleware）的導向會寫成上游自己的網址；換成這個站的網址，不然使用者會被帶去 *.pages.dev。
+  const loc = h.get('location');
+  if (loc && loc.startsWith(base)) h.set('location', url.origin + loc.slice(base.length));
   return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
+}
+
+// inkstone/Arcrun#649：worker 自己出的靜態頁（/privacy、/support、/license）頂端也放同一條 xnav——
+// 直接取首頁那一份（LANDING_HTML 裡的 style＋nav），不另寫第二份；這些頁不在四項之內，所以拿掉「首頁」的亮起。
+function withXnav(html, env) {
+  const block = (LANDING_HTML.match(/<style>\n\.xnav\{[\s\S]*?<\/nav>/) || [''])[0]
+    .replace(' class="on"', '')
+    .split('__INSTALL_BASE__').join(installBase(env))
+    .split('__DOCS_BASE__').join(docsBase(env));
+  return html.replace(/<body[^>]*>/i, (m) => m + block);
 }
 
 function json(data, status = 200) {
@@ -669,14 +692,14 @@ export default {
     // Microsoft Store 上架必備兩頁（政策 10.5.1：Win32 產品「一律」要有隱私政策網址，
     // 不是「有蒐集個資才要」）。送審時貼的就是這兩個網址。詳 docs/store-submission.md。
     if (pathname === "/privacy" && (request.method === "GET" || request.method === "HEAD")) {
-      return htmlPage(PRIVACY_HTML);
+      return htmlPage(withXnav(PRIVACY_HTML, env));
     }
     if (pathname === "/support" && (request.method === "GET" || request.method === "HEAD")) {
-      return htmlPage(SUPPORT_HTML);
+      return htmlPage(withXnav(SUPPORT_HTML, env));
     }
     // 授權全文（Sustainable Use License）：安裝器與下載頁的「全文連結」都指這裡。
     if (pathname === "/license" && (request.method === "GET" || request.method === "HEAD")) {
-      return htmlPage(licenseHtml());
+      return htmlPage(withXnav(licenseHtml(), env));
     }
 
     if (pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {

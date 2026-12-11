@@ -12,6 +12,9 @@
 > 🔴 **每一版都要有一段。** 出貨線有兩道閘會問這件事（`version` 站與 `release-check` 站），
 > 沒寫就當場中止——理由見 `installer/scripts/installer-line.mjs` 檔頭。
 
+## 1.0.131（2026-12-11）
+- 安裝頁左上角的 logo，字母「a」中間的洞補回來了，跟官網首頁的 logo 長得一樣（inkstone/InkStoneCo#386）。
+
 ## 1.0.130（2026-12-11）
 - 安裝頁最上方的選單多了「App」，點下去就能看到每個 App 的介紹，決定要不要裝。
 

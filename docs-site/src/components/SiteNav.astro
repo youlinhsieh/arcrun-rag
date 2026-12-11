@@ -22,6 +22,8 @@ const SITE_BASE = import.meta.env.PUBLIC_SITE_BASE || 'https://rag.arcrun.dev';
 const INSTALL_BASE = import.meta.env.PUBLIC_INSTALL_BASE || 'https://install.arcrun.dev';
 const links = [
   { href: `${SITE_BASE}/`,      label: '首頁',   match: null },
+  // inkstone/Arcrun#649：與 rag 首頁／安裝站同一組（首頁／App／安裝／說明文件）。
+  { href: `${SITE_BASE}/apps`,  label: 'App',    match: null },
   { href: `${INSTALL_BASE}/`,   label: '安裝',   match: null },
   { href: '/docs/',             label: '說明文件', match: '/docs' },
 ];

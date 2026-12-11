@@ -49,8 +49,9 @@ RETURN_BASES = ""
 # 本次部署對 prod 行為零改變。
 INSTALL_BASE = "https://install.arcrun.dev"
 DOCS_BASE = "https://rag.arcrun.dev/docs"
-# inkstone/Arcrun#622：/apps、/apps/<id> 轉接到 App 專區（頁面程式只有 Arcrun landing 那一份）
-APPS_BASE = "https://arcrun.dev"
+# inkstone/Arcrun#649：Next 頁（/apps、/integrations、/api-docs、/login、/dashboard、/mira）轉接到 Pages 自己的網址。
+# 不能是 arcrun.dev：arcrun.dev 改綁到這支 worker 之後會自己轉給自己、繞成迴圈。
+APPS_BASE = "https://arcrun-landing.pages.dev"
 
 # ---------------------------------------------------------------------------
 # staging 環境（P10，2026-08-07）：與 prod 完全分離的測試場。
