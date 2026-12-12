@@ -694,6 +694,10 @@ export default {
     if (pathname === "/privacy" && (request.method === "GET" || request.method === "HEAD")) {
       return htmlPage(withXnav(PRIVACY_HTML, env));
     }
+    // Google OAuth 應用程式「arcrun」的服務條款（Google 同意畫面連到這裡；inkstone/Arcrun#649）
+    if (pathname === "/terms" && (request.method === "GET" || request.method === "HEAD")) {
+      return htmlPage(withXnav(TERMS_HTML, env));
+    }
     if (pathname === "/support" && (request.method === "GET" || request.method === "HEAD")) {
       return htmlPage(withXnav(SUPPORT_HTML, env));
     }
@@ -1177,6 +1181,11 @@ const DOC_CSS = `
   .updated { margin-top: 8px; font-size: 13.5px; color: rgba(var(--ink-rgb),.55); }
   a { color: var(--amber); }
   .back { display: inline-block; margin-top: 40px; font-size: 14.5px; }
+  h3 { font-size: 16px; margin-top: 22px; color: var(--amber); }
+  hr { border: 0; border-top: 1px solid rgba(var(--ink-rgb),.18); margin: 48px 0; }
+  .meta { margin-top: 8px; font-size: 13.5px; color: rgba(var(--ink-rgb),.55); }
+  code { font-size: .9em; }
+  .toc a { margin-right: 18px; }
 `;
 
 function escapeLicense(t) {
@@ -1213,10 +1222,12 @@ const PRIVACY_HTML = `<!doctype html>
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>隱私政策 — Arcrun RAG</title>
+<title>隱私政策 Privacy Policy — Arcrun</title>
 <style>${DOC_CSS}</style>
 </head>
 <body><div class="wrap">
+  <p class="toc"><a href="#desktop">Arcrun RAG 桌面程式</a><a href="#google-oauth">Google／YouTube 授權（Google OAuth「arcrun」）</a><a href="/terms">服務條款 Terms</a></p>
+  <div id="desktop"></div>
   <h1>Arcrun RAG 隱私政策</h1>
   <p class="updated">最後更新：2026-07-31</p>
 
@@ -1252,6 +1263,147 @@ const PRIVACY_HTML = `<!doctype html>
   <h2>聯絡我們</h2>
   <p>對隱私有任何疑問，來信：<a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></p>
 
+  <hr>
+<div id="google-oauth"></div>
+<h1>Arcrun 隱私權政策</h1>
+<p class="meta">最後更新：2026-12-10</p>
+
+<p>Arcrun 是由 Uncle6（uncle6.me）經營的工作流程自動化工具。本政策說明 Google OAuth 應用程式「arcrun」在你授權後，會存取哪些 Google 資料、用來做什麼、存在哪裡，以及你如何撤銷授權。</p>
+
+<h2>1. 我們存取哪些 Google／YouTube 資料</h2>
+<p>只有在你按下「連線」並在 Google 同意畫面上核准後，Arcrun 才會取得存取權，而且只取得同意畫面上列出的範圍。依你使用的功能，可能包括：</p>
+<ul>
+<li><b>YouTube 頻道與影片資訊（唯讀）</b>：頻道名稱、頻道 ID、訂閱數、影片清單、標題、說明、播放清單、留言等你自己頻道的資訊（<code>youtube.readonly</code>）。</li>
+<li><b>YouTube 數據分析（唯讀）</b>：你頻道的觀看次數、觀看時間、平均觀看比例、訂閱增減、流量來源等統計（<code>yt-analytics.readonly</code>）。</li>
+<li><b>管理你的 YouTube 影片</b>（僅在你使用上架功能並另外核准時）：代你上傳影片，更新標題、說明、縮圖、字幕與頻道橫幅，以及在你明確指示時刪除你自己頻道上的影片（<code>youtube.upload</code>、<code>youtube</code>）。</li>
+</ul>
+<p>Arcrun 不會讀取你的 Gmail、雲端硬碟、聯絡人或其他未在同意畫面列出的資料。</p>
+
+<h2>2. 資料用來做什麼</h2>
+<ul>
+<li>執行你自己在 Arcrun 建立或啟用的工作流程，例如：把頻道數據整理成每日報表、上架影片、更新影片資訊。</li>
+<li>只在你設定的工作流程被觸發時存取 YouTube，不會在背景另外蒐集。</li>
+<li>不販售、不出租、不分享給第三方，也不用於廣告投放、建立使用者輪廓，或訓練任何 AI 模型。</li>
+</ul>
+<p>Arcrun 使用與傳輸從 Google API 取得的資訊，遵守 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>，包括其中的 Limited Use（有限使用）規定。</p>
+
+<h2>3. 資料存在哪裡、存多久</h2>
+<ul>
+<li><b>授權憑證</b>（access token、refresh token）加密存放在你自己的 Arcrun 實例的金鑰庫中；該實例部署在你自己的 Cloudflare 帳號上。金鑰值寫入後無法被讀回，工作流程只在執行當下由系統代為帶入。</li>
+<li><b>從 YouTube 取得的內容</b>只在工作流程執行期間處理；工作流程若把結果存下（例如報表數字），存放位置是你自己的實例或你指定的目的地。</li>
+<li><b>執行紀錄</b>保存在你的實例中，依實例的保存設定自動清除；你可以隨時刪除。</li>
+<li>Uncle6 不會在自己的伺服器上另外保存你的 Google 憑證或 YouTube 資料。</li>
+</ul>
+
+<h2>4. 如何撤銷授權與刪除資料</h2>
+<ul>
+<li>到 Google 帳戶的第三方連線管理頁 <a href="https://myaccount.google.com/permissions">https://myaccount.google.com/permissions</a> 移除「arcrun」，授權立即失效。</li>
+<li>在 Arcrun 的金鑰管理中刪除 YouTube 連線，存放的憑證會一併刪除。</li>
+<li>需要我們協助刪除任何資料，請寫信到 <a href="mailto:uncle6.me@gmail.com">uncle6.me@gmail.com</a>，我們會在 30 天內處理並回覆。</li>
+</ul>
+
+<h2>5. YouTube API 服務</h2>
+<p>Arcrun 使用 YouTube API 服務。使用相關功能即表示你同意 <a href="https://www.youtube.com/t/terms">YouTube 服務條款</a>；Google 如何處理你的資料，請見 <a href="https://policies.google.com/privacy">Google 隱私權政策</a>。</p>
+
+<h2>6. 安全</h2>
+<p>所有連線皆使用 HTTPS 加密傳輸；憑證以加密方式儲存，且只有執行中的工作流程能使用。</p>
+
+<h2>7. 兒童</h2>
+<p>Arcrun 不以 13 歲以下兒童為對象，也不會刻意蒐集兒童的資料。</p>
+
+<h2>8. 政策變更與聯絡方式</h2>
+<p>本政策若有變更，會更新本頁並修改上方日期。任何問題請寫信到 <a href="mailto:uncle6.me@gmail.com">uncle6.me@gmail.com</a>。</p>
+
+<hr>
+
+<h1>Arcrun Privacy Policy</h1>
+<p class="meta">Last updated: 2026-12-10</p>
+<p>Arcrun is a workflow automation tool operated by Uncle6 (uncle6.me). This policy explains what Google data the OAuth application "arcrun" accesses after you authorize it, how it is used and stored, and how to revoke access.</p>
+
+<h3>1. Data we access</h3>
+<p>Arcrun gets access only after you click "Connect" and approve the Google consent screen, and only to the scopes shown there. Depending on the features you use, this may include:</p>
+<ul>
+<li><b>YouTube channel and video information (read-only)</b>: channel name and ID, subscriber count, video lists, titles, descriptions, playlists and comments of your own channel (<code>youtube.readonly</code>).</li>
+<li><b>YouTube Analytics (read-only)</b>: views, watch time, average view percentage, subscriber changes and traffic sources for your channel (<code>yt-analytics.readonly</code>).</li>
+<li><b>Managing your YouTube videos</b> (only if you use publishing features and approve them): uploading videos on your behalf, updating titles, descriptions, thumbnails, captions and channel banner, and deleting videos on your own channel when you explicitly instruct it (<code>youtube.upload</code>, <code>youtube</code>).</li>
+</ul>
+<p>Arcrun does not access your Gmail, Drive, contacts or any data not listed on the consent screen.</p>
+
+<h3>2. How we use it</h3>
+<p>Only to run workflows you create or enable in Arcrun (for example turning channel statistics into a daily report, publishing videos, or updating video details), and only when those workflows run. We do not sell, rent or share the data with third parties, and do not use it for advertising, profiling, or training AI models.</p>
+<p>Arcrun's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+<h3>3. Storage and retention</h3>
+<p>OAuth tokens are stored encrypted in the credential store of your own Arcrun instance, which runs in your own Cloudflare account; stored values cannot be read back and are injected only while a workflow runs. YouTube content is processed during workflow runs; any results a workflow saves stay in your instance or the destination you choose. Execution logs stay in your instance, are removed according to its retention setting, and can be deleted at any time. Uncle6 does not keep your Google tokens or YouTube data on its own servers.</p>
+
+<h3>4. Revoking access and deleting data</h3>
+<p>Remove "arcrun" at <a href="https://myaccount.google.com/permissions">https://myaccount.google.com/permissions</a> to revoke access immediately, or delete the YouTube connection in Arcrun's credential manager to delete the stored tokens. For any deletion request, email <a href="mailto:uncle6.me@gmail.com">uncle6.me@gmail.com</a>; we respond within 30 days.</p>
+
+<h3>5. YouTube API Services</h3>
+<p>Arcrun uses YouTube API Services. By using these features you agree to the <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>. See the <a href="https://policies.google.com/privacy">Google Privacy Policy</a> for how Google handles your data.</p>
+
+<h3>6. Security, children, changes, contact</h3>
+<p>All connections use HTTPS; tokens are stored encrypted. Arcrun is not directed to children under 13. Changes to this policy will be posted on this page with a new date. Contact: <a href="mailto:uncle6.me@gmail.com">uncle6.me@gmail.com</a>.</p>
+
+  <a class="back" href="/">← 回首頁</a>
+</div></body>
+</html>`;
+
+const TERMS_HTML = `<!doctype html>
+<html lang="zh-Hant">
+<head>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>服務條款 Terms of Service — Arcrun</title>
+<style>${DOC_CSS}</style>
+</head>
+<body><div class="wrap">
+<h1>Arcrun 服務條款</h1>
+<p class="meta">最後更新：2026-12-10</p>
+
+<p>本條款適用於 Uncle6（uncle6.me）經營的 Arcrun 工作流程自動化工具，以及 Google OAuth 應用程式「arcrun」。使用 Arcrun 即表示你同意本條款。</p>
+
+<h2>1. 服務內容</h2>
+<p>Arcrun 讓你把外部服務（例如 YouTube）串成自動執行的工作流程。連線第三方服務時，Arcrun 只會在你授權的範圍內、依你設定的工作流程代你操作。</p>
+
+<h2>2. 你的帳號與授權</h2>
+<ul>
+<li>你要對自己連線的帳號、建立的工作流程，以及工作流程代你做的動作（例如上傳、修改或刪除影片）負責。</li>
+<li>你可以隨時撤銷授權，方式見 <a href="/privacy">隱私權政策</a>。</li>
+</ul>
+
+<h2>3. 第三方服務</h2>
+<p>使用 YouTube 相關功能時，你同時受 <a href="https://www.youtube.com/t/terms">YouTube 服務條款</a> 與 <a href="https://policies.google.com/privacy">Google 隱私權政策</a> 約束。第三方服務若變更、限制或停止其 API，相關功能可能隨之受影響。</p>
+
+<h2>4. 使用規範</h2>
+<p>不得用 Arcrun 從事違法行為、侵害他人權利、散布惡意程式、濫發內容，或違反所連線服務的規範。</p>
+
+<h2>5. 免責與責任限制</h2>
+<p>Arcrun 依「現況」提供，我們會盡力維持穩定，但不保證服務不中斷或完全沒有錯誤。在法律允許的範圍內，Uncle6 不對因使用或無法使用本服務所生的間接或衍生損失負責。</p>
+
+<h2>6. 條款變更與終止</h2>
+<p>條款若有變更，會更新本頁並修改上方日期。你可以隨時停止使用並撤銷授權；若有違反本條款的情況，我們可以停止提供服務。</p>
+
+<h2>7. 準據法與聯絡方式</h2>
+<p>本條款以中華民國（台灣）法律為準據法。任何問題請寫信到 <a href="mailto:uncle6.me@gmail.com">uncle6.me@gmail.com</a>。</p>
+
+<hr>
+
+<h1>Arcrun Terms of Service</h1>
+<p class="meta">Last updated: 2026-12-10</p>
+<p>These terms apply to Arcrun, a workflow automation tool operated by Uncle6 (uncle6.me), and to the Google OAuth application "arcrun". By using Arcrun you agree to these terms.</p>
+<ol>
+<li><b>Service.</b> Arcrun connects external services such as YouTube into automated workflows and acts on your behalf only within the scopes you authorize and the workflows you set up.</li>
+<li><b>Your account.</b> You are responsible for the accounts you connect, the workflows you create, and the actions they take for you (such as uploading, editing or deleting videos). You can revoke access at any time; see the <a href="/privacy">Privacy Policy</a>.</li>
+<li><b>Third-party services.</b> When using YouTube features you are also bound by the <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a> and the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>. Changes to third-party APIs may affect features.</li>
+<li><b>Acceptable use.</b> Do not use Arcrun for unlawful activity, infringing others' rights, malware, spam, or violating the policies of connected services.</li>
+<li><b>Disclaimer.</b> Arcrun is provided "as is" without warranty of uninterrupted or error-free operation. To the extent permitted by law, Uncle6 is not liable for indirect or consequential damages.</li>
+<li><b>Changes and termination.</b> Updates will be posted on this page with a new date. You may stop using Arcrun at any time; we may suspend service for violations of these terms.</li>
+<li><b>Governing law and contact.</b> These terms are governed by the laws of Taiwan (R.O.C.). Contact: <a href="mailto:uncle6.me@gmail.com">uncle6.me@gmail.com</a>.</li>
+</ol>
   <a class="back" href="/">← 回首頁</a>
 </div></body>
 </html>`;

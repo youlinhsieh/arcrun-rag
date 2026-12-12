@@ -175,7 +175,7 @@ type helperStatusMsg struct {
 
 // helperCaps 是小幫手真的做得到的本機動作。沒列的動作 Portal 會把按鈕灰掉。
 //
-// 不列 pause／resume：同步引擎沒有「暫停」這個動作，列了就是假的。
+// pause／resume（#435）：暫停＝停掉同步引擎並記住，繼續＝照常拉起（pause.go）。
 // connect-account：約定 v1 以外加的動作（沒有帳號／憑證失效時由小幫手開連線畫面）。
 // local-app：小幫手在、橋通，本機才能用的雲地 App 才有人接（沒開小幫手時 Portal 自己灰掉並說明）。
 // v1.1（#418 第 17 則）：open-logs／open-errors／report-stall／remove-folder／restart-update／folder-tree，
@@ -183,7 +183,7 @@ type helperStatusMsg struct {
 var helperCaps = []string{"pick-folder", "open-folder", "retry", "connect-account", "local-app",
 	"open-logs", "open-errors", "report-stall", "remove-folder", "restart-update", "folder-tree",
 	"include-node", "exclude-node", "report-file", "check-update", "account-login",
-	"refresh-usage", "remove-account", "connect-login"} // #430（匯出診斷檔在托盤，設計稿沒有 Portal 位置）
+	"refresh-usage", "remove-account", "connect-login", "pause", "resume"} // #430（匯出診斷檔在托盤，設計稿沒有 Portal 位置）
 
 // folderID 由資料夾路徑得到穩定 id（id 只在本機對回路徑）。
 func folderID(path string) string {
@@ -211,6 +211,9 @@ func buildHelperStatus(st UIState) helperStatusMsg {
 	if st.EngineTrouble {
 		msg.Helper.State = "error"
 		msg.Helper.EngineTrouble = true
+	}
+	if st.Paused {
+		msg.Helper.State = "paused"
 	}
 	if sk := st.Skipped; sk != nil {
 		msg.Helper.Skipped = &helperSkipped{Title: sk.Title, Count: len(sk.Files) + sk.More}
@@ -247,6 +250,9 @@ func buildHelperStatus(st UIState) helperStatusMsg {
 			up.State = "uploading"
 		case up.Failed > 0:
 			up.State = "error"
+		}
+		if st.Paused {
+			up.State = "paused"
 		}
 		ha.Upload = up
 		for _, f := range a.Folders {

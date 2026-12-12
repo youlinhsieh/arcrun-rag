@@ -18,8 +18,8 @@ func TestParity430CapsListed(t *testing.T) {
 			t.Errorf("caps 缺 %s", c)
 		}
 	}
-	// 只接背後真的有動作的；沒做的「暫停」不准列（列了 Portal 就畫假按鈕）
-	for _, c := range []string{"pause", "resume", "export-diagnostics"} {
+	// 只接背後真的有動作的；Portal 沒位置的匯出診斷檔不准列（列了 Portal 就畫假按鈕）
+	for _, c := range []string{"export-diagnostics"} {
 		if strings.Contains(caps, ","+c+",") {
 			t.Errorf("caps 不該有 %s", c)
 		}

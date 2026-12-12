@@ -42,6 +42,8 @@ type fakeHost struct {
 	acctRemoved []int
 	acctErr     error
 	logins      []string
+	// #435
+	pauses, resumes int
 }
 
 func newFakeHost() *fakeHost { return &fakeHost{done: make(chan struct{}, 8)} }
@@ -94,6 +96,8 @@ func (f *fakeHost) confirmStall(fp string) error {
 	f.mu.Unlock()
 	return nil
 }
+func (f *fakeHost) pauseSync() error  { f.mu.Lock(); f.pauses++; f.mu.Unlock(); return nil }
+func (f *fakeHost) resumeSync() error { f.mu.Lock(); f.resumes++; f.mu.Unlock(); return nil }
 func (f *fakeHost) refreshUsage(i int) { f.mu.Lock(); f.usageAsked = append(f.usageAsked, i); f.mu.Unlock() }
 func (f *fakeHost) confirmRemoveAccount(i int) (bool, error) {
 	f.mu.Lock()
@@ -268,7 +272,7 @@ func TestUnknownMessagesAreIgnored(t *testing.T) {
 	h := newFakeHost()
 	for _, raw := range []string{
 		`not json`, `{}`, `{"type":"arcrun:future-thing"}`,
-		`{"type":"arcrun:helper-action","action":"pause"}`,
+		`{"type":"arcrun:helper-action","action":"future-action"}`, // #435 起 pause 是真動作，改用不存在的動作
 		`{"type":"arcrun:helper-action","action":"remove-account"}`,
 		`{"type":"arcrun:helper-action","action":"pick-folder","account_origin":"https://unknown.example"}`,
 	} {

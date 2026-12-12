@@ -67,6 +67,10 @@ func startSupervisor() {
 		appLog("沒有任何知識庫帳號，同步引擎先不啟動")
 		return
 	}
+	if syncPaused() { // #435：使用者按了暫停，重開小幫手也照他的選擇
+		appLog("使用者暫停中，同步引擎先不啟動")
+		return
+	}
 	sup = supervisor.New(bin, cfg)
 	sup.ArgPrefix = collectorArgPrefix() // 同一支執行檔，換身分跑
 	// 🔴 2026-08-06：每次狀態變成 Error 都寫進 app.log。
@@ -120,6 +124,10 @@ func restartWatch() {
 		return
 	}
 	sup.Stop()
+	if syncPaused() { // #435：暫停中只停不起，等使用者按「繼續」
+		appLog("使用者暫停中，同步引擎先不啟動")
+		return
+	}
 	if _, err := os.Stat(configPath()); err == nil {
 		// inkstone/arcrun-rag#401：帳號全被移除後不再拉起 collector（沒帳號它只會一直 exit 2）
 		if c, lerr := loadCfg(); lerr == nil && c.noAccounts() {

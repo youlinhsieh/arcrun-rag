@@ -26,6 +26,8 @@ func trayLinesFor(st UIState, updateIsReady bool) trayLines {
 	switch {
 	case len(st.Accounts) == 0:
 		l.Progress = "還沒連上知識庫"
+	case st.Paused:
+		l.Progress = "已暫停"
 	case st.EngineTrouble:
 		l.Progress = "同步引擎沒有在跑"
 	case st.Working && p.Total > 0:

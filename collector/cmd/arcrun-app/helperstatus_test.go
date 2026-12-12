@@ -82,8 +82,8 @@ func TestHelperCapsAreHonest(t *testing.T) {
 			t.Errorf("caps 缺 %s", must)
 		}
 	}
-	// 同步引擎沒有暫停功能：列了就是假的，Portal 會顯示一顆按了沒用的按鈕。
-	for _, banned := range []string{"pause", "resume"} {
+	// 沒有實作的動作列了就是假的，Portal 會顯示一顆按了沒用的按鈕（暫停 #435 起已實作，見 pause435_test.go）。
+	for _, banned := range []string{"export-diagnostics"} {
 		if strings.Contains(caps, banned) {
 			t.Errorf("沒有實作的動作不准列進 caps：%s", banned)
 		}

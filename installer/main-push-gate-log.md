@@ -927,3 +927,6 @@
 | 2026-12-12 04:46:28 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag | arcrun-hand/653-ship-1.4.429 | ✅ 放行 | 目標不是 main／master |
 | 2026-12-12 05:25:19 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag-bundles-staging | main | ✅ 放行 | 機械檢查（stage）：fast-forward 9d19c76→HEAD，3 個檔有變、沒有刪檔、.gitignore 沒變短 |
 | 2026-12-12 05:29:54 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag | arcrun-hand/653-ship-1.4.429 | ✅ 放行 | 目標不是 main／master |
+| 2026-12-12 07:15:32 | github.com/youlinhsieh/arcrun-rag-bundles | main | ✅ 放行 | preflight 已按閘（github.com/youlinhsieh/arcrun-rag-bundles，這一趟剩 19 次） |
+| 2026-12-12 07:19:33 | github.com/youlinhsieh/arcrun-rag | main | ✅ 放行 | preflight 已按閘（github.com/youlinhsieh/arcrun-rag，這一趟剩 19 次） |
+| 2026-12-12 07:38:14 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag-bundles-staging | main | ✅ 放行 | 機械檢查（stage）：fast-forward 1074213→HEAD，5 個檔有變、沒有刪檔、.gitignore 沒變短 |

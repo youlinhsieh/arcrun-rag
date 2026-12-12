@@ -64,6 +64,9 @@ type bridgeHost interface {
 	refreshUsage(accIdx int)                          // 重新問雲端用量（accIdx<0＝全部）
 	confirmRemoveAccount(accIdx int) (bool, error)    // 原生確認框後停掉這個帳號的同步；false＝取消
 	connectLogin(url, email, password string) error   // Portal 已驗過的帳密交給小幫手背景連線
+	// #435：設計稿上傳面板的「暫停／繼續」
+	pauseSync() error
+	resumeSync() error
 }
 
 type incoming struct {
@@ -278,6 +281,16 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 					continue
 				}
 				_ = h.confirmStall(s.Fingerprint) // #430：先給看內容，再選通報／不通報（直接 ReportStall 會因沒看過預覽被拒）
+			}
+			h.send(buildHelperStatus(h.status()))
+		}()
+	case "pause", "resume":
+		act := m.Action
+		go func() {
+			if act == "pause" {
+				_ = h.pauseSync()
+			} else {
+				_ = h.resumeSync()
 			}
 			h.send(buildHelperStatus(h.status()))
 		}()

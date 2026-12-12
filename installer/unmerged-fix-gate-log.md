@@ -3461,3 +3461,16 @@
 | 2026-12-11 07:26Z | prod | 點名 | arcrun-649-merge | c1796968987854390 已交回（0 天前） |
 | 2026-12-11 07:36Z | prod | 點名 | arcrun-649-apps-nav | c1796968468627656 已交回（0 天前） |
 | 2026-12-11 07:36Z | prod | 點名 | arcrun-649-merge | c1796968987854390 已交回（0 天前） |
+| 2026-12-12 07:14Z | prod | 點名 | 654-tree-view | c1797054843137192 已交回（0 天前） |
+| 2026-12-12 07:14Z | prod | 點名 | arcrun-hand/651-training-wheels | c1797040670011486 已交回（0 天前） |
+| 2026-12-12 07:14Z | prod | 點名 | arcrun-hand/653-portal-instant-open | c1797046769225449 已交回（0 天前） |
+| 2026-12-12 07:14Z | prod | 點名 | arcrun-hand/655-sessions | c1797056009135201 已交回（0 天前） |
+| 2026-12-12 07:14Z | prod | 點名 | claude/651-stage-rebuild | c1797041972133764 已交回（0 天前） |
+| 2026-12-12 07:18Z | prod | 點名 | 654-tree-view | c1797054843137192 已交回（0 天前） |
+| 2026-12-12 07:18Z | prod | 點名 | arcrun-hand/651-training-wheels | c1797040670011486 已交回（0 天前） |
+| 2026-12-12 07:18Z | prod | 點名 | arcrun-hand/653-portal-instant-open | c1797046769225449 已交回（0 天前） |
+| 2026-12-12 07:18Z | prod | 點名 | arcrun-hand/655-sessions | c1797056009135201 已交回（0 天前） |
+| 2026-12-12 07:18Z | prod | 點名 | claude/651-stage-rebuild | c1797041972133764 已交回（0 天前） |
+| 2026-12-12 07:34Z | stage | 點名 | arcrun-hand/664-top-intent-gate | c1797060615748981 已交回（0 天前） |
+| 2026-12-12 07:37Z | stage | 點名 | arcrun-hand/664-top-intent-gate | c1797060615748981 已交回（0 天前） |
+| 2026-12-12 07:43Z | stage | 點名 | arcrun-hand/664-top-intent-gate | c1797060615748981 已交回（0 天前） |

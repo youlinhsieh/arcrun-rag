@@ -610,6 +610,8 @@ type UIState struct {
 	// EngineTrouble＝同步引擎有問題（沒在跑／一直啟動失敗）⇒ 前端才長出「回報問題」卡。
 	// 沒事時不顯示，避免把「哪裡看 log」變成常駐噪音。
 	EngineTrouble bool       `json:"engineTrouble"`
+	// Paused＝使用者按了「暫停」（#435）。暫停中引擎不在跑是使用者要的，不算 EngineTrouble。
+	Paused bool `json:"paused"`
 	Progress      UIProgress `json:"progress"` // 首頁「你的檔案」那行（t210）
 	LogFolder     string     `json:"logFolder"`
 	// Quota＝「今天的 AI 額度用完了」那張卡（P8，2026-08-09）。
@@ -982,7 +984,8 @@ func (a *App) GetState() UIState {
 	st.QuotaMeter = sync.QuotaMeter // #209：常駐用量表（collector 已算好，這裡不重算）
 	// 引擎有問題才把「回報問題」卡叫出來（含記錄檔路徑）。
 	// 沒事時不顯示——否則「哪裡看 log」會變成常駐噪音，真出事時反而沒人看。
-	st.EngineTrouble = !collectorAlive()
+	st.Paused = syncPaused()
+	st.EngineTrouble = !collectorAlive() && !st.Paused
 	st.LogFolder = appDir()
 	applyDismissals(&st) // c18340：已關閉／已回報的警示不再亮，重開 App 仍不亮
 	compactUI(&st)       // 字數預算：回給前端的字串一律收進預算（textbudget.go）
@@ -1034,6 +1037,9 @@ func describeStatus(s syncStatus) (syncing bool, big, sub string) {
 			sub += "詳細訊息請看記錄檔 app.log。"
 		}
 		return false, "同步引擎一直啟動失敗", sub
+	}
+	if syncPaused() && !collectorAlive() {
+		return false, "已暫停", "按「繼續」就會接著同步。"
 	}
 	if !collectorAlive() {
 		msg, n, _ := collectorFailure()
