@@ -164,6 +164,7 @@ import { releaseForgeApi } from './release-forge.mjs';
 
 import { pruneStrayDaemon, pendingPushBytes, describePushFailure, formatMB } from './bundle-push-scope.mjs';
 import { inspectPortal, publishInspected, decidePortalSync, portalNeedsSignoff } from './portal-pack-sync.mjs';
+import { planShipmentVersions, checkShipmentArmed } from './ship-signoff-plan.mjs';
 import { requireStations, arcrunWorkflows, STATIONS_REL } from './ship-stations.mjs';
 import { assertWorkflowsExist, checkLive, describeChecks, runWorkflow, fillInstanceNamespaces, maskNamespace } from './ship-arcrun.mjs';
 import { machineId } from './ship-machine.mjs';
@@ -2169,6 +2170,16 @@ const STEPS = [
     const insp = await inspectPortal({ T, source: ctx.arcrunRepo });
     const decision = decidePortalSync({ live: insp.live, uiFingerprint: insp.info.ui_fingerprint, needSign: portalNeedsSignoff(TARGET_NAME, T) });
     if (decision === 'blocked') {
+      // inkstone/arcrun-rag#438：整班（引擎＋畫面包）一次問完，缺幾個一次列齊，不要等 leo 簽完引擎才發現畫面包也要簽
+      if (T.requiresArm && CONFIRM && ctx.armTicketResolved) {
+        const forge0 = ticketForge();
+        const cred0 = forge0.kind === 'gitea' ? giteaWriteCredentialsFromRemote(REPO_ROOT) : null;
+        await checkShipmentArmed({
+          versions: planShipmentVersions({ engine: release, portal: insp.version }),
+          repo: ctx.armTicketResolved.repo, issue: ctx.armTicketResolved.issue,
+          token: ticketToken(forge0.kind, { fallback: cred0 && cred0.token }),
+        });
+      }
       throw new Error(`安裝站的畫面包（${insp.live ? insp.live.version : '無'}）與這一版內嵌的畫面不同（畫面包 ${insp.version}），而 ${TARGET_NAME} 的畫面包要簽核——`
         + `不先換畫面包就出，舊畫面包會把這一版的新畫面蓋回去（inkstone/arcrun-rag#406）。\n`
         + `       先跑：node installer/scripts/ship-portal.mjs --target ${TARGET_NAME} --confirm --ticket <簽核單> --floor ${release}（簽的是畫面包版號 ${insp.version}），再重跑本出貨。`);

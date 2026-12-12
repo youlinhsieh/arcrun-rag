@@ -55,3 +55,16 @@ test('線上已是同一份畫面 ⇒ same，不上架', async () => {
   const insp = await inspectPortal({ T, source: '/x', build: fakeBuild(NEW), readLive: async () => ({ version: 'v', ui_fingerprint: NEW }) });
   assert.equal(decidePortalSync({ live: insp.live, uiFingerprint: insp.info.ui_fingerprint, needSign: true }), 'same');
 });
+
+test('同一份畫面已上過架 ⇒ 沿用那個包版，跨過 UTC 午夜也不換號（2026-12-12 1.4.425 實撞）', async () => {
+  const { reusedPackVersion } = await import('./portal-pack-sync.mjs');
+  const fp = 'b03bdc72f35d55795042631f6bd00fd1f9d53893c04bf9eea87dcef6d2167cc3';
+  const ledger = { entries: [
+    { kind: 'portal', version: '2026.12.11-2e00e98', ui_fingerprint: '2e00e98aaaa' },
+    { kind: 'portal', version: '2026.12.11-b03bdc7', ui_fingerprint: fp },
+    { kind: 'app', version: '2026.12.12-b03bdc7', ui_fingerprint: fp },
+  ] };
+  assert.equal(reusedPackVersion(ledger, fp), '2026.12.11-b03bdc7');
+  assert.equal(reusedPackVersion(ledger, 'ffffffff'), null);
+  assert.equal(reusedPackVersion({ entries: [] }, fp), null);
+});

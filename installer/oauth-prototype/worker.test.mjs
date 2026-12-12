@@ -55,6 +55,7 @@ import worker, {
   // inkstone/Arcrun#246 c18505：常駐最小權限 CF_SECRETS_API_TOKEN
   ensureInstanceSecretsToken,
   ensureVapidKeys,
+  seedVapidWhenCurrent,
   VAPID_SECRET_NAME,
   SECRETS_TOKEN_PREFIX,
   OAUTH_TOKEN_MINT_SCOPE,
@@ -5507,6 +5508,37 @@ test('#650 推播金鑰沒種成 ⇒ 警告卡；種成／已有就不示警；�
   assert.ok(!installWarnings({ vapidKeys: 'seeded' }).some((x) => /推播鈴鐺/.test(x.title)));
   const src = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
   assert.ok(src.indexOf('await ensureVapidKeys(token, accountId)') > src.indexOf("progress.result.secretsSynced = true"));
+});
+
+// 「已是最新」那條路不跑 runInstall ⇒ 要單獨補種（已裝到最新版的實例缺 VAPID_KEYS）
+test('#650 已是最新版也補種：沒有 ⇒ 種一次；已有 ⇒ 零寫入；沒寫入權 ⇒ 誠實回報；沒授權 ⇒ failed 不外拋', async () => {
+  const grant = async () => ({ access_token: 'oauth-tok' });
+  let log = installFetchVapid();
+  let out;
+  try { out = await seedVapidWhenCurrent({}, 'acct-1', { grant }); } finally { restoreFetch(); }
+  assert.equal(out.state, 'seeded');
+  assert.equal(log.filter((c) => c.method === 'PUT').length, 1);
+  assert.ok(!JSON.stringify(out).includes('"d"'), '回傳不含私鑰');
+
+  log = installFetchVapid({ existing: [{ name: VAPID_SECRET_NAME }] });
+  try { out = await seedVapidWhenCurrent({}, 'acct-1', { grant }); } finally { restoreFetch(); }
+  assert.equal(out.state, 'present');
+  assert.equal(log.filter((c) => c.method === 'PUT').length, 0, '已有金鑰不覆蓋');
+
+  log = installFetchVapid({ putStatus: 403 });
+  try { out = await seedVapidWhenCurrent({}, 'acct-1', { grant }); } finally { restoreFetch(); }
+  assert.equal(out.state, 'needs-grant');
+
+  log = installFetchVapid();
+  try { out = await seedVapidWhenCurrent({}, 'acct-1', { grant: async () => { throw new Error('no_grant'); } }); } finally { restoreFetch(); }
+  assert.equal(out.state, 'failed');
+  assert.equal(log.length, 0);
+});
+
+test('#650 handleInstanceUpdate 的「已是最新」分支有呼叫補種', () => {
+  const src = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+  const a = src.indexOf('if (current.current) {');
+  assert.ok(a > 0 && src.slice(a, a + 900).includes('await seedVapidWhenCurrent(env, accountId)'));
 });
 
 test('#246 OAuth client 還沒登記 token scope（invalid_scope）⇒ 退回基礎五項重走一次，不讓安裝／更新全斷；只退一次', async () => {

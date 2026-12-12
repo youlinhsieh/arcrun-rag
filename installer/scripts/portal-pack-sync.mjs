@@ -18,7 +18,8 @@
 import { readFileSync, writeFileSync, mkdtempSync, realpathSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assertMarketDeclared, appendMarketLedger, readMarketLedger } from './market-line.mjs';
 import { packVersionOf, samePortal, planPortalPack, publishPortalPack, readLivePortal, verifyLivePortal } from './portal-pack-line.mjs';
 import { cloudflareDeployEnv } from './cf-credential.mjs';
@@ -41,13 +42,29 @@ function defaultBuild({ source, packPath }) {
 }
 
 /** 打包並跟線上比。@returns {{dir,packPath,info,live,version}} */
-export async function inspectPortal({ T, source, build = defaultBuild, readLive = readLivePortal, now = new Date() }) {
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/**
+ * 同一份畫面（指紋相同）已經用某個包版上過架 ⇒ 沿用那個包版，不因為跨過 UTC 午夜就換號。
+ * 病（2026-12-12 1.4.425 實撞）：stage 12-11 上的是 2026.12.11-b03bdc7，leo 12-12 簽，prod 出貨重算成
+ * 2026.12.12-b03bdc7 ⇒ 簽過的那個號碼對不上，要再簽一次（正是 inkstone/arcrun-rag#438 要拔掉的事）。
+ * 包版的後綴本來就是內容指紋（samePortal 也說「隔天重跑不該算變動」），日期只是第一次上架的那天。
+ */
+export function reusedPackVersion(ledger, uiFingerprint) {
+  const hit = (ledger && Array.isArray(ledger.entries) ? ledger.entries : [])
+    .filter((e) => e && e.kind === 'portal' && e.ui_fingerprint === uiFingerprint && PACK_VERSION_OK.test(String(e.version || '')));
+  return hit.length ? hit[hit.length - 1].version : null;
+}
+const PACK_VERSION_OK = /^\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/;
+
+export async function inspectPortal({ T, source, build = defaultBuild, readLive = readLivePortal, now = new Date(), ledger = readMarketLedger(REPO_ROOT) }) {
   assertMarketDeclared(T.market);
   const dir = mkdtempSync(join(tmpdir(), 'portal-pack-'));
   const packPath = join(dir, 'pack.json');
   const info = build({ source, packPath });
   const live = await readLive({ installerBase: T.market.installerBase });
-  return { dir, packPath, info, live, version: packVersionOf(info.ui_fingerprint, now) };
+  const version = reusedPackVersion(ledger, info.ui_fingerprint) || packVersionOf(info.ui_fingerprint, now);
+  return { dir, packPath, info, live, version };
 }
 
 /** 上架：包 → 指標最後 → 從實例會走的路讀回 → 落帳。@returns {{plan, ledgerPath}} */

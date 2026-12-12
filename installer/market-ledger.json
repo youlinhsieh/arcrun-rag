@@ -2008,6 +2008,66 @@
       "previous": "2026.12.11-f6ddf72",
       "floor_bundle_version": "1.4.422",
       "ui_fingerprint": "713b14aaf271b55ef89fb0d29bde175537f5f8d1167539ad258d34742def84a8"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.11-cafbf22",
+      "target": "prod",
+      "at": "2026-12-11T07:31:54.738Z",
+      "ticket": "Arcrun#649",
+      "previous": "2026.12.11-713b14a",
+      "floor_bundle_version": "1.4.423",
+      "ui_fingerprint": "cafbf22d349c39e8a4322ea14a6b501f127f7bc9ea8f4a9034dbc47b87f51d8e"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.11-2e00e98",
+      "target": "stage",
+      "at": "2026-12-11T09:19:48.153Z",
+      "ticket": null,
+      "previous": "2026.12.11-cafbf22",
+      "floor_bundle_version": "1.4.424",
+      "ui_fingerprint": "2e00e987e375124cd8b0acb1454f2f71a97d24927fc7822a5c88c09cb5b53c72"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.11-b03bdc7",
+      "target": "stage",
+      "at": "2026-12-11T09:58:20.333Z",
+      "ticket": null,
+      "previous": "2026.12.11-2e00e98",
+      "floor_bundle_version": "1.4.425",
+      "ui_fingerprint": "b03bdc72f35d55795042631f6bd00fd1f9d53893c04bf9eea87dcef6d2167cc3"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.12-fe101a3",
+      "target": "stage",
+      "at": "2026-12-12T04:27:23.681Z",
+      "ticket": null,
+      "previous": "2026.12.11-b03bdc7",
+      "floor_bundle_version": "1.4.429",
+      "ui_fingerprint": "fe101a3b18f354a69a3fb1fa81a1472523f5f1081a2c10c92d765eb6141d499d"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.12-d41bc34",
+      "target": "stage",
+      "at": "2026-12-12T05:29:07.749Z",
+      "ticket": null,
+      "previous": "2026.12.12-fe101a3",
+      "floor_bundle_version": "1.4.430",
+      "ui_fingerprint": "d41bc34a7274842c782076d024b35c132c3461b9bf7137bfcd66556385a6a7a3"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.11-b03bdc7",
+      "target": "prod",
+      "at": "2026-12-12T07:13:52.451Z",
+      "ticket": "Arcrun#380",
+      "previous": "2026.12.11-cafbf22",
+      "floor_bundle_version": "1.4.425",
+      "ui_fingerprint": "b03bdc72f35d55795042631f6bd00fd1f9d53893c04bf9eea87dcef6d2167cc3"
     }
   ]
 }

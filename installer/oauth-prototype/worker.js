@@ -300,7 +300,7 @@ const STALL_MS = 300000; // 5 分鐘
 // 對 @<commit> 則**永久不變、永不供舊**。⇒ 推 bundle 的收尾步驟＝
 //   ① cd bundles repo && git rev-parse HEAD ② 換掉下面這行 ③ 部署本 worker（見 install-flow-map §3.5）
 // **漏做 ②③ ＝ 用戶永遠拿舊版**，比 @main 更明確地壞 ⇒ 好處是「壞法可預測、驗一次就知道」。
-const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@998890b54bb07414a4c5f6d7ed242b95c7e3d50f';
+const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@c28dfd4aa58d4dfec4b19af73eac633124262499';
 const BUNDLE_BUILT = '2026-12-11'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
 function bundleBase(env) {
   return (env && env.BUNDLE_BASE ? String(env.BUNDLE_BASE) : DEFAULT_BUNDLE_BASE).replace(/\/+$/, '');
@@ -4399,7 +4399,7 @@ export {
   GrantUnavailable, GRANT_TTL, UPDATE_REUSE_STEPS,
   readPrepared, writePrepared, activatePreparedVersion, switchWithSecretGuard, prepareChainGuard, handleInstanceUpdateStatus,
   emailIndexKey, liveGrantForEmail, instanceIsGone, ensureUpdateToken, timingSafeEqual, alreadyInstalledPage,
-  backfillEmailIndex, instanceAlreadyCurrent,
+  backfillEmailIndex, instanceAlreadyCurrent, seedVapidWhenCurrent,
 };
 
 /**
@@ -7699,6 +7699,22 @@ async function instanceAlreadyCurrent(env, accountId) {
 }
 
 /**
+ * inkstone/Arcrun#650：實例「已是最新版」時的推播金鑰補種。
+ * 只做 ensureVapidKeys 那一件事（有就不動、沒有才種、沒寫入權誠實回報）；任何失敗都不外拋、不擋「已是最新」的回應。
+ * 回傳只含 state 與說明，不含金鑰值。deps 供測試注入。
+ */
+async function seedVapidWhenCurrent(env, accountId, deps = {}) {
+  const grant = deps.grant || grantAccessToken;
+  const ensure = deps.ensure || ensureVapidKeys;
+  try {
+    const tok = await grant(env, accountId);
+    return await ensure(tok.access_token, accountId);
+  } catch (e) {
+    return { state: 'failed', message: String((e && e.message) || e).slice(0, 200) };
+  }
+}
+
+/**
  * POST /api/instance/update — **Portal 的「更新到最新版」按鈕打的就是這支。**
  *
  * leo 2026-08-29：「如果他已經在 portal 登入狀態，應該可以直接更新」
@@ -7757,7 +7773,10 @@ async function handleInstanceUpdate(request, env, ctx) {
   // 判準偏保守：任何一格問不到或不一致 ⇒ 不當成最新，照舊跑完整更新（寧可多跑，不假裝最新）。
   const current = await instanceAlreadyCurrent(env, accountId);
   if (current.current) {
-    return json({ ok: true, state: 'done', deployed: 0, switched: 0, guards: [], reason: null, upToDate: true, ms: 0,
+    // inkstone/Arcrun#650：「已是最新」不跑 runInstall，種金鑰那一段也就走不到——
+    // 已經裝到最新版的實例（例：leo21c 1.4.423）若缺 VAPID_KEYS，永遠補不到。這裡單獨補（有就不動，失敗不擋回應）。
+    const vapid = await seedVapidWhenCurrent(env, accountId);
+    return json({ ok: true, state: 'done', deployed: 0, switched: 0, guards: [], reason: null, upToDate: true, ms: 0, vapidKeys: vapid.state,
       message: '你已經是最新版，沒有需要更新的東西。' });
   }
 

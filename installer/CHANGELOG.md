@@ -12,6 +12,9 @@
 > 🔴 **每一版都要有一段。** 出貨線有兩道閘會問這件事（`version` 站與 `release-check` 站），
 > 沒寫就當場中止——理由見 `installer/scripts/installer-line.mjs` 檔頭。
 
+## 1.0.132（2026-12-11）
+- 已經是最新版的 Portal 按「立即更新」，現在也會補上推送通知需要的金鑰，AR 設定裡的通知鈴鐺會出現（inkstone/Arcrun#650）。
+
 ## 1.0.131（2026-12-11）
 - 安裝頁左上角的 logo，字母「a」中間的洞補回來了，跟官網首頁的 logo 長得一樣（inkstone/InkStoneCo#386）。
 

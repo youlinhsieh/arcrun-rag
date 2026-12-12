@@ -8,6 +8,7 @@
  *   node installer/scripts/ship-portal.mjs --target prod --confirm --ticket <owner/repo#N>
  *                                                                       prod：同市集線，先問 AHub 這個畫面包版號有沒有被簽核人放行
  *   --source <Arcrun repo>   畫面原稿來源（預設 ship.targets.json 的 source.arcrunRepo 或 ARCRUN_SOURCE）；要是 main 最新
+ *   --with <引擎版號[,…]>    同一班的其他版號（inkstone/arcrun-rag#438）：一起問簽核，缺的一次列齊
  *   --floor <x.y.z>          這份畫面要求的最低主程式版本（預設＝installer/release-state.json 的 release，保守）
  *
  * 不做的事（刻意）：不重打零件包、不重推 UI worker、不動主程式版號與 /health、不要用戶按「立即更新」。
@@ -23,6 +24,9 @@ import { assertMarketDeclared } from './market-line.mjs';
 import { samePortal } from './portal-pack-line.mjs';
 import { inspectPortal, publishInspected } from './portal-pack-sync.mjs';
 import { checkTicketArmed, resolveArmTicket } from './ticket-arm-guard.mjs';
+import { planShipmentVersions, checkShipmentArmed } from './ship-signoff-plan.mjs';
+import { prepareShipEnv } from './ship-env.mjs';
+import { ticketForge } from './forge-config.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..', '..');
@@ -30,6 +34,8 @@ const arg = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? pr
 const flag = (name) => process.argv.includes(name);
 
 async function main() {
+  // 與 ship.mjs 同一套取權杖（ship-env.mjs）：沒有這步，prod 讀簽核看板一律 401（2026-12-12 1.4.425 實撞）。
+  prepareShipEnv({ repoRoot: REPO_ROOT, forgeKind: ticketForge().kind });
   const targetName = arg('--target');
   const confirm = flag('--confirm');
   const cfg = JSON.parse(readFileSync(join(REPO_ROOT, 'installer', 'ship.targets.json'), 'utf8'));
@@ -58,7 +64,17 @@ async function main() {
     const t = resolveArmTicket({ armTicket: T.armTicket, shipTicket: arg('--ticket') });
     if (!t) { console.error('\nprod 畫面包上架需要簽核單：--ticket owner/repo#N（簽核版號填上面的包版號）。'); return 2; }
     ticket = `${t.repo}#${t.issue}`;
-    if (confirm) console.log(`簽核：${(await checkTicketArmed({ version, repo: t.repo, issue: t.issue })).mission}`);
+    // inkstone/arcrun-rag#438：--with <引擎版號[,…]>（同一班的其他版號）一起問，缺的一次列齊
+    const sibling = (arg('--with') || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (confirm) {
+      if (sibling.length) {
+        const versions = [...planShipmentVersions({ engine: sibling[0], portal: version }), ...sibling.slice(1).map((v) => ({ kind: 'market', version: v, label: '同班' }))];
+        await checkShipmentArmed({ versions, repo: t.repo, issue: t.issue });
+        console.log(`簽核：整班 ${versions.map((v) => v.version).join('、')} 都已放行`);
+      } else {
+        console.log(`簽核：${(await checkTicketArmed({ version, repo: t.repo, issue: t.issue })).mission}`);
+      }
+    }
   }
   if (!confirm) { console.log(`\n（預演，沒有放任何東西。${needSign ? `請在簽核單 ${ticket || '<票>'} 為版本 ${version} 請簽。` : '加 --confirm 上架。'}）`); return 0; }
 
