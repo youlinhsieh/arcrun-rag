@@ -1,0 +1,18 @@
+〔PDF 第 1 頁〕
+船舶維修合約書
+合約金額新台幣 350,000 元,交期 2026 年 3 月 1 日。甲方:某某船務公司;乙方:海事工程
+有限公司。
+項目 數量 單價
+主機大修 1 200,000
+舵機更換 2 75,000
+• 第一點 alpha
+• 第二點 beta
+Lorem ipsum dolor sit amet, consectetur
+adipiscing elit, sed do eiusmod tempor
+incididunt ut labore et dolore magna aliqua.
+Ut enim ad minim veniam, quis nostrud
+exercitation ullamco laboris.
+Duis aute irure dolor in reprehenderit in
+voluptate velit esse cillum dolore eu fugiat
+nulla pariatur. 這是第二欄的中文段落,測試多
+欄閱讀順序。

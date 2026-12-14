@@ -1,0 +1,5 @@
+報價單 Quotation
+客戶:台北測試股份有限公司 Café résumé “quoted”
+品項	數量	單價
+伺服器 Server	2	NT$ 45,000
+合計:90,000 元整。

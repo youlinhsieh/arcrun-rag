@@ -101,7 +101,10 @@ test('(a) 已有 Arcrun：辨識碼對 → 只對實例的 /apps/import 送 App 
   try {
     const go = await call(e, `/notes/go?email=${email}&code=ABC&agree=1`);
     assert.equal(go.status, 200);
-    assert.match(await go.text(), /正在裝「筆記」/);
+    const gt = await go.text();
+    assert.match(gt, /安裝 筆記/);
+    assert.match(gt, /data-s="3"[^>]*aria-current="step"/); // #448：三步條停在第 3 步
+    assert.doesNotMatch(gt, /請稍候，不用做任何事/);
     const ck = cookieOf(go);
     assert.ok(ck.startsWith('arcrun_sid='));
     const r = await call(e, '/api/app/install', { method: 'POST', headers: { cookie: ck, 'content-type': 'application/json' }, body: '{}' });
@@ -129,7 +132,7 @@ test('(a) 只知道 Email 不行：辨識碼不對 → 導回 App 頁、不發�
   try {
     const go = await call(e, `/notes/go?email=${email}&code=BAD&agree=1`);
     assert.equal(go.status, 302);
-    assert.match(go.headers.get('location'), /\/notes\?error=code$/);
+    assert.match(go.headers.get('location'), /\/notes\?error=code&email=a%40b\.co$/);
     assert.ok(![...e.INSTALLER_KV.s.keys()].some((k) => k.startsWith('appins:')));
     // 沒憑條就打 API → 401
     const r = await call(e, '/api/app/install', { method: 'POST', body: '{}' });
@@ -209,7 +212,9 @@ test('(b) 授權回來後：sess 帶著 app；/install 頁出現 App 進度區�
   await e.INSTALLER_KV.put(`sess:${sid}`, JSON.stringify({ access_token: 'a', inviteVerified: true, app: 'notes', createdAt: Date.now() }));
   const page = await call(e, '/install', { headers: { cookie: `arcrun_sid=${sid}` } });
   const t = await page.text();
-  assert.match(t, /正在裝「筆記」/);
+  assert.match(t, /安裝 筆記/);
+  assert.match(t, /data-s="2"[^>]*aria-current="step"/); // #448：新裝時三步條停在第 2 步（AR），App 進度條等主程式裝完才露出
+  assert.match(t, /id="app-wrap" hidden/);
   assert.match(t, /"wait":true/);
   assert.match(t, /\/app-install\.js/);
   // 主程式還沒裝完 → 不准裝 App
@@ -230,10 +235,13 @@ test('#420 App 頁：標題、圖示是那個 App；頁面不解釋平台、不�
   assert.doesNotMatch(fresh, /Arcrun 知識庫/); // 頁首不是 Arcrun 品牌
   assert.doesNotMatch(fresh, /會一起裝好|裝在你自己的 Cloudflare|平台/);
   assert.doesNotMatch(fresh, /重新申請|你登記|登記那封信/); // 第一次來的人沒有登記過
-  assert.match(fresh, /id="in-go"[^>]*>取得辨識碼</); // 就在這頁拿碼：同一顆按鈕，字隨狀態換
-  assert.match(fresh, /下一步：授權你的 Cloudflare 帳號/);
+  assert.match(fresh, /id="in-go"[^>]*>繼續</); // #448：就在這頁拿碼，同一顆按鈕、字固定叫「繼續」
+  assert.doesNotMatch(fresh, /取得辨識碼|前往授權|下一步/); // 字不隨狀態換、沒有像按鈕的「下一步」框
+  assert.doesNotMatch(fresh, /textContent='安裝 |textContent=known/); // 前端腳本也不改按鈕字
+  assert.match(fresh, /data-s="1"[^>]*aria-current="step"/); // 三步條 CF → AR → 筆記，現在在 CF
+  assert.match(fresh, /class="in-sl">CF<[^]*class="in-sl">AR<[^]*class="in-sl">筆記</);
   const known = await (await call(e, '/notes', { headers: { cookie: 'arcrun_known=1' } })).text();
-  assert.doesNotMatch(known, /下一步：授權你的 Cloudflare/);
+  assert.match(known, /data-s="3"[^>]*aria-current="step"/); // 裝過的人：CF、AR 已完成，直接在第 3 步
   assert.match(known, /<h2[^>]*>安裝 筆記<\/h2>/);
 });
 
@@ -311,4 +319,103 @@ test('#420 安裝頁照設計稿：大圖示取目錄 intro 的 tile／icon_path
   assert.doesNotMatch(idx, /一起幫你裝好|沒有 Arcrun/);
   const bad = await (await call(env({ DIST: fakeR2({ 'apps/index.json': idx2.replace('#3B3E44', 'red;x') }) }), '/kb')).text();
   assert.doesNotMatch(bad, /red;x/); // 壞色碼丟掉，不進頁面
+});
+
+// ── #447：從 App 入口進來的任何錯誤都回那個 App 自己的頁，Email 帶著 ─────────────────
+const back447 = (res) => { const u = new URL(res.headers.get('location')); return { path: u.pathname, error: u.searchParams.get('error'), email: u.searchParams.get('email') }; };
+
+test('#447 /auth/start 帶 app：辨識碼不對／沒勾同意 → 回 /notes（不是首頁），Email 帶著', async () => {
+  const e = env();
+  globalThis.fetch = async (u) => {
+    if (String(u).endsWith('/api/verify-code')) return Response.json({ ok: false }, { status: 403 });
+    throw new Error('unexpected ' + u);
+  };
+  try {
+    const bad = back447(await call(e, '/auth/start?email=x@y.co&code=BAD&agree=1&app=notes'));
+    assert.deepEqual(bad, { path: '/notes', error: 'code', email: 'x@y.co' });
+    const noAgree = back447(await call(e, '/auth/start?email=x@y.co&code=OK&app=notes'));
+    assert.deepEqual(noAgree, { path: '/notes', error: 'agree', email: 'x@y.co' });
+    // 沒有 app（直接從安裝器首頁來）：行為不變，回首頁、不帶 email
+    const home = await call(e, '/auth/start?email=x@y.co&code=BAD&agree=1');
+    assert.equal(home.headers.get('location'), 'https://inst.test/?error=code');
+    // 假的 app id 不能把人導去別處：當成沒有 app
+    const fake = await call(e, '/auth/start?email=x@y.co&code=BAD&agree=1&app=nope');
+    assert.equal(fake.headers.get('location'), 'https://inst.test/?error=code');
+  } finally { restore(); }
+});
+
+test('#447 授權被拒／state 過期（callback）：有 app 的回 App 頁；沒有的回首頁', async () => {
+  const e = env();
+  await e.INSTALLER_KV.put('state:S1', JSON.stringify({ verifier: 'v', sid: 'sid1', inviteEmail: 'x@y.co', app: 'notes', createdAt: Date.now() }));
+  const denied = back447(await call(e, '/auth/callback?error=access_denied&state=S1'));
+  assert.deepEqual(denied, { path: '/notes', error: 'denied', email: 'x@y.co' });
+  // state 找不到，但這個瀏覽器有續做紀錄（resume cookie）→ 一樣回 App 頁
+  await e.INSTALLER_KV.put('resume:sidR', JSON.stringify({ email: 'r@y.co', app: 'notes', hadCode: true, createdAt: Date.now() }));
+  const gone = back447(await call(e, '/auth/callback?code=c&state=NOPE', { headers: { cookie: 'arcrun_sid=sidR' } }));
+  assert.deepEqual(gone, { path: '/notes', error: 'state', email: 'r@y.co' });
+  // 完全沒有線索：回首頁
+  const none = await call(e, '/auth/callback?code=c&state=NOPE');
+  assert.equal(none.headers.get('location'), 'https://inst.test/?error=state');
+});
+
+test('#447 App 頁帶 error＋email：Email 已填好、直接站在第二步，Email 被跳脫', async () => {
+  const e = env();
+  const t = await (await call(e, '/notes?error=code&email=' + encodeURIComponent('x"><b@y.co'))).text();
+  assert.match(t, /id="email"[^>]*value="x&quot;&gt;&lt;b@y\.co"/);
+  assert.match(t, /data-step="2"/);
+  const plain = await (await call(e, '/notes')).text();
+  assert.doesNotMatch(plain, /id="email"[^>]*value=/);
+});
+
+test('#448 錯誤退回：只有一句 toast＋出錯那格標紅，沒有錯誤卡、沒有第二顆按鈕', async () => {
+  const e = env();
+  const t = await (await call(e, '/notes?error=code&email=a%40b.co')).text();
+  assert.match(t, /id="in-toast"[^>]*data-field="code">Email 或辨識碼不對</);
+  assert.doesNotMatch(t, /data-recovery=|回去重填|還沒有開始安裝/);
+  assert.equal((t.match(/class="in-btn"/g) || []).length, 1);
+  assert.match(t, />繼續</);
+  const plain = await (await call(e, '/notes')).text();
+  assert.match(plain, /id="in-toast"[^>]*hidden>/);
+});
+
+test('#385 新裝 App：建完管理員不准在 App 裝完前跳走；裝好進那個 App，裝失敗就收起彈窗留在頁上', async () => {
+  const src = await (await call(env(), '/install.js')).text();
+  const start = src.indexOf('function showAccountModal(r){');
+  const end = src.indexOf('\nfunction renderError', start);
+  assert.ok(start > 0 && end > start, 'install.js 要有 showAccountModal');
+  const fnSrc = src.slice(start, end);
+  const run = async (appResultLater) => {
+    const els = {}; const listeners = {};
+    const mk = (id) => (els[id] = els[id] || { id, value: '', textContent: '', disabled: false, ev: {}, addEventListener(t, f) { this.ev[t] = f; }, remove() { this.removed = true; }, parentNode: { appendChild() {} } });
+    const doc = {
+      getElementById: (id) => (id === 'acct-modal-overlay' ? null : (id === 'acct-skip' ? null : mk(id))),
+      createElement: () => { const o = mk('acct-modal-overlay-node'); return o; },
+      body: { appendChild() {} },
+    };
+    const win = { ARCRUN_APP: { id: 'ahub', name: 'AHub', wait: true }, ARCRUN_APP_RESULT: null, location: { href: 'about:blank' },
+      addEventListener(t, f) { listeners[t] = f; } };
+    const fakeFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
+    // eslint-disable-next-line no-new-func -- 原地執行 install.js 裡的同一份函式（不是另寫一份）
+    const showAccountModal = new Function('document', 'window', 'fetch', 'clip', fnSrc + '\nreturn showAccountModal;')(doc, win, fakeFetch, (s) => s);
+    showAccountModal({ url: 'https://portal.test/portal/', health: { auth_store: { console: { configured: false } } } });
+    mk('acct-email').value = 'a@b.test'; mk('acct-pw').value = 'pw123456'; mk('acct-pw2').value = 'pw123456';
+    els['acct-submit'].ev.click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(win.location.href, 'about:blank', 'App 還在裝，不准跳走');
+    assert.match(els['acct-status'].textContent, /正在裝 AHub/);
+    win.ARCRUN_APP_RESULT = appResultLater;
+    listeners['arcrun:app-done']();
+    return { win, els };
+  };
+  const ok = await run({ ok: true, url: 'https://portal.test/portal/#/app/ahub' });
+  assert.equal(ok.win.location.href, 'https://portal.test/portal/#/app/ahub', '裝好直接進那個 App');
+  const bad = await run({ ok: false, url: '' });
+  assert.equal(bad.win.location.href, 'about:blank', '裝失敗不跳走');
+  assert.equal(bad.els['acct-modal-overlay-node'].removed, true, '收起彈窗，讓「再試一次」看得到');
+});
+
+test('#385 app-install.js 結束時把結果交給 install.js（ARCRUN_APP_RESULT＋arcrun:app-done）', () => {
+  const js = AppEntry.appInstallScript();
+  assert.match(js, /window\.ARCRUN_APP_RESULT = \{ ok: !!ok, url: url \|\| '' \}/);
+  assert.match(js, /arcrun:app-done/);
 });

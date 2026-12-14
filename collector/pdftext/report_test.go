@@ -1,4 +1,4 @@
-package collector
+package pdftext
 
 import (
 	"fmt"
@@ -117,27 +117,12 @@ func TestRenderPDFPages_空白頁不插頁界(t *testing.T) {
 	}
 }
 
-func TestRenderDocCard_讀不到的內容段(t *testing.T) {
-	d := &wikiDoc{Card: "某報告", Gloss: "g", Created: "2026-10-10", Updated: "2026-10-10"}
-	ex := &DocExtract{Summary: "s", Unreadable: []string{"本檔有 2 張表是以圖片貼入"}}
-	out := renderDocCard(d, ex, []string{"概念甲"}, testOrigin(), nil)
-	i, j, k := strings.Index(out, "## 重點"), strings.Index(out, "## 讀不到的內容"), strings.Index(out, "## 關聯")
-	if !(i >= 0 && j > i && k > j) || !strings.Contains(out, "- 本檔有 2 張表是以圖片貼入") {
-		t.Errorf("「讀不到的內容」段應在重點之後、關聯之前：\n%s", out)
-	}
-	if strings.Contains(renderDocCard(d, &DocExtract{Summary: "s"}, []string{"概念甲"}, testOrigin(), nil), "讀不到的內容") {
-		t.Error("沒有讀不到的東西就不該有這一段")
-	}
-}
-
-// ── 真樣本（檔不在就跳過；不用自己造的）──
-
 func TestPDF真樣本_NRI期中報告_13張圖片表全認出(t *testing.T) {
 	data, err := os.ReadFile(nriPDF)
 	if err != nil {
 		t.Skip("無 NRI 樣本")
 	}
-	txt, rep, err := ConvertToTextReport("nri.pdf", data)
+	txt, rep, err := Convert(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +156,7 @@ func TestPDF真樣本_非NRI文件不誤報(t *testing.T) {
 			continue
 		}
 		ran++
-		txt, rep, err := ConvertToTextReport("x.pdf", data)
+		txt, rep, err := Convert(data)
 		if err != nil {
 			t.Logf("%s：%v", p, err)
 			continue
@@ -191,7 +176,7 @@ func TestPDF真樣本_掃描檔仍回ErrNoText(t *testing.T) {
 	if err != nil {
 		t.Skip("無掃描樣本")
 	}
-	_, _, err = ConvertToTextReport("scan.pdf", data)
+	_, _, err = Convert(data)
 	t.Logf("掃描樣本結果：%v", err)
 	if err == nil {
 		t.Error("掃描檔加了頁界之後不能變成有內容")

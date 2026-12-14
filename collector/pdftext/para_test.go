@@ -1,4 +1,4 @@
-package collector
+package pdftext
 
 import (
 	"os"
@@ -133,23 +133,6 @@ func TestRenderVerbatimParagraphs_附頁碼且有上限(t *testing.T) {
 	}
 }
 
-func TestRenderDocCard_段落段與其他三段並存且lint排除(t *testing.T) {
-	rep := &PDFReadReport{
-		TextLists:      []PDFTextList{{Page: 6, Heading: "1.4.1 Standard", Items: []string{"a1", "HEIDENHAIN Handwheel –HR-520", "a3"}}},
-		TextParagraphs: []PDFTextParagraph{{Page: 18, Heading: "2.9 DCM", Text: "Dynamic Compensation Module keeps accuracy."}},
-	}
-	ex := &DocExtract{Gloss: "g", Summary: "s", Verbatim: rep.VerbatimSections()}
-	card := renderDocCard(&wikiDoc{Node: "(根)", Path: "x.pdf", DocID: "d1", Card: "x"}, ex, nil, SourceOrigin{}, nil)
-	for _, want := range []string{"## 原文條列", "## 原文段落", "Dynamic Compensation Module keeps accuracy."} {
-		if !strings.Contains(card, want) {
-			t.Errorf("卡上缺 %q", want)
-		}
-	}
-	if strings.Contains(stripVerbatimSection(card), "Dynamic Compensation") {
-		t.Errorf("lint 要把原文段落整段拿掉")
-	}
-}
-
 func TestPlainTextReport_純文字檔也走原文保留(t *testing.T) {
 	md := "# 120-0006 (1/2)\n\n**Error message**\n\nConfiguration of soft key not readable\n\n**Cause of error**\n\nThe specified soft key is not contained in the configuration data.\n"
 	rep := plainTextReport(nil, md)
@@ -182,7 +165,7 @@ func TestPDF真樣本_大前規格書散文段進原文段落(t *testing.T) {
 	if err != nil {
 		t.Skip("沒有真樣本（雲端 CI 沒有 ken_cnc）")
 	}
-	_, rep, err := extractPDFDetailed(raw)
+	_, rep, err := ExtractDetailed(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

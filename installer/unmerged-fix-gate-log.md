@@ -3492,3 +3492,86 @@
 | 2026-12-13 08:25Z | stage | 點名 | arcrun-hand/672-duet-wake | c1797149029813070 已交回（0 天前） |
 | 2026-12-13 08:39Z | stage | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：只含 17cf57b 的成品重編；17cf57b 已在 main，main 之後在 fd9e079、6cb8c0a、a0c2b027 重編過更新的成品，此分支已被取代（Arcrun#668） |
 | 2026-12-13 08:39Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 10:08Z | prod | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：簽核內容固定為 Arcrun cea45dc（1.4.440）；本分支功能 17cf57bb、e4aea210 已在 cea45dc，只剩一顆重編成品 commit cf965e1，換進來就不是簽的那版 |
+| 2026-12-13 10:08Z | prod | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 10:08Z | prod | 點名 | arcrun-hand/629-r37 | c1797153634563674 已交回（0 天前） |
+| 2026-12-13 10:08Z | prod | 點名 | arcrun-hand/629-r38 | c1797155660204159 已交回（0 天前） |
+| 2026-12-13 10:08Z | prod | 點名 | arcrun-hand/660-social-read-route | 標籤 s/review 已交回 |
+| 2026-12-13 10:08Z | prod | 點名 | arcrun-hand/pdf-669 | c1797154269258563 已交回（0 天前） |
+| 2026-12-13 10:09Z | prod | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：簽核內容固定為 Arcrun cea45dc（1.4.440）；本分支功能 17cf57bb、e4aea210 已在 cea45dc，只剩一顆重編成品 commit cf965e1，換進來就不是簽的那版 |
+| 2026-12-13 10:09Z | prod | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 10:09Z | prod | 點名 | arcrun-hand/629-r37 | c1797153634563674 已交回（0 天前） |
+| 2026-12-13 10:09Z | prod | 點名 | arcrun-hand/629-r38 | c1797155660204159 已交回（0 天前） |
+| 2026-12-13 10:09Z | prod | 點名 | arcrun-hand/660-social-read-route | 標籤 s/review 已交回 |
+| 2026-12-13 10:09Z | prod | 點名 | arcrun-hand/pdf-669 | c1797154269258563 已交回（0 天前） |
+| 2026-12-13 10:10Z | prod | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：簽核內容固定為 Arcrun cea45dc（1.4.440）；本分支功能 17cf57bb、e4aea210 已在 cea45dc，只剩一顆重編成品 commit cf965e1，換進來就不是簽的那版 |
+| 2026-12-13 10:10Z | prod | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 10:10Z | prod | 點名 | arcrun-hand/629-r37 | c1797153634563674 已交回（0 天前） |
+| 2026-12-13 10:10Z | prod | 點名 | arcrun-hand/629-r38 | c1797155660204159 已交回（0 天前） |
+| 2026-12-13 10:10Z | prod | 點名 | arcrun-hand/660-social-read-route | 標籤 s/review 已交回 |
+| 2026-12-13 10:10Z | prod | 點名 | arcrun-hand/pdf-669 | c1797154269258563 已交回（0 天前） |
+| 2026-12-14 02:27Z | prod | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：簽核內容固定為 Arcrun cea45dc（1.4.440）；本分支功能 17cf57bb、e4aea210 已在 cea45dc，只剩一顆重編成品 commit cf965e1，換進來就不是簽的那版 |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/659-note-ai-discuss | c1797165582668527 已交回（0 天前） |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/659-ship | c1797210507229352 已交回（0 天前） |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/660-social-read-route | 標籤 s/review 已交回 |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/660-social-status-terse | 標籤 s/review 已交回 |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/673-note-tasks | c1797146347020488 已交回（0 天前） |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/676-void-notice | c1797164393623682 已交回（0 天前） |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/676-void-notice-style | c1797210734231442 已交回（0 天前） |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/677-stitch-verify | c1797159841189641 已交回（0 天前） |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/678-board-batch | c1797167328784178 已交回（0 天前） |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/679-office-doc | c1797169362279438 已交回（0 天前） |
+| 2026-12-14 02:27Z | prod | 點名 | arcrun-hand/pdf-669 | c1797154269258563 已交回（0 天前） |
+| 2026-12-14 02:31Z | prod | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：簽核內容固定為 Arcrun cea45dc（1.4.440）；本分支功能 17cf57bb、e4aea210 已在 cea45dc，只剩一顆重編成品 commit cf965e1，換進來就不是簽的那版 |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/659-note-ai-discuss | c1797165582668527 已交回（0 天前） |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/659-ship | c1797210507229352 已交回（0 天前） |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/660-social-read-route | 標籤 s/review 已交回 |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/660-social-status-terse | 標籤 s/review 已交回 |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/673-note-tasks | c1797146347020488 已交回（0 天前） |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/676-void-notice | c1797164393623682 已交回（0 天前） |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/676-void-notice-style | c1797210734231442 已交回（0 天前） |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/677-stitch-verify | c1797159841189641 已交回（0 天前） |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/678-board-batch | c1797167328784178 已交回（0 天前） |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/679-office-doc | c1797169362279438 已交回（0 天前） |
+| 2026-12-14 02:31Z | prod | 點名 | arcrun-hand/pdf-669 | c1797154269258563 已交回（0 天前） |
+| 2026-12-14 02:40Z | prod | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：簽核內容固定為 Arcrun cea45dc（1.4.440）；本分支功能 17cf57bb、e4aea210 已在 cea45dc，只剩一顆重編成品 commit cf965e1，換進來就不是簽的那版 |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/659-note-ai-discuss | c1797165582668527 已交回（0 天前） |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/659-ship | c1797210507229352 已交回（0 天前） |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/660-social-read-route | 標籤 s/review 已交回 |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/660-social-status-terse | 標籤 s/review 已交回 |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/673-note-tasks | c1797146347020488 已交回（0 天前） |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/676-void-notice | c1797164393623682 已交回（0 天前） |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/676-void-notice-style | c1797210734231442 已交回（0 天前） |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/677-stitch-verify | c1797159841189641 已交回（0 天前） |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/678-board-batch | c1797167328784178 已交回（0 天前） |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/679-office-doc | c1797169362279438 已交回（0 天前） |
+| 2026-12-14 02:40Z | prod | 點名 | arcrun-hand/pdf-669 | c1797154269258563 已交回（0 天前） |
+| 2026-12-14 03:00Z | prod | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：簽核內容固定為 Arcrun cea45dc（1.4.440）；本分支功能 17cf57bb、e4aea210 已在 cea45dc，只剩一顆重編成品 commit cf965e1，換進來就不是簽的那版 |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/659-note-ai-discuss | c1797165582668527 已交回（0 天前） |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/659-ship | c1797210507229352 已交回（0 天前） |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/660-social-read-route | 標籤 s/review 已交回 |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/660-social-status-terse | 標籤 s/review 已交回 |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/673-note-tasks | c1797146347020488 已交回（0 天前） |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/676-void-notice | c1797164393623682 已交回（0 天前） |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/676-void-notice-style | c1797210734231442 已交回（0 天前） |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/677-stitch-verify | c1797159841189641 已交回（0 天前） |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/678-board-batch | c1797167328784178 已交回（0 天前） |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/679-office-doc | c1797169362279438 已交回（0 天前） |
+| 2026-12-14 03:00Z | prod | 點名 | arcrun-hand/pdf-669 | c1797154269258563 已交回（0 天前） |
+| 2026-12-13 12:10Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 13:22Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 13:22Z | stage | 點名 | arcrun-hand/629-r42 | c1797167631779277 已交回（0 天前） |
+| 2026-12-13 13:22Z | stage | 點名 | arcrun-hand/659-note-ai-discuss | c1797165582668527 已交回（0 天前） |
+| 2026-12-13 13:28Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 13:28Z | stage | 點名 | arcrun-hand/629-r42 | c1797167631779277 已交回（0 天前） |
+| 2026-12-13 13:28Z | stage | 點名 | arcrun-hand/659-note-ai-discuss | c1797165582668527 已交回（0 天前） |
+| 2026-12-13 13:43Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 13:43Z | stage | 點名 | arcrun-hand/629-r42 | c1797167631779277 已交回（0 天前） |
+| 2026-12-13 13:43Z | stage | 點名 | arcrun-hand/659-note-ai-discuss | c1797165582668527 已交回（0 天前） |
+| 2026-12-13 13:43Z | stage | 點名 | arcrun-hand/679-office-doc | c1797169362279438 已交回（0 天前） |
+| 2026-12-14 01:29Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-14 01:39Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |

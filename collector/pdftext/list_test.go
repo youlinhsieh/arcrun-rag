@@ -1,4 +1,4 @@
-package collector
+package pdftext
 
 import (
 	"strings"
@@ -121,30 +121,6 @@ func TestDetectAllLists_頁首頁尾不算項目(t *testing.T) {
 	}
 }
 
-func TestRenderDocCard_條列段與表格段並存且lint排除(t *testing.T) {
-	rep := &PDFReadReport{
-		TextTables: []PDFTextTable{{Page: 4, Rows: [][]string{{"X-axis", "mm", "2,000"}, {"Y-axis", "mm", "3,000"}, {"Z-axis", "mm", "1,250"}}}},
-		TextLists:  []PDFTextList{{Page: 6, Heading: fixtureP6Head, Items: []string{"a1", "HEIDENHAIN Handwheel –HR-520", "a3"}}},
-	}
-	ex := &DocExtract{Gloss: "g", Summary: "s", Verbatim: rep.VerbatimSections()}
-	card := renderDocCard(&wikiDoc{Node: "(根)", Path: "x.pdf", DocID: "d1", Card: "x"}, ex, nil, SourceOrigin{}, nil)
-	for _, want := range []string{"## 原文表格", "第 1 列｜X-axis｜mm｜2,000", "## 原文條列", "第 2 項｜HEIDENHAIN Handwheel –HR-520"} {
-		if !strings.Contains(card, want) {
-			t.Errorf("卡上缺 %q", want)
-		}
-	}
-	if strings.Index(card, "## 原文表格") > strings.Index(card, "## 原文條列") {
-		t.Errorf("表格段在前")
-	}
-	if strings.Contains(card, "第 1 項｜X-axis") || strings.Contains(card, "第 1 列｜a1") {
-		t.Errorf("兩組不可混放")
-	}
-	plain := stripVerbatimSection(card)
-	if strings.Contains(plain, "HR-520") || strings.Contains(plain, "2,000") {
-		t.Errorf("lint 前兩段都要拿掉")
-	}
-}
-
 // minimalPDF 手刻一份單頁、每行一個 Tj 的 PDF（Helvetica），給端到端測 PDFium 真的讀得到條列。
 func minimalPDF(lines []string) []byte {
 	var content strings.Builder
@@ -189,7 +165,7 @@ func TestExtractPDFDetailed_真PDF的條列進原文條列(t *testing.T) {
 		"Operation manual",
 		"Wiring diagram",
 	})
-	_, rep, err := extractPDFDetailed(data)
+	_, rep, err := ExtractDetailed(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +209,7 @@ func TestMergeWrapped_折行併回同一項(t *testing.T) {
 func TestAfterRead_辨識文字落卡且條列不丟(t *testing.T) {
 	rep := &PDFReadReport{Pages: 20, ImagePageNums: []int{19}, TextLists: []PDFTextList{{Page: 6, Heading: "1.4.1 Standard Configuration", Items: []string{"1. a", "2. b", "3. c"}}}}
 	res := &ImageReadResult{Reads: []ImagePageRead{{Page: 19, Text: "BLUM Laser Tool Measuring System (NT-A3)\nHR-550"}, {Page: 20, Text: "TC-60", Flagged: true}}}
-	out := rep.afterRead(res)
+	out := rep.AfterRead(res)
 	if len(out.TextLists) != 1 {
 		t.Fatalf("afterRead 把文字層條列丟了")
 	}

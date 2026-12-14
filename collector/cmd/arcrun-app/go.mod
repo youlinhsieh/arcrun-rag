@@ -44,11 +44,16 @@ require (
 
 // replace github.com/wailsapp/wails/v2 v2.13.0 => /Users/youlinhsieh/go/pkg/mod
 
-// supervisor 套件在 collector 主模組裡（重起退避／狀態機／round 解析都在那）——
-// 用 replace 指過去，**不複製一份**（複製＝兩份會漂移，今天已被 leo 點破過同類問題）。
-require arcrun-rag/collector v0.0.0
+require (
+	// supervisor 套件在 collector 主模組裡（重起退避／狀態機／round 解析都在那）——
+	// 用 replace 指過去，**不複製一份**（複製＝兩份會漂移，今天已被 leo 點破過同類問題）。
+	arcrun-rag/collector v0.0.0
+	arcrun-rag/pdftext v0.0.0
+)
 
 replace arcrun-rag/collector => ../..
 
 // collector 自己的 replace 不會帶過來（Go 只認主模組的 replace），officetext 子模組要在這裡再指一次（inkstone/Arcrun#656 之後）。
 replace arcrun-rag/officetext => ../../officetext
+
+replace arcrun-rag/pdftext => ../../pdftext

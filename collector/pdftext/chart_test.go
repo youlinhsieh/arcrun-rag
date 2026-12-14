@@ -1,4 +1,4 @@
-package collector
+package pdftext
 
 // inkstone/arcrun-rag#280 c21938：型錄的扭矩／功率曲線圖，座標刻度（90／180 Nm、60／90 kW、0／6,000…）
 // 被還原成「表格列」逐字進卡，下游小模型把刻度當規格值（28K 主軸扭矩寫成 90 (180) Nm，正解 55 (75)）。
@@ -83,7 +83,7 @@ func chartPageItems() []pdfItem {
 }
 
 func TestPDF曲線圖的座標刻度不當成規格列進卡(t *testing.T) {
-	_, rep, err := ConvertToTextReport("chart.pdf", buildTestPDF(chartPageItems()))
+	_, rep, err := Convert(buildTestPDF(chartPageItems()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,8 +94,8 @@ func TestPDF曲線圖的座標刻度不當成規格列進卡(t *testing.T) {
 	body := all.String()
 	// 真正的規格列逐字都在
 	for _, want := range []string{
-		"Spindle power S1 -100% (S6-40%)｜kW｜42 (55)",
-		"Spindle torque S1 -100% (S6-40%)｜Nm｜55 (75)",
+		"Spindle power S1-100% (S6-40%)｜kW｜42 (55)",
+		"Spindle torque S1-100% (S6-40%)｜Nm｜55 (75)",
 		"Spindle speed｜rpm｜24,000",
 	} {
 		if !strings.Contains(body, want) {
@@ -164,7 +164,7 @@ func TestDropChartTicks_沒有刻度證據就不動(t *testing.T) {
 
 // c21950：餵給 AI 的是整頁純文字，刻度在那裡也不能有（否則模型把刻度寫成「主軸功率 >> 是 >> 90 kW」）。
 func TestPDF曲線圖的刻度不出現在餵給AI的純文字(t *testing.T) {
-	txt, _, err := ConvertToTextReport("chart.pdf", buildTestPDF(chartPageItems()))
+	txt, _, err := Convert(buildTestPDF(chartPageItems()))
 	if err != nil {
 		t.Fatal(err)
 	}

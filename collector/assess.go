@@ -15,6 +15,7 @@
 package collector
 
 import (
+	"arcrun-rag/pdftext"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -134,7 +135,7 @@ func (a *ContentAssessment) RecordRead(res *ImageReadResult) {
 		if a.ImagePagesFailed == nil {
 			a.ImagePagesFailed = map[int]string{}
 		}
-		a.ImagePagesFailed[p] = shortReason(e)
+		a.ImagePagesFailed[p] = pdftext.ShortReason(e)
 	}
 }
 

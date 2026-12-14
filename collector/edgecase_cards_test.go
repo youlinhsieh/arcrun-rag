@@ -84,8 +84,10 @@ func TestEdgeCaseCards_MatchGoRegistry(t *testing.T) {
 	// 所有非測試原始碼合併，用來確認符號真的存在
 	var all strings.Builder
 	gofiles, _ := filepath.Glob("*.go")
+	sub, _ := filepath.Glob("pdftext/*.go") // PDF 版面還原搬到 pdftext（Arcrun#669）
+	gofiles = append(gofiles, sub...)
 	for _, f := range gofiles {
-		if strings.HasSuffix(f, "_test.go") || f == "edgecases.go" {
+		if strings.HasSuffix(f, "_test.go") || f == "edgecases.go" || strings.Contains(f, "pdfread/") {
 			continue
 		}
 		b, _ := os.ReadFile(f)

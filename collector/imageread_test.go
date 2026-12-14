@@ -54,7 +54,7 @@ func TestReadPDFImages_一致與不一致(t *testing.T) {
 	if !strings.Contains(res.Text(), "〔PDF 第 38 頁・圖片辨識〕") {
 		t.Errorf("缺頁界：%s", res.Text())
 	}
-	after := rep.afterRead(res)
+	after := rep.AfterRead(res)
 	if len(after.ImageTables) != 0 {
 		t.Error("已讀的表不該再說讀不到")
 	}
@@ -64,7 +64,7 @@ func TestReadPDFImages_一致與不一致(t *testing.T) {
 	if !res.Reads[0].Flagged || !strings.Contains(res.Text(), "需人工確認") {
 		t.Fatalf("數字不一致必須標需人工確認：%s", res.Text())
 	}
-	notes := strings.Join(rep.afterRead(res).Notes(), "\n")
+	notes := strings.Join(rep.AfterRead(res).Notes(), "\n")
 	if !strings.Contains(notes, "需人工確認") || !strings.Contains(notes, "第 38 頁") {
 		t.Errorf("文件卡說明缺需人工確認：%s", notes)
 	}

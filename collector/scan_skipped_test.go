@@ -5,7 +5,7 @@ package collector
 // 考題：「Given 我丟進去的是 PDF 或 Word ／ When 我搜它的內容 ／
 //        Then 我一樣找得到——**或當場被告知這種檔案還不支援**，不准安靜地略過。」
 //
-// 改動前的實測基線（真檔跑過）：把 .doc/.key/.jpg 丟進資料夾，`collector scan`
+// 改動前的實測基線（真檔跑過）：把 .xls/.key/.jpg 丟進資料夾，`collector scan`
 // 吐出的 events 只有 .pdf 與 .md，另外三個檔**沒有在任何輸出裡留下一個字**。
 // 本檔把「那三個檔要留下名字」釘住。
 
@@ -22,7 +22,7 @@ func TestScanReportsSkippedFiles(t *testing.T) {
 	writeFile(t, root, "筆記.md", "# 內容", baseTime)
 	writeFile(t, root, "報表.csv", "a,b\n1,2", baseTime)
 	// 像文件、但還讀不了的（必須逐檔點名）
-	writeFile(t, root, "舊版報告.doc", "\xd0\xcf\x11\xe0binary", baseTime)
+	writeFile(t, root, "舊版報告.xls", "\xd0\xcf\x11\xe0binary", baseTime)
 	writeFile(t, root, "提案/簡報.key", "binary", baseTime)
 	// 不是文件的（只計數，不點名——避免附件庫炸出幾百行噪音）
 	writeFile(t, root, "照片.jpg", "\xff\xd8\xff", baseTime)
@@ -37,7 +37,7 @@ func TestScanReportsSkippedFiles(t *testing.T) {
 		t.Fatalf("支援的檔應產生 2 個 added 事件，實得 %d：%+v", len(added), added)
 	}
 	for _, ev := range added {
-		if strings.HasSuffix(ev.Path, ".doc") || strings.HasSuffix(ev.Path, ".key") ||
+		if strings.HasSuffix(ev.Path, ".xls") || strings.HasSuffix(ev.Path, ".key") ||
 			strings.HasSuffix(ev.Path, ".jpg") || strings.HasSuffix(ev.Path, ".zip") {
 			t.Fatalf("讀不了的檔不該被送進管線（會被當二進位餵給模型）：%s", ev.Path)
 		}
@@ -51,8 +51,8 @@ func TestScanReportsSkippedFiles(t *testing.T) {
 	for _, s := range p.Skipped {
 		got[s.Path] = s.Ext
 	}
-	if got["舊版報告.doc"] != ".doc" {
-		t.Errorf("舊版報告.doc 沒被點名：%+v", got)
+	if got["舊版報告.xls"] != ".xls" {
+		t.Errorf("舊版報告.xls 沒被點名：%+v", got)
 	}
 	if got["提案/簡報.key"] != ".key" {
 		t.Errorf("子目錄裡的 .key 沒被點名（相對路徑要保留）：%+v", got)
@@ -68,12 +68,12 @@ func TestScanReportsSkippedFiles(t *testing.T) {
 func TestSkippedFilesStayOutOfManifest(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "好的.md", "x", baseTime)
-	writeFile(t, root, "壞的.doc", "x", baseTime)
+	writeFile(t, root, "壞的.xls", "x", baseTime)
 
 	m := newTestManifest()
 	mustScan(t, root, m)
 
-	if _, ok := m.Entries["壞的.doc"]; ok {
+	if _, ok := m.Entries["壞的.xls"]; ok {
 		t.Error("讀不了的檔不該進 manifest（會被誤當成已收錄）")
 	}
 	if _, ok := m.Entries["好的.md"]; !ok {
@@ -86,7 +86,7 @@ func TestSkippedFilesStayOutOfManifest(t *testing.T) {
 // （BuildSendablePayload 是 `sendable := *p` 淺拷貝 ⇒ 有 json tag 就會一起送出去。）
 func TestSkippedNeverGoesOnTheWire(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, "壞的.doc", "x", baseTime)
+	writeFile(t, root, "壞的.xls", "x", baseTime)
 	writeFile(t, root, "照片.jpg", "x", baseTime)
 
 	p := mustScan(t, root, newTestManifest())
@@ -98,7 +98,7 @@ func TestSkippedNeverGoesOnTheWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, forbidden := range []string{"skipped", "壞的.doc"} {
+	for _, forbidden := range []string{"skipped", "壞的.xls"} {
 		if strings.Contains(string(blob), forbidden) {
 			t.Errorf("送雲端的 payload 不該出現 %q：%s", forbidden, blob)
 		}
@@ -110,17 +110,17 @@ func TestSkippedNeverGoesOnTheWire(t *testing.T) {
 func TestSkippedIgnoresHiddenAndExcluded(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".DS_Store", "x", baseTime)
-	writeFile(t, root, ".hidden.doc", "x", baseTime)
+	writeFile(t, root, ".hidden.xls", "x", baseTime)
 	writeFile(t, root, ".obsidian/workspace.key", "x", baseTime)
-	writeFile(t, root, "system-dev/舊稿.doc", "x", baseTime)
-	writeFile(t, root, "真的.doc", "x", baseTime)
+	writeFile(t, root, "system-dev/舊稿.xls", "x", baseTime)
+	writeFile(t, root, "真的.xls", "x", baseTime)
 
 	m := newTestManifest()
 	p, err := Scan(root, m, ScanOptions{SkipDirNames: map[string]bool{"system-dev": true}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Skipped) != 1 || p.Skipped[0].Path != "真的.doc" {
+	if len(p.Skipped) != 1 || p.Skipped[0].Path != "真的.xls" {
 		t.Fatalf("只有使用者自己的檔該被點名，實得 %+v", p.Skipped)
 	}
 	if p.SkippedOther != 0 {

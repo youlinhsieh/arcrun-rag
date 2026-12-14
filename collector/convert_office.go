@@ -11,6 +11,7 @@ package collector
 import "arcrun-rag/officetext"
 
 func extractDocx(data []byte) (string, error) { return officetext.ExtractDocx(data) }
+func extractDoc(data []byte) (string, error)  { return officetext.ExtractDoc(data) }
 func extractXLSX(data []byte) (string, error) { return officetext.ExtractXLSX(data) }
 func extractCSV(data []byte) (string, error)  { return officetext.ExtractCSV(data) }
 func extractPPTX(data []byte) (string, error) { return officetext.ExtractPPTX(data) }

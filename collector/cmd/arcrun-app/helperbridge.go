@@ -60,6 +60,7 @@ type bridgeHost interface {
 	reportedFiles(accIdx int) []string                    // 這個帳號已回報過的出錯檔（root|rel）
 	// #430：舊原生面板有、改成 Portal 後少掉的動作。只接到既有入口後面，Portal 不多長按鈕
 	// （規格：InkStoneCo system-dev/design/20261210-小幫手功能清單與落點/spec.md）。
+	confirmErrors(accIdx int) error                   // #446：問題卡「同意通報」＝全部出錯收在一個框給看、同意就一次寄
 	confirmStall(fingerprint string) error            // 「同意通報」後：原生框先給看內容，再選通報／不通報
 	refreshUsage(accIdx int)                          // 重新問雲端用量（accIdx<0＝全部）
 	confirmRemoveAccount(accIdx int) (bool, error)    // 原生確認框後停掉這個帳號的同步；false＝取消
@@ -284,6 +285,14 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 				}
 				_ = h.confirmStall(s.Fingerprint) // #430：先給看內容，再選通報／不通報（直接 ReportStall 會因沒看過預覽被拒）
 			}
+			h.send(buildHelperStatus(h.status()))
+		}()
+	case "report-errors":
+		if idx < 0 {
+			return
+		}
+		go func() {
+			_ = h.confirmErrors(idx)
 			h.send(buildHelperStatus(h.status()))
 		}()
 	case "pause", "resume":

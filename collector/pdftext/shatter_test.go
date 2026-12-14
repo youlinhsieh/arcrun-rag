@@ -1,4 +1,4 @@
-package collector
+package pdftext
 
 // inkstone/arcrun-rag#274：型錄（Saber Brochure，InDesign 輸出）的版面文字被認成表，
 // 吐出「D｜b｜l｜C｜l｜H…」的單字元亂碼。根因是 PDFium 回報字級 1.0（字框其實 8–12 點高），
@@ -119,7 +119,7 @@ func TestPDF真樣本_Saber型錄不再吐單字元亂碼(t *testing.T) {
 	if err != nil {
 		t.Skip("無 Saber 型錄樣本")
 	}
-	_, rep, err := ConvertToTextReport("saber.pdf", data)
+	_, rep, err := Convert(data)
 	if err != nil {
 		t.Fatal(err)
 	}

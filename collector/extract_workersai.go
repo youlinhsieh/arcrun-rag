@@ -170,7 +170,7 @@ func extractWithWorkersAI(cypherURL, apiKey, absRoot, relPath string, origin Sou
 			}
 			pendingImagePages, totalImagePages = len(res.Skipped), len(readRep.ImagePageNums)
 			assess.RecordRead(res)
-			readRep = readRep.afterRead(res)
+			readRep = readRep.AfterRead(res)
 		}
 	}
 	_ = SaveAssessment(absRoot, relPath, assess) // 評估紀錄寫不下不影響萃取

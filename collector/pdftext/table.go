@@ -1,4 +1,4 @@
-// convert_pdf_table.go — PDF 文字層裡的表格：用字元座標還原成「列 × 儲存格」，逐字原樣存進文件卡
+// pdftext/table.go — PDF 文字層裡的表格：用字元座標還原成「列 × 儲存格」，逐字原樣存進文件卡
 // （inkstone/arcrun-rag#253，雲端總管 2026-10-14 實例：工具機規格表收進庫後，客服機器人查不到任何一列）。
 //
 // 為什麼要有這一層（實測，樣本＝大前科技 Machine Feature PDF，第 3–4 頁有文字層的規格表）：
@@ -19,7 +19,7 @@
 //
 // 不做的事（誠實列出）：合併儲存格的欄位對齊（分組標題獨立成一列、跨列的單位併進最近的那列）、
 // 旋轉的表、圖片裡的表（那是 imageread.go 的事）。
-package collector
+package pdftext
 
 import (
 	"fmt"
@@ -27,6 +27,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"arcrun-rag/officetext"
 )
 
 // pdfTextRect＝PDFium 回的一個字元（字元模式）。座標是 PDF 點，y 往上增加（Top > Bottom）。
@@ -182,7 +184,6 @@ func clusterRows(rects []pdfTextRect) []*trow {
 	return out
 }
 
-
 // medianGap：一列（或一格）裡相鄰字元間隙的基線（下四分位數，≥0；函式名沿用 #279 的 medianGap）。字距被加寬的排版（型錄的 tracking）
 // 與窄字寬的數字字型，字與字之間的「正常間隙」本來就比 0.2 倍字級大；拿中位數當基線，
 // 詞間空白才不會補進字中間（inkstone/arcrun-rag#279：`1 0,000`、`Z- axi s Ad o pt`）。
@@ -323,7 +324,7 @@ func needSpace(prev, next rune) bool {
 
 // cleanCellText：與全文同一套正規化（NFKC、去控制字元），再把連續空白壓成一個。
 func cleanCellText(s string) string {
-	s = normalizeText(s)
+	s = officetext.NormalizeText(s)
 	// 私用區字元（Word 項目符號 U+F0B7 之類）看不見也沒意義，丟掉
 	s = strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Co, r) {

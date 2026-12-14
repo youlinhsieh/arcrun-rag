@@ -79,7 +79,7 @@ type DocExtract struct {
 	// Unreadable＝這份原稿「讀不到」的部分（圖片表等），由轉檔層機械產生（不是 LLM 說的），
 	// 文件卡會原樣寫成「## 讀不到的內容」段（inkstone/arcrun-rag#253）。
 	Unreadable []string `json:"-"`
-	// Verbatim＝逐字照原稿存的段落（PDF 文字層裡的表格，convert_pdf_table.go），由轉檔層機械產生、
+	// Verbatim＝逐字照原稿存的段落（PDF 文字層裡的表格，pdftext/table.go），由轉檔層機械產生、
 	// 不經 LLM。文件卡會寫成「## 原文表格」段（inkstone/arcrun-rag#253）。
 	Verbatim []VerbatimSection `json:"-"`
 }

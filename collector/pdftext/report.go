@@ -1,4 +1,4 @@
-// convert_pdf_report.go — PDF 的「頁界」與「讀不到的圖片頁」盤點（inkstone/arcrun-rag#253）。
+// pdftext/report.go — PDF 的「頁界」與「讀不到的圖片頁」盤點（inkstone/arcrun-rag#253）。
 //
 // 公家機關報告的固定形狀是：正文＋貼成圖片的附錄表＋訪談逐字稿。三件事這裡處理兩件（機械、零 LLM）：
 //
@@ -9,7 +9,7 @@
 //     這份清單同時是之後接文字辨識（inkstone/arcrun-rag#251）的工作清單——只送這幾頁，不是整份。
 //
 // 判準只看結構（頁上有大圖、標題長得像「表 N」），不認任何領域詞，同 candidateRecordLabels 的原則。
-package collector
+package pdftext
 
 import (
 	"fmt"
@@ -32,7 +32,7 @@ type pdfPageInfo struct {
 	Failed    bool // 該頁文字讀取失敗
 	// ImageSigs＝該頁每張大圖的內容指紋（空字串＝讀不到指紋）。同一張圖出現在多頁＝版面底圖，不是內容（見 dropTemplateImages）。
 	ImageSigs []string
-	// Tables＝文字層裡還原出來的表（convert_pdf_table.go）。
+	// Tables＝文字層裡還原出來的表（pdftext/table.go）。
 	Tables []PDFTextTable
 }
 
@@ -52,11 +52,11 @@ type PDFReadReport struct {
 	ImagePageNums []int
 	// Extra：讀圖（imageread.go）之後要補進說明的幾行（需人工確認、沒讀到的頁）。
 	Extra []string
-	// TextTables＝文字層裡還原出來的表，逐列逐字寫進文件卡「原文表格」段（convert_pdf_table.go）。
+	// TextTables＝文字層裡還原出來的表，逐列逐字寫進文件卡「原文表格」段（pdftext/table.go）。
 	TextTables []PDFTextTable
-	// TextLists＝文字層裡的條列段落（標準配備、選配……），逐項逐字寫進文件卡「原文條列」段（convert_pdf_list.go，#277）。
-	TextLists  []PDFTextList
-	// TextParagraphs＝表格、條列都沒收走的一般段落，逐字寫進文件卡「原文段落」段（convert_pdf_para.go，#277 下一刀）。
+	// TextLists＝文字層裡的條列段落（標準配備、選配……），逐項逐字寫進文件卡「原文條列」段（pdftext/list.go，#277）。
+	TextLists []PDFTextList
+	// TextParagraphs＝表格、條列都沒收走的一般段落，逐字寫進文件卡「原文段落」段（pdftext/para.go，#277 下一刀）。
 	TextParagraphs []PDFTextParagraph
 	// ImageReads＝讀圖（#251）辨識出的各頁文字，逐頁寫進文件卡「讀圖原文」段（inkstone/arcrun-rag#277）。
 	ImageReads []ImagePageRead

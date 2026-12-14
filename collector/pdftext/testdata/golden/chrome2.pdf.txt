@@ -1,0 +1,19 @@
+〔PDF 第 1 頁〕
+Quarterly Report 2026
+1. Summary
+The quick brown fox jumps over the lazy dog. Revenue increased by 12.5% year-over-year; operating margin reached
+18.3%. See details in Section 3 (page 4).
+2. Specification
+Item Value Unit
+Spindle power S1-100% 42 (55) kW
+Spindle torque 55 (75) Nm
+Spindle speed 24,000 rpm
+中文項目測試 1,234.50 元
+3. Notes
+1. Standard configuration: HEIDENHAIN TNC640
+2. Optional: BLUM Laser Tool Measuring System (NT-A3)
+3. Warranty: 12 months — see ‘terms’ & “conditions”
+code block
+indented text
+〔PDF 第 2 頁〕
+第二頁:全形標點,測試「引號」與(括號)、數字123。English mixed 中英混排 text.

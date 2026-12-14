@@ -11,17 +11,18 @@
 package collector
 
 import (
+	"arcrun-rag/pdftext"
 	"bytes"
 	"crypto/sha256"
-	"encoding/hex"
-	"os"
-	"path/filepath"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -31,7 +32,7 @@ import (
 
 // maxImageReadPages：一個檔單次最多讀幾頁圖。以每頁約 US$0.0013 計，60 頁約 US$0.16（核對讀再 ×2）。
 // 超過的頁在文件卡明講沒讀，不是靜默漏掉。
-const maxImageReadPages = 60
+const maxImageReadPages = pdftext.MaxImageReadPages
 
 // 讀圖的兩個 pass 名（雲端依此選不同模型，雲端的對照見 Arcrun#300）。
 const (
@@ -59,31 +60,10 @@ const ImageKindTable = "table"
 // ImageReader 讀一頁圖，回文字。測試用假的，正式走 cloudImageReader。
 type ImageReader func(ImageReadRequest) (string, error)
 
-// ImagePageRead＝一頁讀圖結果。
-type ImagePageRead struct {
-	Page    int
-	Text    string
-	Flagged bool     // 兩次讀到的數字不一致
-	Diff    []string // 不一致的數字（最多 8 個）
-	Caption string
-}
+// 讀圖結果的型別住在 pdftext（雲端零件與小幫手共用同一份 PDF 轉檔原始碼，見 collector/pdftext）。
+type ImagePageRead = pdftext.ImagePageRead
 
-// ImageReadResult＝一個檔的讀圖總結。
-type ImageReadResult struct {
-	Reads   []ImagePageRead
-	Skipped []int         // 超過上限沒讀的頁
-	Failed  map[int]error // 讀失敗的頁
-}
-
-func (r *ImageReadResult) readPages() map[int]bool {
-	m := map[int]bool{}
-	if r != nil {
-		for _, p := range r.Reads {
-			m[p.Page] = true
-		}
-	}
-	return m
-}
+type ImageReadResult = pdftext.ImageReadResult
 
 var numTokenRe = regexp.MustCompile(`[0-9０-９]+(?:[.．,，][0-9０-９]+)*`)
 
@@ -336,85 +316,6 @@ func readPDFImagesOpts(data []byte, rep *PDFReadReport, pageName string, rd Imag
 	return res, nil
 }
 
-// Text 把讀圖結果組成要併進原稿的文字（每頁一段，帶頁界）。
-func (r *ImageReadResult) Text() string {
-	if r == nil || len(r.Reads) == 0 {
-		return ""
-	}
-	var sb strings.Builder
-	for _, p := range r.Reads {
-		if p.Flagged {
-			// 只留短標記：說明文字交給文件卡「讀不到的內容」段（機械產生）。
-			// 以前這裡塞一整句解釋，萃取模型把它當內容、長出「圖片辨識結果存疑」之類的垃圾卡（真雲端實測）。
-			fmt.Fprintf(&sb, "〔PDF 第 %d 頁・圖片辨識・需人工確認〕\n", p.Page)
-		} else {
-			fmt.Fprintf(&sb, "〔PDF 第 %d 頁・圖片辨識〕\n", p.Page)
-		}
-		sb.WriteString(p.Text)
-		sb.WriteString("\n\n")
-	}
-	return strings.TrimSpace(sb.String())
-}
-
-// Notes 回傳要加進文件卡「讀不到的內容」段的人話（需人工確認、沒讀到的頁）。
-func (r *ImageReadResult) Notes() []string {
-	if r == nil {
-		return nil
-	}
-	var out []string
-	var flagged []string
-	for _, p := range r.Reads {
-		if p.Flagged {
-			flagged = append(flagged, fmt.Sprintf("PDF 第 %d 頁", p.Page))
-		}
-	}
-	if len(r.Reads) > 0 {
-		out = append(out, fmt.Sprintf("有 %d 頁是圖片，已由機器辨識成文字，逐頁放在本卡「讀圖原文」段（機器辨識，不是原字串，數字請對原檔）。", len(r.Reads)))
-	}
-	if len(flagged) > 0 {
-		out = append(out, fmt.Sprintf("其中 %s 的圖片辨識有疑點（兩次數字對不上或辨識途中亂轉），需人工確認；引用這些頁的數字時請說明未經確認，並請對方查原檔。", strings.Join(flagged, "、")))
-	}
-	if n := len(r.Skipped); n > 0 {
-		out = append(out, fmt.Sprintf("另有 %d 頁圖片這一輪尚未讀（每輪最多新讀 %d 頁，其餘會在之後幾輪接著讀完），從 PDF 第 %d 頁起。", n, maxImageReadPages, r.Skipped[0]))
-	}
-	if n := len(r.Failed); n > 0 {
-		var ps []int
-		for p := range r.Failed {
-			ps = append(ps, p)
-		}
-		sort.Ints(ps)
-		var s []string
-		for _, p := range ps {
-			s = append(s, fmt.Sprintf("第 %d 頁（%s）", p, shortReason(r.Failed[p])))
-		}
-		out = append(out, fmt.Sprintf("PDF %s 的圖片讀取失敗，內容讀不到。", strings.Join(s, "、")))
-	}
-	return out
-}
-
-// afterRead 回傳扣掉「已讀成功」頁之後的盤點（讀不到的說明只講還讀不到的）。
-func (r *PDFReadReport) afterRead(res *ImageReadResult) *PDFReadReport {
-	if r == nil {
-		return nil
-	}
-	done := res.readPages()
-	out := &PDFReadReport{Pages: r.Pages, ImagePageNums: r.ImagePageNums, TextTables: r.TextTables, TextLists: r.TextLists, TextParagraphs: r.TextParagraphs, ImageReads: res.Reads, printedOff: r.printedOff}
-	tablePages := map[int]bool{}
-	for _, t := range r.ImageTables {
-		tablePages[t.Page] = true
-		if !done[t.Page] {
-			out.ImageTables = append(out.ImageTables, t)
-		}
-	}
-	for _, p := range r.ImagePageNums {
-		if !tablePages[p] && !done[p] {
-			out.ImagePages++
-		}
-	}
-	out.Extra = res.Notes()
-	return out
-}
-
 // ── 雲端呼叫 ──
 
 // workersAIReadImageURL＝讀圖端點，與萃取同一族。
@@ -485,16 +386,6 @@ func readOnceMore(rd ImageReader, req ImageReadRequest) (string, error) {
 }
 
 // shortReason：讀不到的頁在文件卡上講原因，只留一行短句（雲端錯誤全文可能很長）。
-func shortReason(err error) string {
-	if err == nil {
-		return "原因不明"
-	}
-	s := strings.Join(strings.Fields(err.Error()), " ")
-	if r := []rune(s); len(r) > 60 {
-		s = string(r[:60]) + "…"
-	}
-	return s
-}
 
 // imageCacheHas 回傳「這張圖的讀圖結果本機是否已有」的探測（cachedImageReader 同一把鍵：圖內容＋primary）。
 func imageCacheHas(dir string) func(png []byte) bool {

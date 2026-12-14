@@ -1,4 +1,4 @@
-// Package officetext — .docx／.xlsx／.csv／.pptx → 純文字（Markdown）的「唯一一份」轉檔實作。
+// Package officetext — .docx／.doc（舊版 Word）／.xlsx／.csv／.pptx → 純文字（Markdown）的「唯一一份」轉檔實作。
 //
 // inkstone/Arcrun#656（總監裁決 comment 1797136802890434）：
 //
@@ -30,12 +30,12 @@ var ErrNoText = fmt.Errorf("檔案裡沒有可抽取的文字")
 var ErrUnsupported = fmt.Errorf("尚未支援的檔案格式")
 
 // Exts 是本套件負責的副檔名（小寫、含點）。
-var Exts = []string{".docx", ".xlsx", ".csv", ".pptx"}
+var Exts = []string{".docx", ".doc", ".xlsx", ".csv", ".pptx"}
 
 // Supports 回報副檔名（小寫、含點）是否歸本套件。
 func Supports(ext string) bool {
 	switch ext {
-	case ".docx", ".xlsx", ".csv", ".pptx":
+	case ".docx", ".doc", ".xlsx", ".csv", ".pptx":
 		return true
 	}
 	return false
@@ -43,6 +43,7 @@ func Supports(ext string) bool {
 
 // ExtractDocx／ExtractXLSX／ExtractCSV／ExtractPPTX 是各格式的原始抽取（尚未做後處理正規化）。
 func ExtractDocx(data []byte) (string, error) { return extractDocx(data) }
+func ExtractDoc(data []byte) (string, error)  { return extractDoc(data) }
 func ExtractXLSX(data []byte) (string, error) { return extractXLSX(data) }
 func ExtractCSV(data []byte) (string, error)  { return extractCSV(data) }
 func ExtractPPTX(data []byte) (string, error) { return extractPPTX(data) }
@@ -56,7 +57,7 @@ var PptxNotesRe = pptxNotesRe
 // Convert：副檔名（小寫、含點）＋檔案位元組 → 模型可讀的文字。
 //
 // 後處理與小幫手 ConvertToText 完全同一條：
-//   - docx／csv／xlsx：抽完走完整 NormalizeText（含 NFKC）。
+//   - docx／doc／csv／xlsx：抽完走完整 NormalizeText（含 NFKC）。
 //   - pptx：抽取器自己在 XML CharData 層套完 NFKC，後處理只跑 NormalizeFormatting（避免全形「（備註）」被二次轉換）。
 //
 // 抽不出文字回 ErrNoText，副檔名不歸本套件回 ErrUnsupported——都不是「成功但空字串」。
@@ -72,7 +73,7 @@ func Convert(ext string, data []byte) (string, error) {
 			return "", ErrNoText
 		}
 		return txt, nil
-	case ".docx", ".csv", ".xlsx":
+	case ".docx", ".doc", ".csv", ".xlsx":
 		var (
 			txt string
 			err error
@@ -80,6 +81,8 @@ func Convert(ext string, data []byte) (string, error) {
 		switch ext {
 		case ".docx":
 			txt, err = extractDocx(data)
+		case ".doc":
+			txt, err = extractDoc(data)
 		case ".csv":
 			txt, err = extractCSV(data)
 		default:

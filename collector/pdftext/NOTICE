@@ -1,0 +1,4 @@
+pdftext/pdfread 是 github.com/ledongthuc/pdf（rsc/pdf 的分支，BSD-3-Clause，授權全文見 pdfread/LICENSE）的「物件讀取層」
+（read.go lex.go ps.go ascii85.go text.go name.go）原樣複製，外加 pdfread/api.go（arcrun 加的頁樹走訪與編碼表出口）。
+只借它讀 xref／物件／串流濾鏡／加密；它的字型與內容串流解讀不用——對 Chrome／Skia 列印的 PDF 會吐亂碼、CJK 字寬回 0
+（inkstone/Arcrun#669 實測），所以 font.go／extract.go 自己解。

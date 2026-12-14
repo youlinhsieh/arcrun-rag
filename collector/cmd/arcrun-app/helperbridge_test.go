@@ -27,6 +27,7 @@ type fakeHost struct {
 	logs     int
 	revealed []string
 	reported []string
+	errorsAsked []int
 	removed  []string
 	purges   []*bool
 	applied  int
@@ -90,6 +91,12 @@ func (f *fakeHost) openLogs() error { f.mu.Lock(); f.logs++; f.mu.Unlock(); retu
 func (f *fakeHost) reveal(p string) error {
 	f.mu.Lock()
 	f.revealed = append(f.revealed, p)
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeHost) confirmErrors(i int) error {
+	f.mu.Lock()
+	f.errorsAsked = append(f.errorsAsked, i)
 	f.mu.Unlock()
 	return nil
 }

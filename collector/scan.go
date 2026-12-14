@@ -27,6 +27,7 @@ var allowedExt = map[string]bool{
 	".markdown": true,
 	".txt":      true,
 	".docx":     true,
+	".doc":      true, // 舊版 Word：officetext 讀得了（inkstone/arcrun-rag#449）
 	".pptx":     true,
 	".pdf":      true,
 	".csv":      true,
@@ -61,7 +62,7 @@ const maxOtherNames = 5
 
 var docLikeExt = map[string]bool{
 	// 舊版 Office（OLE2 二進位，與 .docx/.xlsx/.pptx 是完全不同的格式）
-	".doc": true, ".xls": true, ".ppt": true,
+	".xls": true, ".ppt": true,
 	// Apple iWork
 	".pages": true, ".numbers": true, ".key": true,
 	// OpenDocument（LibreOffice）

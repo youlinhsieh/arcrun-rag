@@ -81,6 +81,13 @@ async function proxyApps(request, env, url) {
   const r = await fetch(up.toString(), { method: request.method, headers, redirect: 'manual' });
   const h = new Headers(r.headers);
   if (!withSession) h.delete('set-cookie');
+  // personal-brand#120：公開的 /apps、/apps/<id> 頁補 canonical、結構化資料、署名（見 seoEnrich）
+  if (PUBLIC_NEXT_RE.test(url.pathname) && r.status === 200 && (h.get('content-type') || '').includes('text/html')) {
+    const raw = await r.text();
+    const html = /<title>[\s\S]*?<\/title>/.test(raw) ? seoEnrich(raw, url.pathname) : raw; // 沒有 title＝不是完整頁面，原樣回
+    h.delete('content-length'); h.delete('content-encoding'); h.delete('etag');
+    return new Response(request.method === 'HEAD' ? null : html, { status: 200, headers: h });
+  }
   // 上游（middleware）的導向會寫成上游自己的網址；換成這個站的網址，不然使用者會被帶去 *.pages.dev。
   const loc = h.get('location');
   if (loc && loc.startsWith(base)) h.set('location', url.origin + loc.slice(base.length));
@@ -95,6 +102,88 @@ function withXnav(html, env) {
     .split('__INSTALL_BASE__').join(installBase(env))
     .split('__DOCS_BASE__').join(docsBase(env));
   return html.replace(/<body[^>]*>/i, (m) => m + block);
+}
+
+// ---------------------------------------------------------------------------
+// inkstone/personal-brand#120（實驗 W1）：arcrun.dev 的 App 頁要被 Google 收錄、看得出用途與免費、
+// 署名 Leo。Next 站原始碼不在本 repo，所以在這支 worker 轉接時補三樣東西（頁面原有文字不動）：
+//   ① <link rel="canonical">（並把寫死成首頁的 og:url 換成本頁）
+//   ② SoftwareApplication 結構化資料——名稱與用途取自該頁自己的 <title>／meta description，不另造文字
+//   ③ 頁尾一行：免費、由 Leo（謝侑霖）開發、連回 uncle6.me/about
+// 另出 /sitemap.xml（App 清單即時取自 /apps 頁，不抄第二份）與 /robots.txt 的 Sitemap 行。
+// ---------------------------------------------------------------------------
+export const SITE_ORIGIN = 'https://arcrun.dev';
+const AUTHOR_URL = 'https://uncle6.me/about';
+// Leo 12/13（經 Duet 放行 personal-brand#120）：「HQ 先不標免費」——收費與否未定的 App 不寫免費、不帶 price 0
+export const NOT_MARKED_FREE = new Set(['hq']);
+
+function escHtml(t) {
+  return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function unescHtml(t) {
+  return String(t).replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&');
+}
+
+export function seoEnrich(html, pathname) {
+  const clean = pathname.replace(/\/+$/, '') || '/apps';
+  const canonical = SITE_ORIGIN + clean;
+  const isApp = clean !== '/apps';
+  const appId = isApp ? clean.split('/').pop() : '';
+  const markFree = isApp && !NOT_MARKED_FREE.has(appId);
+  const title = unescHtml((html.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || '').trim();
+  const desc = unescHtml((html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || '').trim();
+  const name = title.replace(/\s*[—-]\s*arc\s*>>\s*run\s*$/i, '').trim() || clean.split('/').pop();
+
+  let head = `<link rel="canonical" href="${canonical}"/>`;
+  html = html.replace(/<meta property="og:url" content="[^"]*"\s*\/?>/, `<meta property="og:url" content="${canonical}"/>`);
+  if (isApp) {
+    const ld = {
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      name,
+      description: desc,
+      url: canonical,
+      applicationCategory: 'BusinessApplication',
+      operatingSystem: 'Web',
+      ...(markFree ? { isAccessibleForFree: true, offers: { '@type': 'Offer', price: '0', priceCurrency: 'TWD' } } : {}),
+      author: { '@type': 'Person', name: '謝侑霖', alternateName: 'Leo', url: AUTHOR_URL },
+      publisher: { '@type': 'Organization', name: 'Arcrun', url: SITE_ORIGIN },
+    };
+    head += `<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>`;
+  }
+  html = /<\/head>/i.test(html) ? html.replace(/<\/head>/i, head + '</head>') : head + html;
+
+  const credit = `<p class="arcrun-credit" style="margin:32px auto 16px;padding:0 16px;max-width:960px;text-align:center;font-size:13px;color:#6b7280">`
+    + (isApp ? (markFree ? `${escHtml(name)}：免費使用。` : '') : '多數 arcrun App 可免費使用。')
+    + ` 由 <a href="${AUTHOR_URL}" rel="author">Leo（謝侑霖）</a>開發。</p>`;
+  html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, credit + '</body>') : html + credit;
+  return html;
+}
+
+// 讀 /apps 頁上的 /apps/<id> 連結＝App 清單的唯一真相（頁面與 sitemap 不會漂移）
+export async function listAppIds(env) {
+  const r = await fetch(new URL('/apps', appsBase(env)).toString(), { headers: { accept: 'text/html' } });
+  if (!r.ok) throw new Error('apps_list_' + r.status);
+  const html = await r.text();
+  const ids = [];
+  for (const m of html.matchAll(/href="\/apps\/([a-z][a-z0-9_]{0,63})"/g)) if (!ids.includes(m[1])) ids.push(m[1]);
+  return ids;
+}
+
+export function buildSitemap(ids) {
+  const paths = ['/', '/apps', ...ids.map((i) => '/apps/' + i)];
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+    + paths.map((p) => `  <url><loc>${SITE_ORIGIN}${p === '/' ? '/' : p}</loc></url>`).join('\n') + '\n</urlset>\n';
+}
+
+async function handleSitemap(env, request) {
+  let ids;
+  try { ids = await listAppIds(env); } catch (e) { return json({ ok: false, error: 'sitemap_unavailable' }, 503); }
+  if (!ids.length) return json({ ok: false, error: 'sitemap_unavailable' }, 503);
+  return new Response(request.method === 'HEAD' ? null : buildSitemap(ids), {
+    status: 200,
+    headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=3600' },
+  });
 }
 
 function json(data, status = 200) {
@@ -640,6 +729,12 @@ export default {
     const { pathname } = url;
 
     if (pathname === "/api/health") return json({ ok: true });
+
+    if (pathname === "/sitemap.xml" && (request.method === "GET" || request.method === "HEAD")) return handleSitemap(env, request);
+    if (pathname === "/robots.txt" && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response(request.method === 'HEAD' ? null : `Sitemap: ${SITE_ORIGIN}/sitemap.xml\n`, {
+        status: 200, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' } });
+    }
 
     if ((request.method === "GET" || request.method === "HEAD") && isAppsPath(pathname)) return proxyApps(request, env, url);
 

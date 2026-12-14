@@ -300,8 +300,8 @@ const STALL_MS = 300000; // 5 分鐘
 // 對 @<commit> 則**永久不變、永不供舊**。⇒ 推 bundle 的收尾步驟＝
 //   ① cd bundles repo && git rev-parse HEAD ② 換掉下面這行 ③ 部署本 worker（見 install-flow-map §3.5）
 // **漏做 ②③ ＝ 用戶永遠拿舊版**，比 @main 更明確地壞 ⇒ 好處是「壞法可預測、驗一次就知道」。
-const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@45cf5c042252de3cfb1743ada179900c63eb68d1';
-const BUNDLE_BUILT = '2026-12-12'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
+const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@bf0c89d226e94e71b90cb94ac1a90ede1eeab7cc';
+const BUNDLE_BUILT = '2026-12-13'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
 function bundleBase(env) {
   return (env && env.BUNDLE_BASE ? String(env.BUNDLE_BASE) : DEFAULT_BUNDLE_BASE).replace(/\/+$/, '');
 }
@@ -475,6 +475,7 @@ import * as AppEntry from './app-entry.mjs';
 import * as Recovery from './recovery.mjs'; // inkstone/arcrun-rag#383：錯誤畫面一律「發生什麼／你的東西現在怎樣／接著做的按鈕」
 // inkstone/arcrun-rag#238（leo 裁決 B）：沒有常駐 CF token 的實例改密碼 → 重新授權一次換一張一次性授權碼
 import { recordInstallEvent, backfillFromKv } from './install-telemetry.mjs'; // inkstone/arcrun-rag#342 匿名安裝遙測
+import { installStats } from './install-stats.mjs'; // inkstone/arcrun-rag#450 只回聚合數的安裝統計
 import { parseGrantTargets, verifyAccountOwnsInstance, GRANT_CODE_RE, GRANT_TTL_SECONDS } from './grant.mjs';
 
 // 安裝步驟定義（順序即執行順序）
@@ -6031,6 +6032,9 @@ header.brand{display:flex;align-items:center;margin-bottom:40px}
 .appmark{display:inline-flex;align-items:center;gap:14px}
 .appmark-icon{display:inline-flex;align-items:center;justify-content:center;width:64px;height:64px;border-radius:16px;background:var(--panel);border:1px solid var(--line);font-size:38px;line-height:1}
 .lockup img{height:clamp(32px,8.5vw,48px);width:auto;display:block;max-width:100%}
+.lockup.site{font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;font-weight:600;font-size:40px;line-height:1.2;letter-spacing:-.04em;color:var(--text)}
+.lockup.site .chev{display:inline-flex;margin:0 .11em}
+.lockup.site .chev svg{width:.58em;height:.58em}
 .lockup .wm-ink{display:none}
 .lockup .wm-paper{display:block}
 @media (prefers-color-scheme: light){
@@ -6119,7 +6123,11 @@ function pageShell(title, bodyHtml, extraHead = '', env = null, app = null) {
   // inkstone/arcrun-rag#420：從 App 網址進來時，頁籤標題、圖示、頁首都是那個 App（取自市集目錄同一行），不是「Arcrun 知識庫」。
   const appFavicon = app ? `<link rel="icon" href="${AppEntry.appFaviconHref(app.icon)}">` : '';
   // 設計稿（20261210-App介紹頁與安裝頁）：頁首固定是 arc >>run 字標，App 圖示改成表單上方的大圖示（不重複放兩個）。
-  const brandHtml = `<div class="lockup" role="img" aria-label="${app ? 'Arcrun' : 'Arcrun 知識庫'}">${WORDMARK_HTML}</div>`;
+  // #448（leo 12-13：「Arcrun logo 為什麼跟網站不同？尺寸？」）：App 頁的頁首用網站（landing）同一個字標＝同字體、同 40px、同雙 chevron；
+  // 其他頁維持原本的官方 PNG 字標，不動。
+  const brandHtml = app
+    ? `<div class="lockup site" role="img" aria-label="Arcrun"><span>arc</span><span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="butt" stroke-linejoin="miter"><path d="M5 5 L12 12 L5 19"></path><path d="M12 5 L19 12 L12 19"></path></svg></span><span>run</span></div>`
+    : `<div class="lockup" role="img" aria-label="Arcrun 知識庫">${WORDMARK_HTML}</div>`;
   // 導覽列連結：env 有值就照該環境算（stage 導去 stage、prod 導去 prod）；
   // env 沒傳（少數呼叫端還沒線）就落回 prod 網址——與改動前行為一致，不會變更壞。
   // 「安裝」用相對路徑指自己，不管在哪個環境部署都對，不需要另開一個 var。
@@ -6160,7 +6168,7 @@ body{margin-top:0 !important}
     ${brandHtml}
   </header>
   ${bodyHtml}
-  <footer>安裝過程中我們不會保存你的 Cloudflare 密碼，也不會讀取你既有的任何資料。<br><a href="${navSite}/license" target="_blank" rel="noopener">授權條款</a></footer>
+  <footer>${app ? '' : '安裝過程中我們不會保存你的 Cloudflare 密碼，也不會讀取你既有的任何資料。<br>'}<a href="${navSite}/license" target="_blank" rel="noopener">授權條款</a></footer>
 </div>
 </body>
 </html>`;
@@ -6285,9 +6293,8 @@ token 保存：access_token 存在本安裝器自己的資料儲存（inkstone/a
 }
 
 function installPage(env, app = null) {
-  return pageShell(
-    app ? `安裝 ${app.name}` : '正在安裝…',
-    `
+  // #448：新裝 App 時，同一張卡＋CF → AR → App 三步條（這時在第 2 步）；App 的進度條等主程式裝完才露出（app-install.js 換步）。
+  const inner = `
 <h2 id="title">安裝中</h2>
 <p class="lead" id="subtitle"></p>
 
@@ -6299,7 +6306,13 @@ function installPage(env, app = null) {
 
 <div id="result"></div>
 <div id="error"></div>
-`,
+`;
+  const body = app
+    ? `<style>${AppEntry.INSTALL_CSS}</style><div class="in-card">${AppEntry.appHeadHtml(app, escapeHtml)}${AppEntry.stepBarHtml(app, 2, escapeHtml)}${inner}<div id="app-wrap" hidden>${AppEntry.appProgressBody(app, { esc: escapeHtml, bare: true })}</div></div>`
+    : inner;
+  return pageShell(
+    app ? `安裝 ${app.name}` : '正在安裝…',
+    body,
     `<style>
 #steps li{padding-left:34px;transition:color .2s}
 #steps li::before{content:"";left:6px;top:16px;width:9px;height:9px;border:2px solid var(--line);background:transparent;border-radius:50%}
@@ -6555,7 +6568,20 @@ function showAccountModal(r){
     + '</div>';
   document.body.appendChild(overlay);
 
-  var goToPortal = function(){ window.location.href = r.url; };
+  // #385：從 App 頁進來的新裝（window.ARCRUN_APP.wait），App 是在這一頁的背景接力裝的（app-install.js）。
+  // 這裡一跳走，那段接力就斷了——leo 12-13 實裝 AHub，建完帳號 Portal 只剩預設的 3 個 App、沒有 AHub。
+  // ⇒ App 還沒裝完就等它；裝好直接進那個 App；裝失敗就收起彈窗，讓底下那顆「再試一次」看得到。
+  var goToPortal = function(){
+    var A = window.ARCRUN_APP, res = window.ARCRUN_APP_RESULT;
+    if (A && A.wait && !res) {
+      var st0 = document.getElementById('acct-status');
+      if (st0) st0.textContent = '正在裝 ' + (A.name || 'App') + '…';
+      window.addEventListener('arcrun:app-done', goToPortal, { once: true });
+      return;
+    }
+    if (A && A.wait && res && !res.ok) { overlay.remove(); return; }
+    window.location.href = (res && res.ok && res.url) ? res.url : r.url;
+  };
 
   var skipBtn = document.getElementById('acct-skip');
   if (skipBtn) skipBtn.addEventListener('click', goToPortal);
@@ -6927,6 +6953,8 @@ export default {
           return handleAdminLogs(request, env, url);
         case 'POST /admin/installs-backfill':
           return handleAdminInstallsBackfill(env, url);
+        case 'GET /api/stats/installs':
+          return handleInstallStats(env, url);
         case 'POST /api/grant/revoke':
           return handleGrantRevoke(request, env);
         case 'POST /api/instance/update-status':
@@ -7178,16 +7206,31 @@ async function handleAppRoute(request, env, url) {
   const row = AppEntry.findApp(idx, id);
   if (!row) return html(pageShell('市集裡沒有這個 App', AppEntry.appNotFoundBody(id.slice(0, 64), AppEntry.listedApps(idx), ctx), '', env), 404);
   if (parts.length === 1) {
-    return html(pageShell(`安裝 ${row.name}`, AppEntry.appEntryBody(row, { ...ctx, errorKey: url.searchParams.get('error'), known: hasKnownCookie(request) }), '', env, row));
+    return html(pageShell(`安裝 ${row.name}`, AppEntry.appEntryBody(row, { ...ctx, errorKey: url.searchParams.get('error'), email: (url.searchParams.get('email') || '').trim().slice(0, 254), known: hasKnownCookie(request) }), '', env, row));
   }
   if (parts[1] === 'go') return handleAppGo(env, url, row);
   return null;
 }
 
+/** #447：從 App 入口進來的人，任何錯誤都回那個 App 自己的安裝頁（Email 帶著），不是丟到安裝器通用首頁。
+ *  ctx.app／ctx.email 沒給就讀這個瀏覽器的續做紀錄（resume cookie）；都沒有才回首頁（行為不變）。 */
+async function errorBack(request, env, url, key, ctx = {}) {
+  let { app, email } = ctx;
+  if (!app && request) {
+    const r = await readResume(request, env).catch(() => null);
+    if (r && r.app) { app = r.app; email = email || r.email; }
+  }
+  if (app && env) app = await validAppId(env, url, app).catch(() => null);
+  if (!app) return Response.redirect(`${url.origin}/?error=${key}`, 302);
+  const q = new URLSearchParams({ error: key });
+  if (email) q.set('email', String(email).slice(0, 254));
+  return Response.redirect(`${url.origin}/${app}?${q}`, 302);
+}
+
 async function handleAppGo(env, url, row) {
-  const back = (k) => Response.redirect(`${url.origin}/${row.id}?error=${k}`, 302);
-  if (url.searchParams.get('agree') !== '1') return back('agree');
   const email = (url.searchParams.get('email') || '').trim().slice(0, 254).toLowerCase();
+  const back = (k) => errorBack(null, env, url, k, { app: row.id, email });
+  if (url.searchParams.get('agree') !== '1') return back('agree');
   const code = (url.searchParams.get('code') || '').trim().slice(0, 64);
   if (!email || !code) return back('code');
 
@@ -7589,6 +7632,16 @@ async function runInstallsBackfill(env) {
       } catch (_) { return null; }
     },
   });
+}
+
+/**
+ * GET /api/stats/installs[?week=last]：本週（台北週一 00:00 起）新增成功安裝台數、成功率、失敗步驟分佈（inkstone/arcrun-rag#450）。
+ * 公開、唯讀、**只有聚合數**（沒有 install_id／時間戳／版本）；沒綁 INSTALLS_DB 回 404（與 /admin 路由同款，不洩漏路由存在）。
+ */
+async function handleInstallStats(env, url) {
+  if (!env.INSTALLS_DB) return new Response(null, { status: 404 });
+  const out = await installStats(env.INSTALLS_DB, { week: url.searchParams.get('week') });
+  return json(out, out.ok ? 200 : 503, { 'cache-control': 'public, max-age=60' });
 }
 
 /** POST /admin/installs-backfill?key=<ADMIN_LOG_KEY>：手動重跑回補。閘同 /admin/logs（沒設 key 回 404）。 */
@@ -8042,13 +8095,15 @@ async function handleAuthStart(request, env, url) {
     return Response.redirect(`${url.origin}/install`, 302);
   }
   // arcrun-rag#205：安裝／更新前必須取得授權同意（表單 checkbox 之外，伺服器端也擋）。
-  if (url.searchParams.get('agree') !== '1') {
-    return Response.redirect(`${url.origin}/?error=agree`, 302);
-  }
   const inviteCode = (url.searchParams.get('code') || '').trim().slice(0, 64);
   const inviteEmail = (url.searchParams.get('email') || '').trim().slice(0, 254).toLowerCase();
   // #379：從 App 入口來的，OAuth 一路帶著要裝哪個 App（只收目錄裡真的有的 id）
   const wantApp = await validAppId(env, url, url.searchParams.get('app'));
+  // #447：錯誤退回要看得到 App 與 Email（從 App 入口來的回 App 自己的頁）
+  const bounce = (key) => errorBack(null, env, url, key, { app: wantApp, email: inviteEmail });
+  if (url.searchParams.get('agree') !== '1') {
+    return bounce('agree');
+  }
 
   // ── #163：已經裝好的人，**在進 OAuth 之前**就攔下來 ───────────────────────
   //
@@ -8095,10 +8150,10 @@ async function handleAuthStart(request, env, url) {
     if (!verdict.ok) {
       const key = verdict.reason === 'unreachable' ? 'code_unreachable'
         : verdict.reason === 'rate' ? 'code_rate' : 'code';
-      return Response.redirect(`${url.origin}/?error=${key}`, 302);
+      return bounce(key);
     }
   } else if (!inviteEmail) {
-    return Response.redirect(`${url.origin}/?error=code`, 302);
+    return bounce('code');
   }
 
   const sid = randomB64(18);
@@ -8193,26 +8248,26 @@ async function handleAuthCallback(request, env, url) {
         return new Response(null, { status: 302, headers: { location: authUrl.toString(), 'cache-control': 'no-store' } });
       }
     }
-    return Response.redirect(
-      `${url.origin}/?error=${oauthError === 'access_denied' ? 'denied' : 'token'}`,
-      302
-    );
+    const failKey = oauthError === 'access_denied' ? 'denied' : 'token';
+    const pend = state ? await env.INSTALLER_KV.get(`state:${state}`, 'json').catch(() => null) : null;
+    return errorBack(request, env, url, failKey, { app: pend && pend.app, email: pend && pend.inviteEmail });
   }
   if (!code || !state) {
-    return Response.redirect(`${url.origin}/?error=state`, 302);
+    return errorBack(request, env, url, 'state');
   }
 
   // 比對 state（防 CSRF）。用完立刻刪，確保一次性。
   const stored = await env.INSTALLER_KV.get(`state:${state}`, 'json');
   if (!stored || !stored.verifier) {
-    return Response.redirect(`${url.origin}/?error=state`, 302);
+    return errorBack(request, env, url, 'state');
   }
   await env.INSTALLER_KV.delete(`state:${state}`);
+  const bounce = (key) => errorBack(request, env, url, key, { app: stored.app, email: stored.inviteEmail });
 
   // cookie 裡的 sid 必須跟發出 state 時綁定的 sid 一致
   const cookieSid = getCookie(request, SESSION_COOKIE);
   if (!cookieSid || cookieSid !== stored.sid) {
-    return Response.redirect(`${url.origin}/?error=state`, 302);
+    return bounce('state');
   }
   const sid = stored.sid;
 
@@ -8221,7 +8276,7 @@ async function handleAuthCallback(request, env, url) {
     tokens = await exchangeCode(code, stored.verifier, `${url.origin}/auth/callback`);
   } catch (e) {
     if (stored.grant) return grantReturn(stored.grant.ui, { error: 'unreachable' });
-    return Response.redirect(`${url.origin}/?error=token`, 302);
+    return bounce('token');
   }
 
   // 改密碼授權（#238）：不建安裝 session、不查辨識碼——驗擁有權後換成一次性授權碼就走
@@ -8234,7 +8289,7 @@ async function handleAuthCallback(request, env, url) {
   if (!inviteVerified) {
     inviteVerified = await hasDeployRecordForToken(env, tokens.access_token);
     if (!inviteVerified) {
-      return Response.redirect(`${url.origin}/?error=need_code`, 302);
+      return bounce('need_code');
     }
   }
 
@@ -8268,7 +8323,7 @@ async function handleInstallPage(request, env) {
   const sid = getCookie(request, SESSION_COOKIE);
   if (!sid) return Response.redirect(new URL('/', request.url).toString(), 302);
   const sess = await env.INSTALLER_KV.get(`sess:${sid}`, 'json');
-  if (!sess) return Response.redirect(new URL('/?error=session', request.url).toString(), 302);
+  if (!sess) return errorBack(request, env, new URL(request.url), 'session');
   let extra = '';
   let appRow = null;
   if (sess.app) {
@@ -8276,8 +8331,7 @@ async function handleInstallPage(request, env) {
     const row = idx && AppEntry.findApp(idx, sess.app);
     if (row) {
       appRow = row;
-      extra = `<div id="app-wrap">${AppEntry.appProgressBody(row, { esc: escapeHtml })}</div>`
-        + `<script>window.ARCRUN_APP=${JSON.stringify({ id: row.id, name: row.name, wait: true }).replace(/</g, '\\u003c')};</script>`
+      extra = `<script>window.ARCRUN_APP=${JSON.stringify({ id: row.id, name: row.name, wait: true }).replace(/</g, '\\u003c')};</script>`
         + `<script src="/app-install.js"></script>`;
     }
   }

@@ -9,7 +9,7 @@
  * 都由 worker.js 以參數傳進來，所以測試可以直接餵假的。
  */
 
-import { RECOVERY, buildRecovery, renderRecoveryCard } from './recovery.mjs';
+import { RECOVERY } from './recovery.mjs';
 
 export const APP_ID_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const SEMVER = /^\d+\.\d+\.\d+$/;
@@ -186,85 +186,140 @@ export async function importIntoInstance({ apiUrl, authHeaders, pkg, name, from 
 // 頁面主體（外框 pageShell 由 worker.js 套）。esc 由呼叫端傳入，避免兩份實作漂移。
 // ---------------------------------------------------------------------------
 
-export function appEntryBody(row, { esc, siteUrl, errorKey, known = false }) {
+export function appEntryBody(row, { esc, siteUrl, errorKey, email = '', known = false }) {
   // #383：錯誤提示統一用 recovery.mjs 的目錄（發生什麼／你的東西現在怎樣／按鈕），按鈕回這頁的表單
   const key = errorKey === 'session' ? 'state' : errorKey;
-  const notice = key && RECOVERY[key] ? renderRecoveryCard(buildRecovery(key, { primaryHref: '#email' })) : '';
-  // 排版照設計稿 system-dev/design/20261210-App介紹頁與安裝頁（Install）：大圖示＋「安裝 X」、
-  // 表單左名右值、只有一顆主按鈕、字跟著狀態換（取得辨識碼 → 安裝 X）、寄出用 toast（U3／U4／U8）。
-  // 第一次來的人不認得 Arcrun：頁面不解釋平台；授權那一步只在還沒有 Arcrun 的人身上出現（known＝裝過就不出現）。
-  // 有錯誤退回來時（辨識碼不對…）直接站在第二步，不用再寄一次。
-  const step2 = !!(key && RECOVERY[key]);
-  const auth = known ? '' : `<div id="in-auth" class="in-auth"${step2 ? '' : ' hidden'}><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6zM9 12l2 2 4-4"></path></svg><span>下一步：授權你的 Cloudflare 帳號</span></div>`;
+  // #448 第二輪：退回來的錯誤只用一句 toast＋出錯那格標紅（不再出整張錯誤卡與第二顆按鈕）
+  const rec = key && RECOVERY[key] ? RECOVERY[key] : null;
+  const errField = !key ? '' : key === 'agree' ? 'agree' : ['code', 'code_rate', 'need_code'].includes(key) ? 'code' : '';
+  // #448（leo 12-13）：照 Stitch 稿 system-dev/design/20261213-安裝AHub-Stitch——
+  // 一張卡：圖示＋「安裝 X」、CF → AR → X 三步進度條、左標籤右值的列、一顆永遠叫「繼續」的按鈕。
+  // 沒有說明句、沒有像按鈕的框；字不隨狀態換；寄出／失敗用 toast。
+  // 有錯誤退回來時（辨識碼不對…）直接站在第二步（碼欄已開），不用再寄一次。
+  const step2 = !!rec;
   return `
 <style>${INSTALL_CSS}</style>
-<div id="in-toast" class="in-toast" role="status" hidden></div>
-${notice}
-${appTileHtml(row, esc)}
-<h2 class="in-title" style="text-align:center;margin-bottom:28px">安裝 ${esc(row.name)}</h2>
-
+<div id="in-toast" class="in-toast" role="status"${rec ? ` data-field="${errField}">${esc(rec.title)}` : ' hidden>'}</div>
+<div class="in-card">
+${appHeadHtml(row, esc)}
+${stepBarHtml(row, known ? 3 : 1, esc)}
 <form class="in-form" method="GET" action="/${esc(row.id)}/go" id="in-form">
-  <div class="in-row"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" spellcheck="false" required></div>
+  <div class="in-row"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" spellcheck="false" required${email ? ` value="${esc(email)}"` : ''}></div>
   <div class="in-row" id="in-code-row"${step2 ? '' : ' hidden'}><label for="code">辨識碼</label><input id="code" name="code" type="text" autocomplete="one-time-code" spellcheck="false" style="letter-spacing:3px;font-weight:700"><button type="button" class="in-link" id="send-code" hidden aria-label="重寄辨識碼" title="重寄辨識碼"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 11-2.6-5.9M20 4v5h-5"></path></svg></button></div>
   <label for="agree" class="in-agree" id="in-agree"${step2 ? '' : ' hidden'}><input id="agree" name="agree" type="checkbox" value="1" style="width:auto;margin:0">我已閱讀並同意<a href="${esc(siteUrl)}/license" target="_blank" rel="noopener">授權條款</a></label>
-  ${auth}
-  <button class="in-btn" type="button" id="in-go" data-step="${step2 ? 2 : 1}" data-name="${esc(row.name)}" data-known="${known ? 1 : 0}">${step2 ? `安裝 ${esc(row.name)}` : '取得辨識碼'}</button>
+  <button class="in-btn" type="button" id="in-go" data-step="${step2 ? 2 : 1}">繼續</button>
 </form>
+</div>
 <script>${installFormScript(row.id)}</script>`;
 }
 
-/** 大圖示（設計稿 Install：88px 圓角底色＋線條圖示；目錄沒有 tile／icon_path 就用 emoji）。 */
+const IC = {
+  cloud: '<path d="M7 18a4 4 0 010-8 5.5 5.5 0 0110.6 1.5A3.5 3.5 0 0117 18z"></path>',
+  cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"></path>',
+  ticket: '<path d="M4 8a2 2 0 002-2h12a2 2 0 002 2v2a2 2 0 000 4v2a2 2 0 00-2 2H6a2 2 0 00-2-2v-2a2 2 0 000-4z"></path>',
+};
+const svg18 = (inner) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+
+/**
+ * 三步進度條 CF → AR → <App>：只標短名；現在那步實心、做完的換打勾、其餘淡灰。
+ * current＝1｜2｜3。前端用 setInstallStep(n) 換狀態（見 installStepScript）。
+ */
+export function stepBarHtml(row, current, esc) {
+  const third = row.icon_path ? svg18(`<path d="${esc(row.icon_path)}"></path>`) : svg18(IC.ticket);
+  const defs = [['CF', svg18(IC.cloud)], ['AR', svg18(IC.cube)], [esc(row.name), third]];
+  const check = svg18('<path d="M5 12.5l4.5 4.5L19 7.5"></path>');
+  const cells = defs.map(([label, icon], i) => {
+    const n = i + 1;
+    const st = n < current ? 'done' : n === current ? 'now' : 'todo';
+    return `<div class="in-s ${st}" data-s="${n}"${n === current ? ' aria-current="step"' : ''}><span class="in-dot"><span class="ic">${icon}</span><span class="ck">${check}</span></span><span class="in-sl">${label}</span></div>`;
+  });
+  return `<div class="in-steps" id="in-steps" role="group" aria-label="CF、AR、${esc(row.name)}">${cells[0]}<i class="in-ln" aria-hidden="true"></i>${cells[1]}<i class="in-ln" aria-hidden="true"></i>${cells[2]}</div>`;
+}
+
+/** 前端換步：把 data-s 小於 n 的標成完成、等於 n 的標成現在、其餘淡灰。 */
+export const STEP_SCRIPT = `function setInstallStep(n){var l=document.querySelectorAll('#in-steps [data-s]');for(var i=0;i<l.length;i++){var k=+l[i].getAttribute('data-s');l[i].className='in-s '+(k<n?'done':k===n?'now':'todo');if(k===n)l[i].setAttribute('aria-current','step');else l[i].removeAttribute('aria-current');}}`;
+
+/** 卡頭：小圖示＋「安裝 X」。 */
+export function appHeadHtml(row, esc) {
+  return `<div class="in-headrow">${appTileHtml(row, esc)}<h2 class="in-title">安裝 ${esc(row.name)}</h2></div>`;
+}
+
+/** 卡頭小圖示（#448 Stitch 稿：40px 圓角底色＋線條圖示；目錄沒有 tile／icon_path 就用 emoji）。 */
 export function appTileHtml(row, esc) {
   const tile = row.tile || '#B04A2F';
   const mark = row.icon_path
-    ? `<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${esc(row.icon_path)}"></path></svg>`
-    : `<span style="font-size:42px;line-height:1">${esc(row.icon)}</span>`;
-  return `<div class="in-head"><div class="in-tile" aria-hidden="true" style="background:${esc(tile)}">${mark}</div></div>`;
+    ? `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${esc(row.icon_path)}"></path></svg>`
+    : `<span style="font-size:22px;line-height:1">${esc(row.icon)}</span>`;
+  return `<div class="in-tile" aria-hidden="true" style="background:${esc(tile)}">${mark}</div>`;
 }
 
-const INSTALL_CSS = `
-.in-head{display:flex;justify-content:center;margin:12px 0 16px}
-.in-tile{width:88px;height:88px;border-radius:23px;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(23,24,26,.16),0 1px 2px rgba(23,24,26,.10)}
-.in-title{margin:0;font-size:28px;font-weight:700}
-.in-form{display:flex;flex-direction:column;gap:12px;max-width:440px;margin:0 auto}
+export const INSTALL_CSS = `
+.in-card{max-width:560px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:32px;box-shadow:0 1px 2px rgba(23,24,26,.06)}
+.in-headrow{display:flex;align-items:center;gap:14px;margin-bottom:28px}
+.in-tile{width:40px;height:40px;flex-shrink:0;border-radius:12px;display:flex;align-items:center;justify-content:center}
+.in-title{margin:0;font-size:22px;line-height:1.3;font-weight:650}
+.in-steps{display:flex;align-items:flex-start;justify-content:space-between;margin:0 4px 28px}
+.in-s{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:44px}
+.in-dot{width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);background:var(--panel-2);color:var(--muted)}
+.in-sl{font-size:12px;font-weight:500;line-height:1.3;color:var(--muted)}
+.in-s .ck{display:none}
+.in-s.now .in-dot{background:#B04A2F;border-color:#B04A2F;color:#fff}
+.in-s.now .in-sl{color:#B04A2F;font-weight:650}
+.in-s.done .in-dot{background:transparent;border-color:#3A8F5C;color:#3A8F5C}
+.in-s.done .in-sl{color:var(--text)}
+.in-s.done .ic{display:none}.in-s.done .ck{display:flex}
+.in-ln{flex:1;height:2px;background:var(--line);margin:17px 10px 0;border-radius:2px}
+.in-form{display:flex;flex-direction:column;gap:12px}
 .in-row{display:flex;align-items:center;gap:12px}
 .in-row label{width:64px;flex-shrink:0;font-size:15px;font-weight:500;margin:0}
 .in-row input{flex:1;min-width:0;height:46px;box-sizing:border-box;margin:0}
-.in-row[hidden],.in-agree[hidden],.in-auth[hidden],.in-link[hidden]{display:none}
+.in-row input.bad{border-color:var(--err);box-shadow:0 0 0 2px rgba(200,40,40,.25)}
+.in-agree.bad{color:var(--err)}
+.in-row[hidden],.in-agree[hidden],.in-link[hidden]{display:none}
 .in-agree{display:flex;gap:8px;align-items:center;font-size:14px;font-weight:400;margin:0}
-.in-auth{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #E4E1DA;border-radius:12px;padding:16px;color:#B04A2F}
-.in-auth span{color:#24262A;font-size:16px}
-.in-btn{width:100%;min-height:50px;border:0;border-radius:10px;background:#B04A2F;color:#fff;font-weight:700;font-size:17px;font-family:inherit;cursor:pointer;margin-top:8px}
+.in-btn{width:100%;min-height:50px;border:0;border-bottom:3px solid #90331A;border-radius:10px;background:#B04A2F;color:#fff;font-weight:700;font-size:17px;font-family:inherit;cursor:pointer;margin-top:8px}
 .in-btn:hover{background:#963F27}.in-btn:active{background:#7F3520}
 .in-btn:focus-visible,.in-link:focus-visible{outline:3px solid #B04A2F;outline-offset:2px}
-.in-btn:disabled{background:#D9D5CD;color:#4A4D54;cursor:default}
-.in-link{flex-shrink:0;width:40px;height:40px;border:0;border-radius:8px;background:transparent;color:#4A4D54;cursor:pointer;display:flex;align-items:center;justify-content:center}
-.in-link:hover{background:rgba(23,24,26,.07)}
+.in-btn:disabled{background:#D9D5CD;border-bottom-color:#BDB8AE;color:#4A4D54;cursor:default}
+a.in-btn{display:block;text-align:center;text-decoration:none;line-height:48px;box-sizing:border-box}
+.in-link{flex-shrink:0;width:40px;height:40px;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.in-link:hover{background:rgba(127,127,127,.15)}
+.in-meter{height:8px;border-radius:8px;background:var(--line);overflow:hidden}
+.in-meter i{display:block;height:100%;width:40%;border-radius:8px;background:#B04A2F;animation:in-slide 1.3s ease-in-out infinite}
+.in-meter.stop i{animation:none;width:100%}
+.in-meter.bad i{background:var(--err)}
+@keyframes in-slide{0%{margin-left:-40%}100%{margin-left:100%}}
+.in-msg{margin:14px 0 0;font-size:15px}
 .in-toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);z-index:50;white-space:normal;overflow-wrap:anywhere;word-break:break-word;text-align:center;box-sizing:border-box;width:max-content;background:#2B2D31;color:#fff;font-size:14px;border-radius:10px;padding:10px 16px;box-shadow:0 3px 12px rgba(0,0,0,.25);max-width:calc(100vw - 32px)}
 .in-toast[hidden]{display:none}
+@media (max-width:520px){.in-card{padding:22px 18px}.in-row label{width:56px}}
 `;
 
-/** 安裝表單的前端：一顆主按鈕、字隨狀態換（取得辨識碼 → 安裝 X）；寄出／失敗用 toast；重寄＝冷卻後出現的圖示鈕。 */
+/** 安裝表單的前端：一顆主按鈕、字固定叫「繼續」（#448）；寄出／失敗用 toast；重寄＝冷卻後出現的圖示鈕。 */
 export function installFormScript(appId = '') {
   const app = JSON.stringify(String(appId)).replace(/</g, '\\u003c');
   return `(function(){var f=document.getElementById('in-form'),b=document.getElementById('in-go'),e=document.getElementById('email'),c=document.getElementById('code'),
-cr=document.getElementById('in-code-row'),ag=document.getElementById('in-agree'),au=document.getElementById('in-auth'),rs=document.getElementById('send-code'),t=document.getElementById('in-toast');if(!f||!b)return;
-var name=b.getAttribute('data-name'),known=b.getAttribute('data-known')==='1',tm=0;
+cr=document.getElementById('in-code-row'),ag=document.getElementById('in-agree'),rs=document.getElementById('send-code'),t=document.getElementById('in-toast');if(!f||!b)return;
+var tm=0;
 function toast(m){t.textContent=m;t.hidden=false;clearTimeout(tm);tm=setTimeout(function(){t.hidden=true;},4000);}
-function step2(){b.setAttribute('data-step','2');cr.hidden=false;ag.hidden=false;if(au)au.hidden=false;b.textContent='安裝 '+name;}
+function step2(){b.setAttribute('data-step','2');cr.hidden=false;ag.hidden=false;}
 function send(){if(!e.value||!e.checkValidity()){toast('Email：格式不對');e.focus();return;}
-var prev=b.textContent;b.disabled=true;b.textContent='寄送中';rs.hidden=true;
+b.disabled=true;rs.hidden=true;
 fetch('/api/app/request-code',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:e.value,app:${app}})})
 .then(function(r){return r.json().catch(function(){return null;});})
 .then(function(j){var ok=!!(j&&j.sent);toast((j&&j.message)||'寄送：失敗');
-if(ok){step2();b.disabled=false;c.focus();setTimeout(function(){rs.hidden=false;},30000);}else{b.disabled=false;b.textContent=prev;if(b.getAttribute('data-step')==='2')rs.hidden=false;}})
-.catch(function(){toast('寄送：失敗，稍後再試');b.disabled=false;b.textContent=prev;});}
+b.disabled=false;if(ok){step2();c.focus();setTimeout(function(){rs.hidden=false;},30000);}else if(b.getAttribute('data-step')==='2')rs.hidden=false;})
+.catch(function(){toast('寄送：失敗，稍後再試');b.disabled=false;});}
 b.addEventListener('click',function(){
 if(b.getAttribute('data-step')==='1'){send();return;}
 if(!c.value.trim()){toast('辨識碼：還沒填');c.focus();return;}
 if(!document.getElementById('agree').checked){toast('授權條款：請先勾選');return;}
-b.disabled=true;b.textContent=known?'安裝中':'前往授權';f.submit();});
+b.disabled=true;f.submit();});
 rs.addEventListener('click',send);
+(function(){var fd=t.getAttribute('data-field');if(fd===null)return;tm=setTimeout(function(){t.hidden=true;},4000);
+var el=fd==='agree'?ag:fd==='code'?c:null;if(!el)return;el.classList.add('bad');
+var inp=fd==='agree'?document.getElementById('agree'):c;inp.addEventListener(fd==='agree'?'change':'input',function(){el.classList.remove('bad');});
+if(fd==='code')c.focus();})();
 f.addEventListener('submit',function(ev){ev.preventDefault();b.click();});
 })();`;
 }
@@ -316,33 +371,45 @@ export function appUnavailableBody() {
 <a class="btn secondary" href="/">回到安裝首頁</a>`;
 }
 
-/** 安裝進度區塊（已有 Arcrun：直接開始；新裝：等主程式裝完再開始）。 */
-export function appProgressBody(row, { esc }) {
-  return `<style>${INSTALL_CSS}</style>${appTileHtml(row, esc)}
-<h2>正在裝「${esc(row.name)}」</h2>
-<p class="lead" id="app-sub">請稍候，不用做任何事。</p>
-<div id="app-install" class="card"><p style="margin:0" id="app-msg">準備中…</p></div>
+/**
+ * 安裝進度區塊（已有 Arcrun：直接開始；新裝：等主程式裝完再開始）。
+ * #448：卡頭＋三步條（第 3 步）＋一條進度條；沒有說明句。失敗／完成才出字與按鈕。
+ * bar:false＝三步條由外面那頁自己放；bare:true＝只要進度條與按鈕區（新裝頁已有自己的卡頭與三步條）。
+ */
+export function appProgressBody(row, { esc, bar = true, bare = false }) {
+  if (bare) return `<div id="app-install"><div class="in-meter" id="app-meter" role="progressbar" aria-label="安裝 ${esc(row.name)}"><i></i></div><p class="in-msg" id="app-msg" hidden></p></div>
 <div id="app-actions"></div>`;
+  return `<style>${INSTALL_CSS}</style><div class="in-card">
+${appHeadHtml(row, esc)}
+${bar ? stepBarHtml(row, 3, esc) : ''}
+<div id="app-install"><div class="in-meter" id="app-meter" role="progressbar" aria-label="安裝 ${esc(row.name)}"><i></i></div><p class="in-msg" id="app-msg" hidden></p></div>
+<div id="app-actions"></div>
+</div>`;
 }
 
-/** 前端接力腳本：反覆打 /api/app/install 直到 done／error。cfg＝{ wait, name }。 */
+/** 前端接力腳本：反覆打 /api/app/install 直到 done／error。cfg＝{ wait, name }。#448：進度只有那一條進度條，結束或失敗才出字。 */
 export function appInstallScript() {
   return `
+${STEP_SCRIPT}
 (function(){
   var cfg = window.ARCRUN_APP || {};
   var msg = document.getElementById('app-msg');
-  var box = document.getElementById('app-install');
+  var meter = document.getElementById('app-meter');
   var acts = document.getElementById('app-actions');
-  if (!box) return;
-  function say(t){ if (msg) msg.textContent = t; }
+  if (!meter) return;
+  function say(t){ if (msg) { msg.textContent = t; msg.hidden = !t; } }
   function esc(x){ return String(x).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   // #383：失敗一定有一顆接著做的按鈕——伺服器給 action（{label,href}）就用它，沒有才是「再試一次」
-  function fin(ok, t, extra, action){
-    box.style.borderColor = ok ? 'var(--ok)' : 'var(--err)';
-    say(t);
+  function fin(ok, t, extra, action, url){
+    // #385：新裝時建帳號彈窗會蓋在這裡、按下去就跳走——把結果交給 install.js，它等這裡裝完才走（走了這段就斷了）
+    window.ARCRUN_APP_RESULT = { ok: !!ok, url: url || '' };
+    try { window.dispatchEvent(new Event('arcrun:app-done')); } catch (e) { /* 舊瀏覽器：install.js 會再讀一次 ARCRUN_APP_RESULT */ }
+    meter.className = 'in-meter stop' + (ok ? '' : ' bad');
+    if (ok) setInstallStep(4);
+    say(ok && extra ? '' : t);
     var btn = ok ? '' : (action && action.href
-      ? '<a class="btn" style="margin-top:12px" href="' + esc(action.href) + '">' + esc(action.label || '繼續') + '</a>'
-      : '<a class="btn" style="margin-top:12px" href="">再試一次</a>');
+      ? '<a class="in-btn" href="' + esc(action.href) + '">' + esc(action.label || '繼續') + '</a>'
+      : '<a class="in-btn" href="">再試一次</a>');
     if (acts) acts.innerHTML = (extra || '') + btn;
   }
   var from = 0, hash = '', tries = 0;
@@ -354,24 +421,23 @@ export function appInstallScript() {
         if (j.state === 'done') {
           // #420：裝完直接打開那個 App（伺服器給的 url 指到 Portal 的 #/app/<id>）。已有 Arcrun 的人自動帶進去；
           // 新裝的人頁面上還有別的事（建帳號等），只給按鈕、不自動跳走。
-          var openLabel = j.open_label || '打開 App';
-          fin(true, j.message || '裝好了', j.url ? '<a class="btn" id="app-open" style="margin-top:12px" href="' + esc(j.url) + '">' + esc(openLabel) + '</a>' : '');
-          if (j.url && !cfg.wait) { say((j.message || '裝好了') + ' 正在帶你進去…'); setTimeout(function(){ location.href = j.url; }, 1800); }
+          var openLabel = j.open_label || ('開啟 ' + (cfg.name || 'App'));
+          fin(true, j.message || '裝好了', j.url ? '<a class="in-btn" id="app-open" href="' + esc(j.url) + '">' + esc(openLabel) + '</a>' : '', null, j.url);
+          if (j.url && !cfg.wait) { setTimeout(function(){ location.href = j.url; }, 1800); }
           return;
         }
-        if (j.state === 'in_progress') { from = j.resume_from || 0; hash = j.resume_hash || ''; say('還在裝，請稍候…'); setTimeout(step, 300); return; }
-        if (j.state === 'retry') { if (++tries > 20) { fin(false, j.message || '暫時連不上，請稍後再試一次。'); return; } from = j.resume_from || from; hash = j.resume_hash || hash; say(j.message || '稍等一下…'); setTimeout(step, 6000); return; }
+        if (j.state === 'in_progress') { from = j.resume_from || 0; hash = j.resume_hash || ''; setTimeout(step, 300); return; }
+        if (j.state === 'retry') { if (++tries > 20) { fin(false, j.message || '暫時連不上，請稍後再試一次。'); return; } from = j.resume_from || from; hash = j.resume_hash || hash; setTimeout(step, 6000); return; }
         fin(false, j.message || '這次安裝沒有完成，請再試一次。', '', j.action);
       })
       .catch(function(){ if (++tries > 20) { fin(false, '網路好像斷了，請再試一次。'); return; } setTimeout(step, 4000); });
   }
   if (!cfg.wait) { step(); return; }
-  // 新裝：主程式裝完（install status 回 done）才輪到 App
-  say('先裝好 Arcrun，裝完會接著裝「' + (cfg.name || 'App') + '」…');
+  // 新裝：主程式裝完（install status 回 done）才輪到 App——三步條走到第 3 步、才露出 App 的進度條
   function poll(){
     fetch('/api/install/status', { credentials: 'same-origin' }).then(function(r){ return r.json(); }).then(function(p){
-      if (p && p.state === 'done') { say('Arcrun 裝好了，接著裝「' + (cfg.name || 'App') + '」…'); step(); return; }
-      if (p && p.state === 'error') { say('Arcrun 沒裝完，請照上面的提示處理後再來。'); return; }
+      if (p && p.state === 'done') { setInstallStep(3); var w = document.getElementById('app-wrap'); if (w) w.hidden = false; step(); return; }
+      if (p && p.state === 'error') return;
       setTimeout(poll, 3000);
     }).catch(function(){ setTimeout(poll, 4000); });
   }

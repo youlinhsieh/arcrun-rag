@@ -58,5 +58,9 @@
   "t/arcrun-558": {
     "tip": "9aa2622",
     "reason": "已被取代：325f0114、9aa26223 已 cherry-pick 併 Arcrun main（2feef1f6、39ee3c63；migrate-comments.mjs 含 MIGRATE_PACE_MS／native_new；inkstone/Arcrun#558 c1796817752643405 裁定併、c1796817900058297 已併；inkstone/arcrun-rag#307 c1796817994373140）"
+  },
+  "arcrun-hand/668-rebuild-artifacts": {
+    "tip": "cf965e1",
+    "reason": "已被取代：此分支只有 17cf57bb 時點的重編成品；17cf57bb 已在 Arcrun main，且 main 之後重編過 mcp（7abba0a4）與 cypher-executor（5cea10e），兩者都含 17cf57bb（inkstone/InkStoneCo#385 出 stage 前查證）"
   }
 }

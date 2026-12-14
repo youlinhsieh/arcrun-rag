@@ -81,12 +81,12 @@ func TestT210ProgressWiring(t *testing.T) {
 	}
 
 	// 同一輪裡湊齊四種狀態：ok.md 會成功（Done）、pending.md 只失敗這一輪
-	// （Pending，FailCount=1 < 8）、skip.doc 是不支援的格式（Unreadable，根本沒進
+	// （Pending，FailCount=1 < 8）、skip.xls 是不支援的格式（Unreadable，根本沒進
 	// manifest）、stuck.md 維持已放棄重試（Stuck，force 讓它再撞一次牆，FailCount 繼續
 	// 往上加但不影響「已達上限」這個判斷）。
 	write("ok.md", "# 原稿 ok 內容")
 	write("pending.md", "# 原稿 pending 內容")
-	write("skip.doc", "舊版 Word，還不支援")
+	write("skip.xls", "舊版 Excel，還不支援")
 
 	results, exit, _ := RunDirectOnce(cfg, false)
 	if exit == 0 {
@@ -115,7 +115,7 @@ func TestT210ProgressWiring(t *testing.T) {
 		t.Errorf("Stuck 應至少 1（stuck.md 已達 %d 次失敗上限），got %d", MaxFailBeforeSkip, p.Stuck)
 	}
 	if p.Unreadable != 1 {
-		t.Errorf("Unreadable 應為 1（skip.doc，G-6.2 白名單擋下、根本沒進 manifest），got %d", p.Unreadable)
+		t.Errorf("Unreadable 應為 1（skip.xls，G-6.2 白名單擋下、根本沒進 manifest），got %d", p.Unreadable)
 	}
 	if p.Total != 4 {
 		t.Errorf("Total 應為 4（ok+pending+stuck+skip），got %d（%+v）", p.Total, p)
@@ -143,7 +143,7 @@ func TestT210ProgressWiring(t *testing.T) {
 		}
 	}
 	if !foundUnsupported {
-		t.Errorf("skip.doc 應該被分類進「%s」，實際分組：%+v", FailUnsupportedFormat, st.FailureBreakdown.Groups)
+		t.Errorf("skip.xls 應該被分類進「%s」，實際分組：%+v", FailUnsupportedFormat, st.FailureBreakdown.Groups)
 	}
 
 	// ── 驗法③：斷網／閒置一輪後數字不歸零（現況快照，不是本輪計數）──

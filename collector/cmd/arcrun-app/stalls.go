@@ -372,12 +372,24 @@ func (a *App) ReportProblem(accIdx int, folder string) error {
 	if err != nil || accIdx < 0 || accIdx >= len(cfg.Accounts) {
 		return fmt.Errorf("讀不到設定")
 	}
-	acc := cfg.Accounts[accIdx]
-	host := shortHost(acc.CypherURL)
+	host := shortHost(cfg.Accounts[accIdx].CypherURL)
 	key := problemKey(host, folder)
 	if _, done := loadStallReports()[key]; done {
 		return nil
 	}
+	text, eventKey, n := buildProblemReport(cfg, accIdx, folder)
+	if err := a.submitFeedbackFor(text, true, host, eventKey); err != nil {
+		return err
+	}
+	_ = markStallReported(key, n)
+	return nil
+}
+
+// buildProblemReport：帳號（folder 空）或資料夾的「無解」回報內容——預覽與寄出共用同一份，
+// 給用戶看的就是寄出去的（#330）。回 文字、事件鍵、份數。
+func buildProblemReport(cfg *directConfig, accIdx int, folder string) (text, eventKey string, n int) {
+	acc := cfg.Accounts[accIdx]
+	host := shortHost(acc.CypherURL)
 	roots := acc.WatchFolders
 	if folder != "" {
 		roots = []string{folder}
@@ -390,16 +402,12 @@ func (a *App) ReportProblem(accIdx int, folder string) error {
 		}
 	}
 	sent := -1
-	if n := sentLastHour(cfg, acc); n != nil {
-		sent = *n
+	if c := sentLastHour(cfg, acc); c != nil {
+		sent = *c
 	}
 	out := activityOf(activityIn{P: p, Known: true, Alive: collectorAlive(), SentHour: sent})
 	names, raw := collector.StuckSamples(cfg.Manifest, acc.CypherURL, roots)
-	if err := a.submitFeedbackFor(problemReportText(accountName(acc), host, folder, p, out, names, raw), true, host, problemEventKey(host, folder, out.State, raw)); err != nil {
-		return err
-	}
-	_ = markStallReported(key, out.N)
-	return nil
+	return problemReportText(accountName(acc), host, folder, p, out, names, raw), problemEventKey(host, folder, out.State, raw), out.N
 }
 
 // ReportFileProblem：資料夾樹裡「這一份」出錯檔的回報鈕（c18700 第 9 項）。

@@ -1,16 +1,12 @@
-package collector
+package pdftext
 
 // inkstone/arcrun-rag#253 c20342：工具機規格表（PDF 有文字層）收進庫後，客服機器人只靠 MCP 讀卡／搜尋
 // 查不到任何一列。真樣本＝大前科技 Machine Feature PDF（23 頁）。客戶文件不進 repo（同 NRI 樣本），
 // 只在 leo 的 Mac 上有；找不到就跳過。雲端驗證紀錄見 inkstone/arcrun-rag#253 c20357。
 
 import (
-	"encoding/json"
-	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -228,7 +224,7 @@ func TestPDF真樣本_大前規格表每一列逐字進原文表格(t *testing.T
 	if err != nil {
 		t.Skip("無大前 CompactB-3020 樣本")
 	}
-	_, rep, err := ConvertToTextReport("CompactB-3020 Machine Features.pdf", data)
+	_, rep, err := Convert(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +274,7 @@ func TestPDF真樣本_有文字層的規格頁不再被當圖片頁讀兩遍(t *
 	if err != nil {
 		t.Skip("無大前 CompactB-3020 樣本")
 	}
-	_, rep, err := ConvertToTextReport("m.pdf", data)
+	_, rep, err := Convert(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,74 +291,6 @@ func TestPDF真樣本_有文字層的規格頁不再被當圖片頁讀兩遍(t *
 
 // 端到端：轉檔 → 假雲端萃取（回一張概念卡）→ 落地的文件卡要有逐字表格；讀圖只送真的圖片頁；
 // 品質檢查不能因為這一大段逐字文字把卡打成 quality:low。
-func TestExtractWithWorkersAI_規格表逐字進文件卡且讀圖只送圖片頁(t *testing.T) {
-	root := t.TempDir()
-	data, err := os.ReadFile(compactBFixture)
-	if err != nil {
-		t.Skip("無大前 CompactB-3020 樣本")
-	}
-	const rel = "CompactB-3020 Machine Features.pdf"
-	if err := os.WriteFile(filepath.Join(root, rel), data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	var readPages []int
-	url, closeFn := workersAIStub(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/read-image") {
-			var body struct {
-				Page int `json:"page"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			mu.Lock()
-			readPages = append(readPages, body.Page)
-			mu.Unlock()
-			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "output": "機器照片"})
-			return
-		}
-		out, _ := json.Marshal(map[string]any{
-			"gloss": "龍門五軸加工機規格", "summary": "CompactB-3020 的機台規格。", "points": []string{"行程 [[行程規格]]"},
-			"concepts": []map[string]any{{"name": "行程規格", "gloss": "三軸行程", "summary": "X/Y/Z 行程。", "points": []string{"X 軸行程"}}},
-		})
-		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "output": string(out)})
-	})
-	defer closeFn()
-
-	cards, err := extractWithWorkersAI(url, "k", root, rel, testOrigin(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hub, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(cards[0])))
-	if err != nil {
-		t.Fatal(err)
-	}
-	card := string(hub)
-	for _, want := range []string{"## 原文表格", "第 3 列｜X-axis｜mm｜2,000", "Spindle speed｜rpm｜24,000", "### PDF 第 3 頁的表格"} {
-		if !strings.Contains(card, want) {
-			t.Errorf("文件卡缺 %q", want)
-		}
-	}
-	if i, j, k := strings.Index(card, "## 重點"), strings.Index(card, "## 原文表格"), strings.Index(card, "## 關聯"); !(i < j && j < k) {
-		t.Errorf("原文表格段應在重點之後、關聯之前")
-	}
-	// 品質檢查：用同一份轉檔文字當原稿，逐字表格不能讓卡變 quality:low
-	src, _, _ := ConvertToTextReport(rel, data)
-	if lr := LintCard(card, LintOptions{Source: src}); len(lr.SoftMessages()) > 0 || len(lr.HardMessages()) > 0 {
-		t.Errorf("逐字表格不該觸發品質警告：硬=%v 軟=%v", lr.HardMessages(), lr.SoftMessages())
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(readPages) == 0 {
-		t.Errorf("真的圖頁還是要送讀圖，實得 %v", readPages)
-	}
-	for _, p := range readPages {
-		if p == 3 || p == 4 {
-			t.Errorf("1.2 規格表所在的第 3、4 頁不該送讀圖，實得 %v", readPages)
-		}
-	}
-}
-
-// inkstone/arcrun-rag#279：型錄排版下，字元間隙被拉寬或數字字型窄，舊邏輯把空白補進字中間。
-
 // gl 與 glyphs 相同，但可指定字距（gap）與逐字寬度規則。
 func glTracked(text string, x, y, sz, gap float64, widthOf func(r rune) float64) []pdfTextRect {
 	var out []pdfTextRect

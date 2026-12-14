@@ -58,6 +58,7 @@ var extractors = map[string]extractor{
 	// docx／csv／xlsx／pptx 的抽取＋正規化是 officetext 套件的「唯一一份」實作
 	// （inkstone/Arcrun#656：雲端 WASM 零件 office_text 編的是同一份原始碼，兩邊轉出逐字相同）。
 	".docx": extractDocx,
+	".doc":  extractDoc, // 舊版 Word（OLE2）；officetext/doc.go，純 Go（inkstone/arcrun-rag#449）
 	".csv":  extractCSV,
 	".xlsx": extractXLSX,
 	".pdf":  extractPDF, // PDFium-via-wazero（+10.43MB；用戶不必裝任何東西，見 convert_pdf.go）

@@ -1,4 +1,4 @@
-// convert_pdf_list.go — PDF 文字層裡的條列段落（標準配備、選配、隨機文件……）逐字存進文件卡
+// pdftext/list.go — PDF 文字層裡的條列段落（標準配備、選配、隨機文件……）逐字存進文件卡
 // （inkstone/arcrun-rag#277，母票 #269）。
 //
 // 為什麼要有這一層：#253 只替「表格」開了零 LLM 的原文路。型錄裡的「1.4.1 Standard Configuration」
@@ -10,8 +10,8 @@
 //	標題行（「1.4.1 Title」「3 Title」「Title:」）＋ 連續 ≥3 行短行（每行一項），遇到下一個標題或長句（散文）就收。
 //
 // 不做的事（誠實列出）：跨頁延續的條列（下一頁開頭沒有標題的項目不收）、巢狀縮排的層級、
-// 版面是表格的頁（那是 convert_pdf_table.go 的事，這裡偵測到「多數行是表格儲存格」就讓出）。
-package collector
+// 版面是表格的頁（那是 pdftext/table.go 的事，這裡偵測到「多數行是表格儲存格」就讓出）。
+package pdftext
 
 import (
 	"fmt"
@@ -122,7 +122,7 @@ func detectTextLists(page int, text string, skip map[string]bool, tables []PDFTe
 }
 
 // scanPageLists＝detectTextLists 的本體，多回「這頁清理後的每一行」與「哪幾行已被收進條列」，
-// 給一般段落（convert_pdf_para.go）用：條列、表格沒收的字，就是段落要收的字。
+// 給一般段落（pdftext/para.go）用：條列、表格沒收的字，就是段落要收的字。
 // lines 裡的空字串＝原稿的空行（段落分隔）；頁首頁尾與頁碼行不進 lines。
 func scanPageLists(page int, text string, skip map[string]bool, tables []PDFTextTable) (out []PDFTextList, lines []string, consumed []bool) {
 	cells := tableCellSet(tables)

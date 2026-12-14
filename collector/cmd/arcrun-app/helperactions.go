@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	goruntime "runtime"
 	"strings"
+	"time"
 
 	collector "arcrun-rag/collector"
 
@@ -152,6 +153,62 @@ func (a *App) confirmStall(fingerprint string) error {
 		return a.ReportStall(fingerprint)
 	}
 	return a.DeclineStall(fingerprint)
+}
+
+// confirmErrors：Portal 問題卡的「同意通報」（動作 report-errors，#446）。
+// leo 12-13：「出錯回報會打開資料夾，打開資料夾怎麼回報？那一大堆錯誤訊息應該收集在一個地方」——
+// 這個原生框就是那一個地方：把這個知識庫現在全部出錯的原因收在一處給看，同意就一次寄出。
+//   - 有小幫手修不了的停工組：列出全部組別，同意＝每一組走既有的 StallPreview→ReportStall（同一個事件鍵，不開重複的票）
+//   - 沒有停工組：列這個知識庫的出錯摘要，同意＝既有的 ReportProblem
+//   - 已經回報過：不再問、不再寄
+func (a *App) confirmErrors(accIdx int) error {
+	cfg, err := loadCfg()
+	if err != nil || accIdx < 0 || accIdx >= len(cfg.Accounts) {
+		return fmt.Errorf("讀不到設定")
+	}
+	host := shortHost(cfg.Accounts[accIdx].CypherURL)
+	if scopeReported(loadStallReports(), helpStore(), host, "", time.Now()) {
+		return nil
+	}
+	if a.ctx == nil {
+		return fmt.Errorf("視窗還沒準備好")
+	}
+	groups := askedStallsForHost(cfg, host)
+	var shown string
+	if len(groups) == 0 {
+		shown, _, _ = buildProblemReport(cfg, accIdx, "")
+	} else {
+		var parts []string
+		for _, g := range groups {
+			if _, err := a.StallPreview(g.Fingerprint); err != nil { // 登記「看過了」，ReportStall 才寄得出去
+				return err
+			}
+			parts = append(parts, stallReportText(g))
+		}
+		shown = strings.Join(parts, "\n\n———\n\n") + "\n\n" + stallDiagSummary(groups[0].AccountName, a.buildDiagnosticsPayloadFor(host))
+	}
+	a.ShowWindow()
+	ok, err := a.askYesNo("通報這個問題", "會寄出下面這些內容：\n\n"+shown, "通報", "不通報")
+	if err != nil {
+		return err
+	}
+	if len(groups) == 0 {
+		if !ok {
+			return nil
+		}
+		return a.ReportProblem(accIdx, "")
+	}
+	var first error
+	for _, g := range groups {
+		if ok {
+			if err := a.ReportStall(g.Fingerprint); err != nil && first == nil {
+				first = err
+			}
+		} else if err := a.DeclineStall(g.Fingerprint); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // ── #430：舊原生面板有、改成 Portal 後少掉的動作（背後都是舊畫面呼叫的同一支方法）──
