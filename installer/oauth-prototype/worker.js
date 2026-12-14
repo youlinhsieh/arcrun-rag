@@ -300,8 +300,8 @@ const STALL_MS = 300000; // 5 分鐘
 // 對 @<commit> 則**永久不變、永不供舊**。⇒ 推 bundle 的收尾步驟＝
 //   ① cd bundles repo && git rev-parse HEAD ② 換掉下面這行 ③ 部署本 worker（見 install-flow-map §3.5）
 // **漏做 ②③ ＝ 用戶永遠拿舊版**，比 @main 更明確地壞 ⇒ 好處是「壞法可預測、驗一次就知道」。
-const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@bf0c89d226e94e71b90cb94ac1a90ede1eeab7cc';
-const BUNDLE_BUILT = '2026-12-13'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
+const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@609a5921915e83c0ddbed37414feeaf3654806f4';
+const BUNDLE_BUILT = '2026-12-14'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
 function bundleBase(env) {
   return (env && env.BUNDLE_BASE ? String(env.BUNDLE_BASE) : DEFAULT_BUNDLE_BASE).replace(/\/+$/, '');
 }
@@ -2722,6 +2722,56 @@ function selfBindingNames(entry) {
   return [...new Set(rows.filter((n) => typeof n === 'string' && /^[A-Z][A-Z0-9_]*$/.test(n)))];
 }
 
+/**
+ * inkstone/Arcrun#670 第二輪：manifest `requires.durable_objects`（KBDB 寫入緩衝 WRITE_BUFFER）＋ `requires.do_migrations`。
+ * 只收 binding 名 `^[A-Z][A-Z0-9_]*$`、類別名 `^[A-Za-z_][A-Za-z0-9_]*$`；其餘（舊 manifest 沒這欄、被亂填）一律當沒有。
+ */
+function durableObjectSpecs(entry) {
+  const rows = entry && entry.requires && entry.requires.durable_objects;
+  if (!Array.isArray(rows)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const r of rows) {
+    if (!r || typeof r.binding !== 'string' || typeof r.class_name !== 'string') continue;
+    if (!/^[A-Z][A-Z0-9_]*$/.test(r.binding) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(r.class_name)) continue;
+    if (seen.has(r.binding)) continue;
+    seen.add(r.binding);
+    out.push({ binding: r.binding, class_name: r.class_name });
+  }
+  return out;
+}
+
+/**
+ * 決定這次上傳要帶哪些 Durable Object binding、要不要帶 migration。純函式。
+ *   PUT /scripts 的 bindings 是「整份取代」：線上已經有的 DO binding 不重列就會被拿掉（資料跟著斷線），所以
+ *   - 線上已有同名 binding ⇒ 原樣再列一次，**不帶 migration**（已經建過了）
+ *   - 線上沒有 ⇒ 補 binding ＋ migration（`new_sqlite_classes`：免費方案只能建 SQLite 型）
+ *   - manifest 要新增卻沒有 do_migrations ⇒ 不新增（沒有 migration 一上傳必被 CF 拒收），回 note 講明
+ * `liveBindings`＝這顆 worker 線上的 bindings 陣列（讀不到請傳 null ⇒ 不知道線上有什麼，一律不動 DO，回 note）。
+ * 回 { bindings[], migrations|null, added[], note|null }。
+ */
+function planDurableObjects(entry, liveBindings) {
+  const specs = durableObjectSpecs(entry);
+  if (!specs.length) return { bindings: [], migrations: null, added: [], note: null };
+  if (!Array.isArray(liveBindings)) {
+    return { bindings: [], migrations: null, added: [], note: '讀不到這顆現在綁著什麼，沒動 Durable Object（寫入緩衝這次沒裝，行為與舊版相同）' };
+  }
+  const live = new Set(liveBindings.filter((b) => b && b.type === 'durable_object_namespace').map((b) => b.name));
+  const bindings = [];
+  const added = [];
+  for (const sp of specs) {
+    bindings.push({ type: 'durable_object_namespace', name: sp.binding, class_name: sp.class_name });
+    if (!live.has(sp.binding)) added.push(sp.binding);
+  }
+  if (!added.length) return { bindings, migrations: null, added, note: null };
+  const mg = entry.requires && entry.requires.do_migrations;
+  const classes = mg && Array.isArray(mg.new_sqlite_classes) ? mg.new_sqlite_classes.filter((c) => typeof c === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(c)) : [];
+  if (!mg || typeof mg.tag !== 'string' || !mg.tag || !classes.length) {
+    return { bindings: bindings.filter((b) => live.has(b.name)), migrations: null, added: [], note: 'manifest 要 Durable Object 卻沒給 migration，沒新增（寫入緩衝這次沒裝）' };
+  }
+  return { bindings, migrations: { new_tag: mg.tag, new_sqlite_classes: classes }, added, note: null };
+}
+
 /** 白名單（必要依賴）＋ manifest 宣告（選配依賴）合起來的 spec；兩邊都沒有＝null。 */
 function serviceSpecFor(entryName, extraSpec) {
   const base = SERVICE_BINDINGS[entryName] || null;
@@ -4023,6 +4073,26 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
     if (carried.length) carriedVars = carried;
   }
 
+  // inkstone/Arcrun#670 第二輪：Durable Object（KBDB 寫入緩衝）。線上已有 ⇒ 原樣續綁；沒有 ⇒ 連同 migration 一起送上。
+  // 讀不到線上現況（非 404）不擋安裝：這次不動 DO，照實回報 durableObjectNote。
+  let doPlan = { bindings: [], migrations: null, added: [], note: null };
+  if (durableObjectSpecs(entry).length) {
+    let liveBs = null;
+    try {
+      const live = await cfFetch(token, `/accounts/${accountId}/workers/scripts/${encodeURIComponent(entry.name)}/settings`);
+      liveBs = (live && live.bindings) || [];
+    } catch (e) {
+      if (e instanceof InstallError && e.status === 404) liveBs = []; // 還沒裝：沒有任何 binding
+    }
+    doPlan = planDurableObjects(entry, liveBs);
+    // 備好未啟用版本（versions 上傳）不接受 migration：已存在的 binding 續綁，要新增的留給直接部署那一輪
+    if (inject.versionOnly && doPlan.migrations) {
+      doPlan = { ...doPlan, bindings: doPlan.bindings.filter((b) => !doPlan.added.includes(b.name)), migrations: null, added: [], note: '背景備版不能建 Durable Object，留給直接部署' };
+    }
+    bindings.push(...doPlan.bindings);
+  }
+  let durableObjectSkipped = false;
+
   // 3. multipart PUT /scripts
   const placementD1 = resolvedFor('d1', (entry.requires?.d1?.[0]?.binding) || 'DB') || resources.d1Id;
   const placementRegion = PLACEMENT_WORKERS.has(entry.name)
@@ -4030,6 +4100,7 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
     : null;
   // 引擎每一版都會被重部、KBDB 不一定——開關放在「任一顆名單上的 worker 部署時」才不會因為 KBDB 沒動而永遠到不了舊實例（冪等：已是 auto 只多一次讀）
   if (PLACEMENT_WORKERS.has(entry.name)) await ensureD1ReadReplication(token, accountId, placementD1);
+  let dropDo = false; // 帳號裝不上 Durable Object 時退一步：不帶 DO 再送一次
   const buildForm = (bs) => {
     const metadata = {
       main_module: entry.main_module,
@@ -4042,6 +4113,7 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
       compatibility_flags: entry.compat_flags || [],
       bindings: bs,
       ...(placementRegion ? { placement: { region: placementRegion } } : {}),
+      ...(doPlan.migrations && !dropDo ? { migrations: doPlan.migrations } : {}),
     };
     const form = new FormData();
     form.append('metadata', new File([JSON.stringify(metadata)], 'metadata.json', { type: 'application/json' }));
@@ -4067,18 +4139,39 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
     }
     const versionId = up && (up.id || (up.result && up.result.id)) || null;
     if (!versionId) throw new InstallError(`${entry.name} 的新版上傳了，但沒拿到版本編號`, { detail: 'versions upload returned no id' });
-    return { name: entry.name, versionId, usedFallback, routeWarning: null, carriedVars, artifactsBindingSkipped,
+    return { name: entry.name, versionId, usedFallback, routeWarning: null, carriedVars, artifactsBindingSkipped, durableObjectSkipped, durableObjectNote: doPlan.note,
       artifactsNamespace: artifactsPick ? artifactsPick.namespace : null,
       artifactsWarning: artifactsPick ? (artifactsPick.warning || null) : null };
   }
 
+  const putScript = (bs) => cfFetch(token, `/accounts/${accountId}/workers/scripts/${entry.name}`, { method: 'PUT', body: buildForm(bs) });
+  // 這次新增的 DO binding（線上原本沒有的）；退一步時只拿掉它們，線上已有的 DO binding 一定要續列，否則整份取代會把它拿掉。
+  const newDoNames = new Set(doPlan.added);
+  const withoutNewDo = (bs) => bs.filter((b) => !(b.type === 'durable_object_namespace' && newDoNames.has(b.name)));
+  let putErr = null;
   try {
-    await cfFetch(token, `/accounts/${accountId}/workers/scripts/${entry.name}`, { method: 'PUT', body: buildForm(bindings) });
+    await putScript(bindings);
   } catch (e) {
-    if (!artifactsReq) throw e;
-    // 只為「帶了 Artifacts binding 才失敗」退一步：不帶它再送一次；再失敗就是別的原因，照實丟。
-    await cfFetch(token, `/accounts/${accountId}/workers/scripts/${entry.name}`, { method: 'PUT', body: buildForm(bindings.filter((b) => b.type !== 'artifacts')) });
-    artifactsBindingSkipped = true;
+    if (!artifactsReq && !newDoNames.size) throw e;
+    putErr = e;
+  }
+  if (putErr) {
+    // 只為「帶了 Artifacts／新 Durable Object 才失敗」退一步：先拿掉新 DO（裝不上時明講、不擋整個更新），再拿掉 Artifacts；
+    // 還失敗就是別的原因，照實丟。
+    let bs = bindings;
+    if (newDoNames.size) {
+      dropDo = true;
+      bs = withoutNewDo(bs);
+      try { await putScript(bs); putErr = null; durableObjectSkipped = true; } catch (e) { putErr = e; }
+    }
+    if (putErr && artifactsReq) {
+      bs = bs.filter((b) => b.type !== 'artifacts');
+      await putScript(bs);
+      artifactsBindingSkipped = true;
+      if (newDoNames.size) durableObjectSkipped = true;
+    } else if (putErr) {
+      throw putErr;
+    }
   }
 
   // 4. 開 workers.dev 子域（cypher 靠 URL 找零件，component worker 也要對外可達）
@@ -4097,7 +4190,9 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
       + ((e && e.status) ? `（HTTP ${e.status}${e.code == null ? '' : ' code=' + e.code}）` : '');
   }
 
-  return { name: entry.name, url: 'https://' + entry.name + '.' + inject.subdomain + '.workers.dev', usedFallback, routeWarning, carriedVars, artifactsBindingSkipped,
+  return { name: entry.name, url: 'https://' + entry.name + '.' + inject.subdomain + '.workers.dev', usedFallback, routeWarning, carriedVars, artifactsBindingSkipped, durableObjectSkipped,
+    durableObjectNote: durableObjectSkipped ? '這個帳號裝不上 Durable Object，KBDB 寫入緩衝沒啟用（忙時仍回 503），其餘更新照常完成' : doPlan.note,
+    durableObjectAdded: durableObjectSkipped ? [] : doPlan.added,
     artifactsNamespace: artifactsPick ? artifactsPick.namespace : null,
     artifactsWarning: artifactsPick ? (artifactsPick.warning || null) : null };
 }
@@ -4348,7 +4443,7 @@ async function seedSkillsTo(cypherBase, ns, kbdbToken) {
 // 具名匯出僅供離線測試用（CF Worker runtime 只認 default.fetch，多這幾個無副作用）。
 export {
   installPage, INSTALL_SCRIPT,
-  selfBindingNames, fetchBundleManifest, deployBundledWorker, pickArtifactsNamespace, extraArtifactsNsBindings, placementRegionForD1, ensureD1ReadReplication, bundleBase, landingBase, mailRelayBase,
+  selfBindingNames, durableObjectSpecs, planDurableObjects, fetchBundleManifest, deployBundledWorker, pickArtifactsNamespace, extraArtifactsNsBindings, placementRegionForD1, ensureD1ReadReplication, bundleBase, landingBase, mailRelayBase,
   slugFromEmail, verifyInviteCode, MIGRATION_SQL,
   // arcrun-rag#215 c11101：分批容錯的邏輯抽成獨立函式，測試直接注入假 runSql
   // 證明「重跑只打幾次 HTTP」，不必繞整個 runInstall／真 Cloudflare。

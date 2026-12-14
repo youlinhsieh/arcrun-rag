@@ -27,6 +27,8 @@ import worker, {
   SERVICE_BINDINGS,
   reorderForServiceBindings,
   selfBindingNames,
+  durableObjectSpecs,
+  planDurableObjects,
   // inkstone/arcrun-rag#212：cron trigger（script API 不吃 wrangler.toml 的 [triggers]）
   CRON_TRIGGERS,
   cronsForEntry,
@@ -6376,4 +6378,115 @@ test('#408 前段吃掉 19 秒（再開工一顆最壞情況會越過 30 秒硬�
   assert.equal(calls.filter(isScriptDeployPut).length, 0);
   assert.equal(progress.result.pauseReason, 'time_no_headroom');
   assert.ok(progress.result.pausedAt, '要記停在哪一顆');
+});
+
+// ── inkstone/Arcrun#670 第二輪：安裝器照 manifest 帶 Durable Object binding 與 migration ──
+const doEntry = {
+  ...baseEntry,
+  requires: {
+    ...baseEntry.requires,
+    durable_objects: [{ binding: 'WRITE_BUFFER', class_name: 'WriteBuffer' }],
+    do_migrations: { tag: 'v1-write-buffer', new_sqlite_classes: ['WriteBuffer'] },
+  },
+};
+
+/** liveBindings：settings 回的現況（undefined＝404 沒裝；'err'＝500）；rejectDo：帶新 DO 的 PUT 一律被拒 */
+function installDoFetch({ liveBindings, rejectDo = false } = {}) {
+  const puts = [];
+  installFetch(async (url, init) => {
+    const method = (init.method || 'GET').toUpperCase();
+    if (method === 'GET' && /\/workers\/scripts\/[^/]+\/settings$/.test(url)) {
+      if (liveBindings === undefined) return new Response(JSON.stringify({ success: false, errors: [{ code: 10007, message: 'not found' }] }), { status: 404, headers: { 'content-type': 'application/json' } });
+      if (liveBindings === 'err') return new Response('boom', { status: 500 });
+      return cfOk({ bindings: liveBindings });
+    }
+    if (method === 'PUT' && /\/workers\/scripts\/[^/]+$/.test(url)) {
+      const meta = JSON.parse(await init.body.get('metadata').text());
+      puts.push(meta);
+      if (rejectDo && meta.migrations) return new Response(JSON.stringify({ success: false, errors: [{ code: 10073, message: 'durable objects unavailable' }] }), { status: 400, headers: { 'content-type': 'application/json' } });
+      return cfOk({});
+    }
+    if (method === 'POST' && url.endsWith('/subdomain')) return cfOk({});
+    if (url.startsWith(BASE)) return new Response('export default {}', { status: 200 });
+    throw new Error('未預期的 URL：' + url);
+  });
+  return puts;
+}
+const doBindingsOf = (m) => m.bindings.filter((b) => b.type === 'durable_object_namespace');
+
+test('#670 DO：全新安裝（線上沒這顆）⇒ 帶 WRITE_BUFFER binding ＋ SQLite 型 migration', async () => {
+  const puts = installDoFetch({ liveBindings: undefined });
+  try {
+    const r = await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', doEntry, baseResources, baseInject);
+    assert.equal(puts.length, 1);
+    assert.deepEqual(doBindingsOf(puts[0]), [{ type: 'durable_object_namespace', name: 'WRITE_BUFFER', class_name: 'WriteBuffer' }]);
+    assert.deepEqual(puts[0].migrations, { new_tag: 'v1-write-buffer', new_sqlite_classes: ['WriteBuffer'] });
+    assert.deepEqual(r.durableObjectAdded, ['WRITE_BUFFER']);
+    assert.equal(r.durableObjectSkipped, false);
+  } finally { restoreFetch(); }
+});
+
+test('#670 DO：舊實例更新（線上有 worker 但沒有 DO）⇒ 補 binding ＋ migration', async () => {
+  const puts = installDoFetch({ liveBindings: [{ type: 'plain_text', name: 'X', text: '1' }] });
+  try {
+    await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', doEntry, baseResources, baseInject);
+    assert.equal(doBindingsOf(puts[0]).length, 1);
+    assert.ok(puts[0].migrations);
+  } finally { restoreFetch(); }
+});
+
+test('#670 DO：線上已有同名 DO ⇒ 續綁、不再送 migration（整份取代不可把它拿掉）', async () => {
+  const puts = installDoFetch({ liveBindings: [{ type: 'durable_object_namespace', name: 'WRITE_BUFFER', class_name: 'WriteBuffer', namespace_id: 'ns-1' }] });
+  try {
+    const r = await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', doEntry, baseResources, baseInject);
+    assert.equal(doBindingsOf(puts[0]).length, 1);
+    assert.equal(puts[0].migrations, undefined);
+    assert.deepEqual(r.durableObjectAdded, []);
+  } finally { restoreFetch(); }
+});
+
+test('#670 DO：帳號裝不上 ⇒ 退一步不帶 DO 再送、更新照樣完成、明講沒啟用', async () => {
+  const puts = installDoFetch({ liveBindings: [], rejectDo: true });
+  try {
+    const r = await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', doEntry, baseResources, baseInject);
+    assert.equal(puts.length, 2);
+    assert.equal(doBindingsOf(puts[1]).length, 0);
+    assert.equal(puts[1].migrations, undefined);
+    assert.equal(r.durableObjectSkipped, true);
+    assert.match(r.durableObjectNote, /Durable Object/);
+  } finally { restoreFetch(); }
+});
+
+test('#670 DO：讀不到線上現況（500）⇒ 這次不動 DO、不擋更新', async () => {
+  const puts = installDoFetch({ liveBindings: 'err' });
+  try {
+    const r = await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', doEntry, baseResources, baseInject);
+    assert.equal(puts.length, 1);
+    assert.equal(doBindingsOf(puts[0]).length, 0);
+    assert.equal(puts[0].migrations, undefined);
+    assert.ok(r.durableObjectNote);
+  } finally { restoreFetch(); }
+});
+
+test('#670 DO：manifest 沒有 durable_objects ⇒ 完全不讀 settings、不帶 DO（舊行為不變）', async () => {
+  const { captured } = installBundleFetch(); // 任何未預期 URL（含 settings GET）都會丟
+  try {
+    await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', baseEntry, baseResources, baseInject);
+    assert.equal(doBindingsOf(captured()).length, 0);
+    assert.equal(captured().migrations, undefined);
+  } finally { restoreFetch(); }
+});
+
+test('#670 DO：planDurableObjects／durableObjectSpecs 純函式邊界', () => {
+  assert.deepEqual(durableObjectSpecs({ requires: { durable_objects: [{ binding: 'A_B', class_name: 'X' }, { binding: 'A_B', class_name: 'Y' }, { binding: 'bad-name', class_name: 'X' }, { binding: 'OK', class_name: '1bad' }, null] } }), [{ binding: 'A_B', class_name: 'X' }]);
+  assert.deepEqual(durableObjectSpecs({ requires: {} }), []);
+  assert.deepEqual(durableObjectSpecs(null), []);
+  // 要新增卻沒有 migration ⇒ 不新增（CF 必拒），但線上已有的照列
+  const noMg = { requires: { durable_objects: [{ binding: 'A', class_name: 'X' }, { binding: 'B', class_name: 'Y' }] } };
+  const p = planDurableObjects(noMg, [{ type: 'durable_object_namespace', name: 'A' }]);
+  assert.deepEqual(p.bindings.map((b) => b.name), ['A']);
+  assert.equal(p.migrations, null);
+  assert.ok(p.note);
+  // 線上讀不到（null）⇒ 不動
+  assert.deepEqual(planDurableObjects(doEntry, null).bindings, []);
 });
