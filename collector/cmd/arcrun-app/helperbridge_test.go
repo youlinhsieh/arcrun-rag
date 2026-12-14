@@ -44,6 +44,9 @@ type fakeHost struct {
 	logins      []string
 	// #435
 	pauses, resumes int
+	diagPath        string
+	diagErr         error
+	diagN           int
 }
 
 func newFakeHost() *fakeHost { return &fakeHost{done: make(chan struct{}, 8)} }
@@ -98,6 +101,12 @@ func (f *fakeHost) confirmStall(fp string) error {
 }
 func (f *fakeHost) pauseSync() error  { f.mu.Lock(); f.pauses++; f.mu.Unlock(); return nil }
 func (f *fakeHost) resumeSync() error { f.mu.Lock(); f.resumes++; f.mu.Unlock(); return nil }
+func (f *fakeHost) exportDiagnostics() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.diagN++
+	return f.diagPath, f.diagErr
+}
 func (f *fakeHost) refreshUsage(i int) { f.mu.Lock(); f.usageAsked = append(f.usageAsked, i); f.mu.Unlock() }
 func (f *fakeHost) confirmRemoveAccount(i int) (bool, error) {
 	f.mu.Lock()

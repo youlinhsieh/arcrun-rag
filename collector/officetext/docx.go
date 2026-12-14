@@ -8,7 +8,7 @@
 //
 // 對比 PDF 為何非要引擎不可：PDF 是**印刷格式**，記的是「這個字畫在第 3 頁座標 (120,400)」，
 // 要把散落字元還原成通順文字＝需要整顆排版還原引擎。兩者不是同一個難度等級。
-package collector
+package officetext
 
 import (
 	"archive/zip"

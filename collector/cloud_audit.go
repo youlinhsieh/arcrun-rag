@@ -178,6 +178,12 @@ func fetchCardBlocks(cfg *DirectConfig, base, library, relPath string, offset in
 	if strings.TrimSpace(library) != "" {
 		q.Set("library", library)
 	}
+	return fetchBlocksQuery(cfg, base, q)
+}
+
+// fetchBlocksQuery＝fetchCardBlocks 的後半：用現成的查詢條件打 /kbdb/entries，回 entries 與 total。
+// 抽出來給「按頁名查」的卡片對帳（cardreconcile.go）共用，兩條路同一套等待閘與「total 缺席＝不知道」的紅線。
+func fetchBlocksQuery(cfg *DirectConfig, base string, q url.Values) (entries []kbdbEntryStatus, total int, err error) {
 	// #153：對帳一輪可能連打 cloudAuditBatch（20）發。「一發卡住」的代價在這裡
 	// 會被乘上批次大小 ⇒ 20 秒的 client 逾時最壞就是 400 秒，而這期間畫面一個字
 	// 都不會說。掛上等待閘：等到超時就記帳，同一個帳號連續等不到就整輪不再問。

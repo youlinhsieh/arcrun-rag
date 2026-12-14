@@ -42,7 +42,7 @@ func passageFixture(t *testing.T) (root string, srvHits *[]map[string]any, cfg *
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"success":true}`))
 	}))
-	cfg = &DirectConfig{CypherURL: srv.URL, APIKey: "k", Namespace: "ns", CardIngestWF: "rag_ingest_card", MachineLabel: "測試機", CloudVersion: "1.4.216"}
+	cfg = &DirectConfig{CypherURL: srv.URL, APIKey: "k", Namespace: "ns", CardIngestWF: "rag_ingest_card", MachineLabel: "測試機", CloudVersion: printedPageFixRelease}
 	m = &Manifest{Root: root, Entries: map[string]*ManifestEntry{
 		"手冊/LinmaxB.pdf": {ContentHash: "h", IngestedHash: "h"},
 		"手冊/Notes.md":    {ContentHash: "n", IngestedHash: "n"},
@@ -106,7 +106,7 @@ func TestRepushCardPassages_WaitsForNewCloudAndSkipsUnsent(t *testing.T) {
 	if m.Entries["手冊/LinmaxB.pdf"].PassageRev != 0 {
 		t.Fatal("舊雲端不該蓋章")
 	}
-	cfg.CloudVersion = "1.4.216"
+	cfg.CloudVersion = printedPageFixRelease
 	m.Entries["手冊/LinmaxB.pdf"].IngestedHash = "" // 沒送過雲端的檔：之後收卡時自然有段落
 	if res := repushCardPassages(cfg, root, m, false, time.Now()); res != nil && res.Repushed != 0 {
 		t.Fatalf("沒送過的檔不該補送：%+v", res)
@@ -119,6 +119,36 @@ func TestRepushCardPassages_WaitsForNewCloudAndSkipsUnsent(t *testing.T) {
 func TestCloudHasCardPassages(t *testing.T) {
 	for v, want := range map[string]bool{"": false, "1.4.215": false, "1.4.216": true, "1.4.216+abc": true, "1.5.0": true, "2026-11-16": false} {
 		if got := cloudHasCardPassages(v); got != want {
+			t.Fatalf("%q => %v，應為 %v", v, got, want)
+		}
+	}
+}
+
+// #442：世代 1 補送過的檔，在認得印刷頁標題的雲端上要再補一次；舊雲端不補也不蓋章（否則升級後永遠不再補）。
+func TestRepushCardPassages_世代1補過的檔_等雲端認得印刷頁標題才再補(t *testing.T) {
+	root, hits, cfg, m, _, done := passageFixture(t)
+	defer done()
+	m.Entries["手冊/LinmaxB.pdf"].PassageRev = 1
+	cfg.CloudVersion = "1.4.216" // 有段落功能、但還不認得印刷頁標題
+	if res := repushCardPassages(cfg, root, m, false, time.Now()); res != nil || len(*hits) != 0 {
+		t.Fatalf("舊切法的雲端不該補送：%+v", res)
+	}
+	if m.Entries["手冊/LinmaxB.pdf"].PassageRev != 1 {
+		t.Fatal("舊切法的雲端不該蓋世代 2 的章")
+	}
+	cfg.CloudVersion = printedPageFixRelease
+	res := repushCardPassages(cfg, root, m, false, time.Now())
+	if res == nil || res.Repushed != 1 || len(*hits) != 1 {
+		t.Fatalf("新雲端要把世代 1 的檔再補一次：%+v hits=%d", res, len(*hits))
+	}
+	if m.Entries["手冊/LinmaxB.pdf"].PassageRev != passageRevision {
+		t.Fatal("補完要蓋到最新世代")
+	}
+}
+
+func TestCloudHasPassagePageFix(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "1.4.216": false, "1.4.435": false, printedPageFixRelease: true, printedPageFixRelease + "+abc": true, "1.5.0": true, "2026-12-13": false} {
+		if got := cloudHasPassagePageFix(v); got != want {
 			t.Fatalf("%q => %v，應為 %v", v, got, want)
 		}
 	}

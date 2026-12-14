@@ -89,7 +89,7 @@ func TestDirect_ExtractResumable_額度用完那輪上雲但不蓋章不記失�
 		WatchFolders: []string{root},
 		Manifest:     manifestPath,
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 	}
 
@@ -176,7 +176,7 @@ func TestDirect_ExtractResumable_暫時性錯誤後下一輪接著讀到完成(t
 		WatchFolders: []string{root},
 		Manifest:     manifestPath,
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 	}
 

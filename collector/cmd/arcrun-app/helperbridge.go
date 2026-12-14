@@ -67,6 +67,8 @@ type bridgeHost interface {
 	// #435：設計稿上傳面板的「暫停／繼續」
 	pauseSync() error
 	resumeSync() error
+	// #430：求救頁「匯出診斷檔」標題（小幫手視窗裡才可按）→ 系統存檔框；回傳存檔路徑，取消回空字串
+	exportDiagnostics() (string, error)
 }
 
 type incoming struct {
@@ -313,6 +315,16 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 			if done {
 				h.send(buildHelperStatus(h.status()))
 			}
+		}()
+	case "export-diagnostics":
+		go func() {
+			p, err := h.exportDiagnostics()
+			switch {
+			case err != nil:
+				sendResult(h, m.Action, false, errLine(err, "小幫手沒匯出"))
+			case p != "":
+				sendResult(h, m.Action, true, "已存到 "+p)
+			} // 取消存檔框＝什麼都不說
 		}()
 	case "connect-login":
 		if strings.TrimSpace(m.URL) == "" || strings.TrimSpace(m.Email) == "" || m.Password == "" {

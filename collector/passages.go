@@ -40,8 +40,8 @@ const (
 
 // 路由值（config.narrative_route）。
 const (
-	narrativeRoutePassages = "passages" // 新檔的敘述類先切段進向量層
-	narrativeRouteCards    = "cards"    // 與改版前一致：一律萃卡
+	narrativeRoutePassages = "passages" // 新檔的敘述類先切段進向量層（預設；空值也是它）
+	narrativeRouteCards    = "cards"    // 與改版前一致：一律萃卡（要明寫才會關掉新路）
 )
 
 // passageChunkerRev＝切段規則的世代。改切法時加一，metadata 會記，之後可以只重切舊世代的。
@@ -149,7 +149,8 @@ func isCriticalFolder(critical []string, absRoot, relPath string) bool {
 // passageRouteFor 決定一份檔這一輪走哪條路。回 (true, "") ＝ 新路；(false, 原因) ＝ 照舊萃卡。
 //
 // 條件缺一不可（任何一個不成立就是舊路，一張卡都不會少）：
-//  1. config.narrative_route == "passages"（預設不開：先和大前驗收並行，不改他們眼前的行為）
+//  1. config.narrative_route 不是 "cards"（12-13 起預設開，套所有帳號；要退回舊行為才明寫 "cards"。
+//     之前預設關，結果 leo 的小幫手從沒走過新路——inkstone/arcrun-rag#296 重開）
 //  2. 沒被宣告為關鍵資料夾
 //  3. 副檔名不是表格
 //  4. 這份檔**不是已經走卡片路送上去過的**——「現有已萃的卡完全不動；新機制只用在新丟進來的檔案」
@@ -157,8 +158,8 @@ func isCriticalFolder(critical []string, absRoot, relPath string) bool {
 //
 // 轉好文字之後的第二道判型（內文大半是表格）由呼叫端再看一次 classifyDocKind。
 func (c *DirectConfig) passageRouteFor(absRoot, relPath string, e *ManifestEntry) (bool, string) {
-	if strings.TrimSpace(c.NarrativeRoute) != narrativeRoutePassages {
-		return false, "narrative_route 未設為 passages"
+	if strings.EqualFold(strings.TrimSpace(c.NarrativeRoute), narrativeRouteCards) {
+		return false, "narrative_route 設為 cards（明確退回舊行為）"
 	}
 	if isCriticalFolder(c.CriticalFolders, absRoot, relPath) {
 		return false, "關鍵資料夾，照舊預先編譯"
@@ -441,9 +442,10 @@ func passageSourceText(cfg *DirectConfig, absRoot, relPath string, raw []byte) (
 	srcText, _ = redactSecretText(srcText, IsPlainText(relPath))
 	if (err == nil || isNoTextErr(err)) && readRep != nil && len(readRep.ImagePageNums) > 0 &&
 		strings.TrimSpace(cfg.CypherURL) != "" && strings.TrimSpace(cfg.APIKey) != "" {
-		rd := cachedImageReader(filepath.Join(wikiDirFor(absRoot, ""), ".imageread-cache"),
+		cacheDir := filepath.Join(wikiDirFor(absRoot, ""), ".imageread-cache")
+		rd := cachedImageReader(cacheDir,
 			cloudImageReader(imageReadHTTP, workersAIReadImageURL(cfg.CypherURL), cfg.APIKey))
-		if res, rerr := readPDFImages(raw, readRep, pageNameOf(relPath), rd); rerr == nil && res != nil {
+		if res, rerr := readPDFImagesOpts(raw, readRep, pageNameOf(relPath), rd, imageReadOpts{IsCached: imageCacheHas(cacheDir)}); rerr == nil && res != nil {
 			if t := res.Text(); t != "" {
 				if strings.TrimSpace(srcText) == "" {
 					srcText = t

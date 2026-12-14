@@ -201,6 +201,34 @@ config:
       // 原樣印出字面 `{{input.library}}`，不會像 JS `||` 那樣退回預設值）。
       const constLibrary = String(input.library || 'kb');
       const constMachine = String(input.machine || '');
+      // inkstone/arcrun-rag#445（ADR D16：取代＝deprecate 不是 delete）：卡片 frontmatter 有
+      //   `superseded_by: <新卡路徑>` 或 `status: superseded`（也認 deprecated）＝這張卡已被取代。
+      //   收進來時 block 的 metadata_json 帶 status=deprecated＋superseded_by，KBDB 既有的下架判準
+      //   （searchEntries／card-lookup／library-index 的 NOT_DEPRECATED）就不再把它當現行卡回傳；
+      //   三元組的 status 槽也寫 'superseded'。沒有這兩格的卡 meta_extra 是空字串、status 是 'active'，
+      //   寫進去的東西與從前逐字相同。拿掉那一格重送＝內容指紋變了＝舊 block 刪掉、重寫成現行卡。
+      //   只讀檔頭第一個 `---` 區塊，卡內文裡出現的同名字樣不算。
+      let supersededBy = '';
+      let isSuperseded = false;
+      const fm = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(cardMd);
+      if (fm) {
+        const unq = function (v) {
+          v = String(v).replace(/\s+#.*$/, '').trim();
+          if (v.length >= 2 && ((v[0] === '"' && v[v.length - 1] === '"') || (v[0] === "'" && v[v.length - 1] === "'"))) v = v.slice(1, -1);
+          return v.trim();
+        };
+        for (const ln of fm[1].split(/\r?\n/)) {
+          const m = /^(superseded_by|status)\s*:\s*(.*)$/.exec(ln);
+          if (!m) continue;
+          const v = unq(m[2]);
+          if (m[1] === 'superseded_by') { if (v !== '' && v !== 'null' && v !== '~') { supersededBy = v; isSuperseded = true; } }
+          else if (v === 'superseded' || v === 'deprecated') isSuperseded = true;
+        }
+      }
+      const metaExtra = isSuperseded
+        ? (',"status":"deprecated","superseded_by":' + JSON.stringify(supersededBy)).replace(/\{\{/g, '{ {')
+        : '';
+      const cardStatus = isSuperseded ? 'superseded' : 'active';
       // inkstone/arcrun-rag#241：整張卡的內容指紋。所有會被寫進雲端 block 的東西（頁名、路徑、
       // 庫、機器、機器稱呼、卡片全文）都算進去——其中任何一格變了，指紋就變，才會重寫。
       // 純 JS 的 cyrb53 兩顆不同種子（共 106 位元）：只用來偵測「有沒有改過」，不是密碼學用途，
@@ -227,7 +255,8 @@ config:
                do_blocks: relOffset === 0, slice_len: sliceLen, rel_total: relTotal,
                page_enc: encodeURIComponent(pageName),
                path_enc: encodeURIComponent(path),
-               const_library: constLibrary, const_machine: constMachine, card_hash: cardHash };
+               const_library: constLibrary, const_machine: constMachine, card_hash: cardHash,
+               meta_extra: metaExtra, card_status: cardStatus };
     input:
       page_name: "{{input.page_name}}"
       path: "{{input.path}}"
@@ -597,10 +626,14 @@ config:
       // 下次收同一張卡時 pick_stale 靠這三格判斷「雲端那份是不是完整且一模一樣」。
       // （#255：card_rels＝第一段自己名下的條數；不分段時就是整張卡的條數，與從前一樣）
       const cardHash = String(input.card_hash || '');
-      for (const b of outBlocks) { b.card_hash = cardHash; b.card_blocks = String(blocks.length); b.card_rels = String(relsSlice.length); }
+      // inkstone/arcrun-rag#445：被取代的卡，meta_extra 是 `,"status":"deprecated","superseded_by":"…"`，
+      //   一般卡是空字串（每個 block 一定要有這個鍵，否則樣板引擎會把字面 {{block.meta_extra}} 印出來）。
+      const metaExtra = (String(input.meta_extra || '').trim() !== '' && !/^\{\{[\s\S]*\}\}$/.test(String(input.meta_extra).trim())) ? String(input.meta_extra) : '';
+      for (const b of outBlocks) { b.card_hash = cardHash; b.card_blocks = String(blocks.length); b.card_rels = String(relsSlice.length); b.meta_extra = metaExtra; }
       return { success: true, blocks: outBlocks, block_count: outBlocks.length, rels: relsSlice, rel_count: relsSlice.length, rel_total: relsAll, page_name: pageName };
     input:
       card_hash: "{{prep.data.card_hash}}"
+      meta_extra: "{{prep.data.meta_extra}}"
       card: "{{input.card_content}}"
       page_name: "{{input.page_name}}"
       path: "{{input.path}}"
@@ -630,7 +663,7 @@ config:
       # machine／machine_label（`inkstone/mira#6`）與 source／source_path／library 並排：
       # 這四格合起來就是「這則知識的原稿在哪」——哪台機器、哪個庫、哪個相對路徑、第幾段。
       # 空字串＝舊版 daemon 沒送 ⇒ portal 顯示「未知來源」，**不猜、不填假名**。
-      metadata_json: "{\"source\":\"{{block.source}}\",\"source_path\":\"{{block.source_path}}\",\"library\":\"{{block.library}}\",\"machine\":\"{{block.machine}}\",\"machine_label\":\"{{block.machine_label}}\",\"card_hash\":\"{{block.card_hash}}\",\"card_blocks\":\"{{block.card_blocks}}\",\"card_rels\":\"{{block.card_rels}}\"}"
+      metadata_json: "{\"source\":\"{{block.source}}\",\"source_path\":\"{{block.source_path}}\",\"library\":\"{{block.library}}\",\"machine\":\"{{block.machine}}\",\"machine_label\":\"{{block.machine_label}}\",\"card_hash\":\"{{block.card_hash}}\",\"card_blocks\":\"{{block.card_blocks}}\",\"card_rels\":\"{{block.card_rels}}\"{{block.meta_extra}}}"
 
   # ── 常數格共用（`inkstone/InkStoneCo#140` comment 10651，2026-09-21）────────────
   # 同一張卡的每一條三元組，source_uri/status/library/machine 四格內容永遠相同
@@ -660,9 +693,9 @@ config:
       Authorization: "Bearer {{credential.kbdb_internal_token}}"
     body_json:
       template: "value"
-      # status 對三元組永遠是字面常數 'active'（與 parse_card 的 rel.status 一致），
-      # 不必等任何節點算，直接寫死。
-      content: "active"
+      # status 對三元組一張卡內是常數：一般卡 'active'；frontmatter 標了被取代的卡 'superseded'
+      # （inkstone/arcrun-rag#445，prep 解析 frontmatter 算出 card_status）。
+      content: "{{prep.data.card_status}}"
       owner_id: "__NAMESPACE__"
 
   post_const_library:

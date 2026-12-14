@@ -3478,3 +3478,17 @@
 | 2026-12-12 07:56Z | prod | 點名 | arcrun-hand/664-top-intent-gate | c1797060615748981 已交回（0 天前） |
 | 2026-12-12 08:11Z | prod | 點名 | 654-tree-view-r4 | c1797062169913681 已交回（0 天前） |
 | 2026-12-12 08:11Z | prod | 點名 | arcrun-hand/664-top-intent-gate | c1797060615748981 已交回（0 天前） |
+| 2026-12-12 11:52Z | prod | 點名 | arcrun-hand/651-device-events | c1797075382081769 已交回（0 天前） |
+| 2026-12-13 06:35Z | stage | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：只含 17cf57b 的成品重編；17cf57b 已在 main，main 之後在 fd9e079、6cb8c0a 重編過更新的成品，此分支已被取代（Arcrun#668） |
+| 2026-12-13 06:35Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 06:35Z | stage | 點名 | arcrun-hand/671-blog-seo | c1797143311915796 已交回（0 天前） |
+| 2026-12-13 07:25Z | stage | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：只含 17cf57b 的成品重編；17cf57b 已在 main，main 之後在 fd9e079、6cb8c0a、a0c2b027 重編過更新的成品，此分支已被取代（Arcrun#668） |
+| 2026-12-13 07:25Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 07:25Z | stage | 點名 | arcrun-hand/673-note-tasks | c1797146347020488 已交回（0 天前） |
+| 2026-12-13 07:44Z | stage | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：只含 17cf57b 的成品重編；17cf57b 已在 main，main 之後在 fd9e079、6cb8c0a、a0c2b027 重編過更新的成品，此分支已被取代（Arcrun#668） |
+| 2026-12-13 07:44Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 08:25Z | stage | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：只含 17cf57b 的成品重編；17cf57b 已在 main，main 之後在 fd9e079、6cb8c0a、a0c2b027 重編過更新的成品，此分支已被取代（Arcrun#668） |
+| 2026-12-13 08:25Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |
+| 2026-12-13 08:25Z | stage | 點名 | arcrun-hand/672-duet-wake | c1797149029813070 已交回（0 天前） |
+| 2026-12-13 08:39Z | stage | ⚠️ 這次不帶 | arcrun-hand/668-rebuild-artifacts | c1797139820365726 已交回（0 天前）；票面出現「緊急」；理由：只含 17cf57b 的成品重編；17cf57b 已在 main，main 之後在 fd9e079、6cb8c0a、a0c2b027 重編過更新的成品，此分支已被取代（Arcrun#668） |
+| 2026-12-13 08:39Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（0 天前） |

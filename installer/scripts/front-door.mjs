@@ -100,7 +100,7 @@ export function probeYaml(name, url) {
 
 export const PROBE_GRAPH = {
   id: PROBE_PREFIX, name: PROBE_PREFIX,
-  nodes: [{ id: 'input', type: 'Input' }, { id: 'fetch_json', type: 'Component', component: 'http_request' }],
+  nodes: [{ id: 'input', type: 'Input' }, { id: 'fetch_json', type: 'Component', componentId: 'http_request' }],
   edges: [{ from: 'input', to: 'fetch_json', type: 'ON_SUCCESS' }],
 };
 
@@ -318,14 +318,18 @@ export async function ensureLatestDeployed({ accountId, cfToken, script = 'arcru
  */
 export async function mintProbeCredential({ accountId, cfToken, script = 'arcrun-mcp', mcpUrl, fetchImpl = fetch,
   randomToken = () => `fd-${[...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, '0')).join('')}`,
-  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 12 }) {
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 12, replaceStale = false }) {
   const base = `${CF_API}/accounts/${accountId}/workers/scripts/${script}/secrets`;
   const auth = { authorization: `Bearer ${cfToken}`, 'content-type': 'application/json' };
   const list = await fetchImpl(base, { headers: auth }).then((r) => r.json()).catch(() => null);
   if (!list || !list.success) {
     throw new Error(`讀不到 ${script} 的 Secret 清單（Cloudflare API：${JSON.stringify(list && list.errors || '連不上').slice(0, 160)}）——出貨用的那把鑰匙沒有這支 worker 的 Secret 權限？`);
   }
-  if ((list.result || []).some((x) => x.name === MINT_SECRET)) {
+  // replaceStale（只有登錄簿宣告 frontDoor.replaceStaleProbe 的目標才開；目前只有 youlin stage）：
+  //   stage 是 AI 的實驗場，那裡的 MCP_STATIC_TOKEN 只會是上一趟正門沒撤乾淨的探針，沒有真用戶靠它連線
+  //   ⇒ 直接覆蓋成這一趟的、走完照樣撤，不必另外請人手動 DELETE（inkstone/Arcrun#668：手動 DELETE 被
+  //   自動模式分類器當成破壞性動作擋下，還開了要求單去問 leo——leo：「stage 本來就是讓 AI 操作的」）。
+  if (!replaceStale && (list.result || []).some((x) => x.name === MINT_SECRET)) {
     throw new Error(`${script} 上已經有 ${MINT_SECRET}（有人在用，或上一趟正門沒撤乾淨）。站不覆蓋也不撤別人的——`
       + `確認不是真用戶用的之後，手動撤：DELETE ${base}/${MINT_SECRET}`);
   }
@@ -345,7 +349,14 @@ export async function mintProbeCredential({ accountId, cfToken, script = 'arcrun
     await sleep(3000);
   }
   const revoke = async () => {
-    const d = await fetchImpl(`${base}/${MINT_SECRET}`, { method: 'DELETE', headers: auth }).then((r) => r.json()).catch(() => null);
+    const del = () => fetchImpl(`${base}/${MINT_SECRET}`, { method: 'DELETE', headers: auth }).then((r) => r.json()).catch(() => null);
+    let d = await del();
+    // 走正門期間別條線剛好部署了這支 worker（最新版本沒上線）⇒ CF 回 10215、Secret 刪不掉、留下殘留。
+    // 補部署再刪一次（同上面寫入那一段的 #581 做法），不讓這種撞期變成下一趟的人工清理。
+    if (d && !d.success && (d.errors || []).some((e) => e.code === 10215)) {
+      await ensureLatestDeployed({ accountId, cfToken, script, fetchImpl });
+      d = await del();
+    }
     if (!d || !d.success) throw new Error(`一次性憑證沒撤掉（${script} 的 ${MINT_SECRET}）——手動撤：DELETE ${base}/${MINT_SECRET}`);
   };
   if (!put || !put.success) throw new Error(`寫一次性憑證失敗（${JSON.stringify(put && put.errors || '連不上').slice(0, 160)}）`);
@@ -376,7 +387,8 @@ export async function frontDoorStation({ cfg, env = process.env, confirm = false
   if (!cf || !cf.token) throw new Error('正門拿不到出貨用的 Cloudflare 鑰匙（登錄簿 cloudflareCredentials 沒宣告 youlin 那把，或環境沒有值）');
   const namespace = env[cfg.namespaceEnv] || '';
   const aligned = await ensureLatestDeployed({ accountId: cf.accountId, cfToken: cf.token, script: cfg.mcpWorker || 'arcrun-mcp', fetchImpl });
-  const cred = await mint({ accountId: cf.accountId, cfToken: cf.token, script: cfg.mcpWorker || 'arcrun-mcp', mcpUrl: cfg.mcpUrl, fetchImpl });
+  const cred = await mint({ accountId: cf.accountId, cfToken: cf.token, script: cfg.mcpWorker || 'arcrun-mcp', mcpUrl: cfg.mcpUrl, fetchImpl,
+    replaceStale: cfg.replaceStaleProbe === true });
   let r; let revokeErr = null;
   try {
     r = await walkFrontDoor({ mcpUrl: cfg.mcpUrl, token: cred.token, cypherUrl: cfg.cypherUrl, namespace, write: cfg.write !== false, fetchImpl, retry401: 4 });

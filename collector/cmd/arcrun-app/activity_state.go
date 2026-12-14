@@ -42,7 +42,8 @@ type activityIn struct {
 type activityOut struct {
 	State string
 	Why   string
-	// N＝出錯份數（SyncProgress.Errors，與排隊互斥；#246 c18681）。**不是排隊數**：
+	// N＝出錯份數（SyncProgress.Errors，與排隊互斥；#246 c18681）。**不是排隊數**。
+	// unsolvable（要回報）只算卡住的；讀不了（格式不支援）不是要回報的問題，不算（#446）：
 	// 排隊但沒在動時狀態仍是 unsolvable，但 N 可以是 0（只有「!」，沒有數字）。
 	N int
 }
@@ -57,15 +58,15 @@ func activityOf(in activityIn) activityOut {
 		case in.Blocked:
 			return activityOut{State: actFixable, Why: "額度用完", N: p.Errors()}
 		case !in.Alive:
-			return activityOut{State: actUnsolvable, Why: "沒在跑", N: p.Errors()}
+			return activityOut{State: actUnsolvable, Why: "沒在跑", N: p.Stuck}
 		case in.SentHour == 0:
-			return activityOut{State: actUnsolvable, Why: "沒在動", N: p.Errors()}
+			return activityOut{State: actUnsolvable, Why: "沒在動", N: p.Stuck}
 		}
 		return activityOut{State: actRunning, N: p.Errors()}
 	}
 	if p.Stuck > 0 {
 		if unk := p.Stuck - p.StuckFix; unk > 0 {
-			return activityOut{State: actUnsolvable, Why: "新問題", N: p.Errors()}
+			return activityOut{State: actUnsolvable, Why: "新問題", N: p.Stuck}
 		}
 		return activityOut{State: actFixable, Why: p.StuckWhy, N: p.Errors()}
 	}

@@ -200,6 +200,7 @@ func stallReportText(g stallGroupWithAcct) string {
 	fmt.Fprintf(&b, "- 停工份數：%d（每份已失敗 %d～%d 次）\n", g.Count, g.MinFails, g.MaxFails)
 	fmt.Fprintf(&b, "- 檔名樣本：%s\n", strings.Join(g.Samples, "、"))
 	fmt.Fprintf(&b, "- 錯誤原文：%s\n", redactLocalPaths(g.RawError))
+	fmt.Fprintf(&b, "- 本地卡 vs 雲端卡對帳：%s\n", collector.ReconNote(g.Files))
 	fmt.Fprintf(&b, "- 小幫手版本：%s\n", version)
 	b.WriteString("\n（此回報由小幫手自動產生，不含任何文件內容。）")
 	return b.String()
@@ -279,7 +280,7 @@ func (a *App) ReportStall(fingerprint string) error {
 	if e, ok := helpStore().Lookup(hit.Host, hit.Kind, time.Now()); ok && e.State == collector.HelpStateReported {
 		return nil // 已通報過：不洗版、不開第二張票
 	}
-	ref, err := a.submitFeedbackRef(p.text, true, p.diag, hit.Host, buildEventKey(hit.Host, "stall", "all", hit.Key))
+	ref, err := a.submitFeedbackRef(p.text, true, p.diag, hit.Host, stallEventKey(hit))
 	if err != nil {
 		// 沒送出去就不標已通報，用戶可再按；原因用白話講，不只丟一句「沒送出」
 		return fmt.Errorf("回報站暫時收不到，這一份還沒送出、也沒有記成已通報，你可以稍後再按一次「重試」。（%v）", err)
@@ -328,6 +329,41 @@ func invalidateStallCache() {
 }
 
 func problemKey(host, folder string) string { return "problem|" + host + "|" + folder }
+
+// scopeReported：這個知識庫（folder 空＝整個帳號）有沒有任何一筆已回報、處理中的紀錄（inkstone/arcrun-rag#446）。
+// leo 12-13：「已經回報過無數次，系統還說我沒回報」——舊判斷只看帳號層「回報」鈕寫的那一個鍵，
+// 而新 Portal 面板沒有那顆鈕；停工卡「同意通報」（help-state host|kind＋票號）與檔案旁「回報」都沒被算進去。
+// 算「已回報」的來源（任一即可）：
+//   - stall-reports.json 裡這個範圍的帳號／資料夾／檔案回報（problem|host|資料夾[|檔]）
+//   - help-state 這個知識庫任一原因已通報、而且還在有效期內（停工卡同意通報開過票）
+func scopeReported(reports map[string]stallReport, store *collector.HelpStore, host, folder string, now time.Time) bool {
+	if _, ok := reports[problemKey(host, folder)]; ok {
+		return true
+	}
+	prefix := problemKey(host, folder)
+	if folder == "" {
+		prefix = "problem|" + host + "|"
+	} else {
+		prefix += "|"
+	}
+	for k := range reports {
+		if strings.HasPrefix(k, prefix) {
+			return true
+		}
+	}
+	if store != nil {
+		for key := range store.Items {
+			parts := strings.SplitN(key, "|", 2)
+			if len(parts) != 2 || parts[0] != host {
+				continue
+			}
+			if e, ok := store.Lookup(parts[0], parts[1], now); ok && e.State == collector.HelpStateReported {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // ReportProblem：「!N」popup 裡「無解」的一鍵回報（c18616）。folder 空字串＝整個帳號。
 // 事實一律在這裡現場重算，不信任前端；回報過就不再送（鍵＝知識庫＋資料夾）。
@@ -422,8 +458,24 @@ func problemEventKey(host, folder, state, rawErr string) string {
 }
 
 // fileEventKey：資料夾樹裡一份出錯檔的回報。鍵含資料夾名與檔案的相對路徑（不同資料夾的同名檔是不同事件）。
+//
+// 🔴 #442（leo 2026-12-13）：事件鍵＝知識庫＋檔案，**不含原因**。同一份檔先報 cloud_slow、再報 cloud_write，
+// 以前因為原因字不同各開一張票（#399／#442 就是這樣長出來的）；症狀會換字，檔案不會。
+// rawErr 保留在簽名裡只是呼叫端不用跟著改，這裡不再用它。
 func fileEventKey(host, root, rel, rawErr string) string {
-	return buildEventKey(host, "file", filepath.Base(root)+"/"+filepath.ToSlash(rel), causeKeyOf(rawErr))
+	_ = rawErr
+	return buildEventKey(host, "file", filepath.Base(root)+"/"+filepath.ToSlash(rel), "")
+}
+
+// stallEventKey：整組停工的事件鍵。組裡有檔案資訊 ⇒ 用「知識庫＋檔案」（同 fileEventKey，所以使用者在檔案旁按的
+// 「回報」與這裡的通報是同一個事件，併成同一張票）；一組多份檔時取排序後第一份當錨點（組內成員變動時鍵仍穩定，
+// 只要那一份還在停工）。沒有檔案資訊（舊資料）才退回「知識庫＋原因」。
+func stallEventKey(g stallGroupWithAcct) string {
+	if len(g.Files) > 0 {
+		f := g.Files[0]
+		return fileEventKey(g.Host, f.Root, f.Rel, "")
+	}
+	return buildEventKey(g.Host, "stall", "all", g.Key)
 }
 
 // ───────── inkstone/Arcrun#532：在 Portal 決定要不要通報 ─────────

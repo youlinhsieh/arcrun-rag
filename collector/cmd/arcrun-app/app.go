@@ -871,6 +871,7 @@ func (a *App) GetState() UIState {
 	alive := collectorAlive()
 	qn := pickQuotaNotice(sync, time.Now())
 	reports := loadStallReports()
+	helpSt := helpStore()
 	for i, acc := range cfg.Accounts {
 		ui := UIAccount{Name: accountName(acc), Host: shortHost(acc.CypherURL), Email: acc.Email, PortalURL: acc.PortalURL,
 			NeedLogin: accountNeedsLogin(acc)}
@@ -946,14 +947,14 @@ func (a *App) GetState() UIState {
 		}
 		ao := activityOf(activityIn{P: sum, Known: anyKnown, Alive: alive, Blocked: blocked, SentHour: sentH})
 		ui.State, ui.Why, ui.N = ao.State, ao.Why, ao.N
-		_, ui.Reported = reports[problemKey(ui.Host, "")]
+		ui.Reported = scopeReported(reports, helpSt, ui.Host, "", time.Now())
 		for k := range ui.Folders {
 			if ui.Folders[k].Retiring || k >= len(folderP) {
 				continue
 			}
 			fo := activityOf(activityIn{P: folderP[k], Known: folderKnown[k], Alive: alive, Blocked: blocked, SentHour: sentH})
 			ui.Folders[k].State, ui.Folders[k].Why, ui.Folders[k].N = fo.State, fo.Why, fo.N
-			_, ui.Folders[k].Reported = reports[problemKey(ui.Host, ui.Folders[k].Path)]
+			ui.Folders[k].Reported = scopeReported(reports, helpSt, ui.Host, ui.Folders[k].Path, time.Now())
 		}
 		st.Accounts = append(st.Accounts, ui)
 	}

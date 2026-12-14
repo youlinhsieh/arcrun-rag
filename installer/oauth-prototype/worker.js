@@ -300,7 +300,7 @@ const STALL_MS = 300000; // 5 分鐘
 // 對 @<commit> 則**永久不變、永不供舊**。⇒ 推 bundle 的收尾步驟＝
 //   ① cd bundles repo && git rev-parse HEAD ② 換掉下面這行 ③ 部署本 worker（見 install-flow-map §3.5）
 // **漏做 ②③ ＝ 用戶永遠拿舊版**，比 @main 更明確地壞 ⇒ 好處是「壞法可預測、驗一次就知道」。
-const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@a866b86feb2a883ef1e9a2f5539227787153cf1a';
+const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@45cf5c042252de3cfb1743ada179900c63eb68d1';
 const BUNDLE_BUILT = '2026-12-12'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
 function bundleBase(env) {
   return (env && env.BUNDLE_BASE ? String(env.BUNDLE_BASE) : DEFAULT_BUNDLE_BASE).replace(/\/+$/, '');
@@ -7883,6 +7883,16 @@ async function runUpdateChainBatch(env, accountId, n, opts = {}) {
   let r;
   try { r = await run(env, accountId, 'switch', { resume: cursor }); }
   catch (e) { r = { ok: false, reason: 'chain_exception' }; }
+  // inkstone/Arcrun#668（stage 1.4.439 實撞）：接力的某一棒撞上 grant 鎖（cron 的準備那一輪剛好在換 token）
+  //   ⇒ runUpdate 回 reason:'busy'，舊碼把它當「做完」、刪掉接力紀錄，整串無聲停在半路（cypher 換了一半），
+  //   Portal 顯示「準備好了」卻永遠不換版。鎖只活 GRANT_LOCK_TTL，是暫時的：等一下再試一次，
+  //   還是忙就照常交下一棒（游標不動、算進棒數上限），不讓接力斷掉。
+  if (n > 0 && r && !r.ok && r.reason === 'busy') {
+    await (opts.sleep || ((ms) => new Promise((res) => setTimeout(res, ms))))(3000);
+    try { r = await run(env, accountId, 'switch', { resume: cursor }); }
+    catch (e) { r = { ok: false, reason: 'chain_exception' }; }
+    if (r && !r.ok && r.reason === 'busy') r = { ok: false, state: 'paused_continue', reason: 'busy', cursor };
+  }
   if (r && !r.ok && r.state === 'paused_continue') {
     if (n >= UPDATE_CHAIN_MAX || Date.now() - startedAt > UPDATE_CHAIN_MAX_MS) {
       await writeUpdateLog(env, accountId, { state: 'chain_limit', n, reason: 'chain_limit' });

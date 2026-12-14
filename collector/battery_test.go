@@ -187,7 +187,7 @@ func TestRunDirectOnceBatteryFiveStates(t *testing.T) {
 			cfg := &DirectConfig{
 				Manifest: filepath.Join(t.TempDir(), "m.json"),
 				Accounts: []AccountConfig{{CypherURL: srv.URL, Namespace: "demo", APIKey: "demo", WatchFolders: []string{root}}},
-				Library:  "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+				Library:  "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 				CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 			}
 			results, _, _ := RunDirectOnce(cfg, false)
@@ -257,7 +257,7 @@ func TestSaverOnlyAffectsLowAccount(t *testing.T) {
 			{CypherURL: srvA.URL, Namespace: "nsA", APIKey: "nsA", WatchFolders: []string{rootA}},
 			{CypherURL: srvB.URL, Namespace: "nsB", APIKey: "nsB", WatchFolders: []string{rootB}},
 		},
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 	}
 	results, _, _ := RunDirectOnce(cfg, false)

@@ -4,7 +4,7 @@
 // 與 ppt/notesSlides/notesSlideN.xml（備註）。
 // 文字全在 DrawingML <a:t> 標籤裡；段落是 <a:p>。
 // 體積代價幾乎零（只用標準庫）。
-package collector
+package officetext
 
 import (
 	"archive/zip"

@@ -64,7 +64,7 @@ func newTwinHarness(t *testing.T, roots ...string) (*DirectConfig, *twinCloud) {
 	cfg := &DirectConfig{
 		WatchFolders: roots, Manifest: filepath.Join(t.TempDir(), "m.json"),
 		CypherURL: srv.URL, Namespace: "demo", APIKey: "demo", Library: "kb",
-		Extractor: "workers-ai", ExtractorExplicit: true,
+		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", RemovedWF: "rag_takedown_direct", MaxRemoved: 1.0,
 	}
 	return cfg, cl

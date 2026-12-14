@@ -157,6 +157,8 @@ func (a *App) confirmStall(fingerprint string) error {
 // ── #430：舊原生面板有、改成 Portal 後少掉的動作（背後都是舊畫面呼叫的同一支方法）──
 
 func (a *App) refreshUsage(accIdx int)             { a.RefreshUsage(accIdx) }
+func (a *App) exportDiagnostics() (string, error) { return a.ExportDiagnostics() }
+
 func (a *App) connectLogin(url, email, password string) error {
 	return a.Connect(url, email, password)
 }
@@ -196,18 +198,3 @@ func (a *App) updateFlowDeps() updateFlowDeps {
 
 // checkUpdate 供 Portal 版本號觸發（結果顯示在底部列，不跳框）。
 func (a *App) checkUpdate() { runUpdateFlow(a.updateFlowDeps()) }
-
-// TrayCheckUpdate 供選單列／系統匣觸發：Portal 視窗可能沒開，所以結果用原生對話框回報
-// （已是最新／失敗原因；有新版就直接換版重開，不跳框）。
-func (a *App) TrayCheckUpdate() {
-	p := runUpdateFlow(a.updateFlowDeps())
-	txt := updateResultText(p)
-	if txt == "" || p.Phase == updPhaseApplying || a.ctx == nil {
-		return
-	}
-	typ := runtime.InfoDialog
-	if p.Phase == updPhaseError {
-		typ = runtime.ErrorDialog
-	}
-	_, _ = runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{Type: typ, Title: "檢查更新", Message: txt})
-}

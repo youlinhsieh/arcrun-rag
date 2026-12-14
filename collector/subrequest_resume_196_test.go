@@ -123,7 +123,7 @@ func setup196(t *testing.T) (cfg *DirectConfig, mp, root string, cloud *fakeClou
 	cfg = &DirectConfig{
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CardIngestWF: "rag_ingest_card", IngestWF: "rag_ingest_direct", RemovedWF: "rag_takedown_direct",
-		Extractor: "workers-ai", ExtractorExplicit: true, MachineLabel: "測試機",
+		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true, MachineLabel: "測試機",
 		MaxRemoved: DefaultMaxRemovedRatio,
 		Accounts: []AccountConfig{{CypherURL: "http://" + addr, Namespace: "demo", APIKey: "demo",
 			InstanceName: "geek6688", WatchFolders: []string{root}}},

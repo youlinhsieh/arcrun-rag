@@ -52,6 +52,7 @@ var EdgeCases = []EdgeCase{
 	{ID: "image-table-pages", Detector: "buildPDFReport"},
 	{ID: "transcript", Detector: ""},
 	{ID: "oversize-resume", Detector: "tooBigForWorkersAI"},
+	{ID: "image-read-rounds", Detector: "readPDFImagesOpts"},
 	{ID: "legacy-too-big", Detector: "isLegacyTooBigText", Label: LabelTooBig, FixHint: FixHintTooBig},
 	{ID: "chunk-cliff", Detector: "candidateRecordLabels"},
 	{ID: "thin-card", Detector: ""},

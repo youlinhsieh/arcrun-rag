@@ -10,11 +10,11 @@
 // 通常幾十到幾百列。實測：60 列 × 6 欄 ≈ 2,200 token，對 LLM 完全不是問題。
 //
 // **為什麼轉成 Markdown 表格**：LLM 對 Markdown 表格的理解遠優於 CSV 原文
-//（欄位對齊、標題行明確）；且與現有 .md 卡片格式同語言，萃出來的卡自然帶得走表格。
+// （欄位對齊、標題行明確）；且與現有 .md 卡片格式同語言，萃出來的卡自然帶得走表格。
 //
 // 防呆：超大表格（機器產生的那種）仍會截斷並明說截斷了——不能讓一個檔案吃掉
 // 整個 context，也不能靜默丟資料（靜默是本專案一再犯的病）。
-package collector
+package officetext
 
 import (
 	"archive/zip"
@@ -82,7 +82,7 @@ type xlsxSST struct {
 }
 
 // 分頁名住在 xl/workbook.xml，靠 r:id 對應到 xl/worksheets/sheetN.xml
-//（對應關係在 xl/_rels/workbook.xml.rels）。
+// （對應關係在 xl/_rels/workbook.xml.rels）。
 //
 // **為什麼非做這個對應不可**：企業表格的分頁名本身就是語意——「維修紀錄」「報價單」
 // 「2026 Q3 預算」。直接用檔名會輸出 `## sheet1`，LLM 就少掉了「這張表是什麼」的關鍵脈絡。

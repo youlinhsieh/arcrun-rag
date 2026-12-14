@@ -1011,3 +1011,37 @@ for (const [label, opts, seedBase] of [
     } finally { restoreFetch(); }
   });
 }
+
+test('#668 接力中途撞上 grant 鎖（busy）：等一下再試，還是忙就交下一棒，不把整串當做完（stage 1.4.439 實撞）', async () => {
+  const env = { INSTALLER_KV: makeKV() };
+  await ensureUpdateToken(env, 'acct-busy');
+  const BB = 'cursor-busy';
+  const answers = [{ ok: false, reason: 'busy' }, { ok: false, reason: 'busy' }, { ok: true, state: 'done', deployed: 1 }];
+  const seen = [];
+  const run = async (_e, _a, _m, opts) => { seen.push(opts && opts.resume); return answers.shift(); };
+  await env.INSTALLER_KV.put('updchain:acct-busy', JSON.stringify({ n: 0, at: Date.now(), startedAt: Date.now(),
+    cursor: { bundleBase: BB, deployedNames: ['arcrun-rag-ui'], switchedNames: ['arcrun-rag-ui'] } }));
+  const sent = [];
+  const fetchImpl = async (url, init) => {
+    const b = JSON.parse(init.body); sent.push(b.chain);
+    await runUpdateChainBatch(env, 'acct-busy', b.chain, { run, fetchImpl, origin: 'https://i.test', sleep: async () => {} });
+    return { status: 202 };
+  };
+  const first = await runUpdateChainBatch(env, 'acct-busy', 1, { run, fetchImpl, origin: 'https://i.test', sleep: async () => {} });
+  assert.equal(first.handedOver, true, '兩次都忙 ⇒ 交棒，不是做完');
+  assert.deepEqual(sent, [2]);
+  assert.equal(answers.length, 0, '第 2 棒做完');
+  assert.deepEqual(seen[2].deployedNames, ['arcrun-rag-ui'], '交棒後游標沒丟');
+  assert.equal(await readUpdateChain(env, 'acct-busy'), null);
+});
+
+test('#668 接力中途撞 busy 只一次：同一棒等一下重試就繼續，不必交棒', async () => {
+  const env = { INSTALLER_KV: makeKV() };
+  await ensureUpdateToken(env, 'acct-busy1');
+  const answers = [{ ok: false, reason: 'busy' }, { ok: true, state: 'done' }];
+  await env.INSTALLER_KV.put('updchain:acct-busy1', JSON.stringify({ n: 0, at: Date.now(), startedAt: Date.now() }));
+  const r = await runUpdateChainBatch(env, 'acct-busy1', 1, { run: async () => answers.shift(), origin: 'https://i.test', sleep: async () => {},
+    fetchImpl: async () => { throw new Error('不該交棒'); } });
+  assert.equal(r.done, true);
+  assert.equal(r.ok, true);
+});

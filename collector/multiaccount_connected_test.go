@@ -11,7 +11,7 @@ import "testing"
 // 這支測試刻意用「**只有 accounts、根層全空**」的設定——也就是全新使用者的形狀。
 func TestConnectedDetectionUsesAccounts(t *testing.T) {
 	cfg := &DirectConfig{
-		Extractor: "workers-ai",
+		NarrativeRoute: "cards", Extractor: "workers-ai",
 		Accounts: []AccountConfig{{
 			CypherURL: "https://example.workers.dev",
 			Namespace: "abc123",
@@ -23,7 +23,7 @@ func TestConnectedDetectionUsesAccounts(t *testing.T) {
 		t.Fatal("有帳號卻判成沒連線 ⇒ 畫面會誤報「還沒連上知識庫」（leo 撞到的那個）")
 	}
 
-	empty := &DirectConfig{Extractor: "workers-ai"}
+	empty := &DirectConfig{NarrativeRoute: "cards", Extractor: "workers-ai"}
 	if accountsConnected(empty) {
 		t.Fatal("完全沒帳號也沒根層設定時，應該判成沒連線")
 	}

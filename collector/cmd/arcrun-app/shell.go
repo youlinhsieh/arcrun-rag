@@ -319,7 +319,7 @@ func (a *App) startStatusLoop() {
 			func() {
 				defer func() { _ = recover() }()
 				st := a.GetState()
-				updateTrayStatus(trayLinesFor(st, updateReady()))
+				updateTrayStatus(trayLinesFor(st))
 				a.notifyTick(st) // #436：要用戶動手的事 ⇒ 系統通知（沒有新事＝只做記憶體內比對）
 				a.pushStatus(false)
 			}()

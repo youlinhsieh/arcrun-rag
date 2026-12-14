@@ -95,7 +95,7 @@ type DirectConfig struct {
 	ClaudeBin         string  `json:"claude_bin,omitempty"`           // claude 執行檔（空＝PATH 找 claude）
 	CardIngestWF      string  `json:"card_ingest_workflow,omitempty"` // 收卡 workflow（空＝rag_ingest_card）
 	// inkstone/arcrun-rag#296：敘述類原稿先切段進向量層、不先萃成卡（見 passages.go）。
-	// NarrativeRoute＝"passages"（新檔的敘述類走新路）／""或"cards"（與改版前一致，預設）。
+	// NarrativeRoute＝""或"passages"（新檔的敘述類走新路，預設，12-13 起）／"cards"（明確退回改版前：一律萃卡）。
 	// CriticalFolders＝被管理者宣告為關鍵的資料夾（絕對路徑或相對監看根），照舊預先編譯。
 	// PassageIngestWF＝收段落的 workflow 名（空＝rag_ingest_passages）。
 	NarrativeRoute  string   `json:"narrative_route,omitempty"`
@@ -1878,6 +1878,26 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 		saveManifest() // 拔掉的章與對帳時間當下就落盤（斷點續傳同款）
 	}
 
+	// #442：停工的檔先逐張對「本地卡 vs 雲端卡」。雲端其實全到＝這不是停工（蓋章、不報）；缺＝記缺哪張並續送。
+	// 同樣是保險絲不是主流程：省電時略過、連不上雲端不設 exit。
+	if !cfg.SaverMode {
+		if rr := reconcileStalledCards(cfg, absRoot, m, dryRun, runNow); rr != nil {
+			if rr.Complete > 0 {
+				results = append(results, DirectResult{
+					Type: "resync", Path: absRoot, Status: "noticed",
+					Error: fmt.Sprintf("%d 份先前記成失敗的檔案，逐張對過雲端的卡其實都到了，已改成完成", rr.Complete),
+				})
+			}
+			if rr.Missing > 0 {
+				results = append(results, DirectResult{
+					Type: "resync", Path: absRoot, Status: "noticed",
+					Error: fmt.Sprintf("%d 份停工的檔案雲端缺卡，已排進佇列續送", rr.Missing),
+				})
+			}
+			saveManifest()
+		}
+	}
+
 	// 🔴 既有卡片的「### 出處」就地修正（`inkstone/Arcrun#167`）——一次性、修完蓋章。
 	// 舊卡的出處寫的是 `../<檔名>`（daemon 自己的目錄結構），AI 照著答、使用者走不到。
 	// 修產生端只治得了新卡，票上寫死「不能只修新的」⇒ 這裡把本機既有的卡重畫那一塊
@@ -1911,6 +1931,23 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 			results = append(results, DirectResult{
 				Type: "resync", Path: absRoot, Status: "noticed",
 				Error: "遮蔽舊筆記裡的機敏值時有一份沒成功（不影響同步，稍後自動再試）：" + rr.Err,
+			})
+		}
+		saveManifest()
+	}
+
+	// 🔴 已上雲的舊檔 ⇒ 直接由原檔轉出的文字切段補上（inkstone/arcrun-rag#296 重開）：不經卡、不受卡的字數上限。
+	if sr := backfillSourcePassages(cfg, absRoot, m, dryRun, runNow); sr != nil {
+		if sr.Done > 0 {
+			results = append(results, DirectResult{
+				Type: "resync", Path: absRoot, Status: "noticed",
+				Error: fmt.Sprintf("已替 %d 份先前整理好的文件，從原檔補上完整的原稿段落（不使用 AI、不改動卡片）", sr.Done),
+			})
+		}
+		if sr.Err != "" {
+			results = append(results, DirectResult{
+				Type: "resync", Path: absRoot, Status: "noticed",
+				Error: "補原稿段落時有一份沒成功（不影響同步，稍後自動再試）：" + sr.Err,
 			})
 		}
 		saveManifest()
@@ -2659,7 +2696,7 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				if e := m.Entries[ev.Path]; e != nil && !cloudHasSlicedNotes(cfg.CloudVersion) {
 					e.TripletRev = 0 // 舊版雲端還在共用 source_uri：這一發不算新送法，升級後要再送一次
 				}
-				if e := m.Entries[ev.Path]; e != nil && cloudHasCardPassages(cfg.CloudVersion) {
+				if e := m.Entries[ev.Path]; e != nil && cloudHasPassagePageFix(cfg.CloudVersion) {
 					e.PassageRev = passageRevision // 新雲端收卡時已產生段落，不必再補送（Arcrun#343）
 				}
 				if tw != nil {
@@ -2806,6 +2843,10 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 		// 連坐殺掉 B 機器同名檔」，而多補一維會改變既有的撤除命中範圍——
 		// 那是另一件事，要另外驗（本輪不驗的不做）。
 		machRm := cfg.machineIdentity()
+		srcTrim := 0 // #296：卡片模式的檔若另外補過原稿段落，下架時段落也要刪
+		if e0 := m.Entries[ev.Path]; e0 != nil && !e0.PassageMode {
+			srcTrim = e0.SrcPassageCount
+		}
 		status, _, perr := cfg.postJSON(stepTakedown, cfg.triggerURL(cfg.RemovedWF), map[string]any{
 			"page_name":     pageNameOf(ev.Path),
 			"path":          ev.Path,
@@ -2813,6 +2854,10 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 			"machine_label": machRm.Label,
 		})
 		res.HTTPStatus = status
+		if perr == nil && srcTrim > 0 {
+			perr = cfg.trimPassages(cfg.passagePoster(stepTakedown, ev.Path, false), ev.Path, pageNameOf(ev.Path),
+				cfg.libraryFor(absRoot), machRm.ID, machRm.Label, srcTrim)
+		}
 		if perr != nil {
 			res.Status, res.Error = "failed", perr.Error()
 			res.Detail = upstreamDetail(perr) // 證據留給檢修孔，不畫給使用者（#179 c6867）

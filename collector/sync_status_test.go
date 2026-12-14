@@ -175,7 +175,7 @@ func TestRunDirectOnceWritesStatus(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     filepath.Join(manifestDir, "manifest.json"),
 		CypherURL:    "https://unused.example", Namespace: "demo", APIKey: "demo",
-		Extractor: "claude", ExtractorExplicit: true,
+		NarrativeRoute: "cards", Extractor: "claude", ExtractorExplicit: true,
 		MaxRemoved: DefaultMaxRemovedRatio,
 	}
 	RunDirectOnce(cfg, false)
@@ -212,7 +212,7 @@ func TestRunDirectOnceWritesStatusExtractorFail(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     filepath.Join(manifestDir, "manifest.json"),
 		CypherURL:    "https://unused.example", Namespace: "demo", APIKey: "demo",
-		Extractor: "claude", ExtractorExplicit: true, ClaudeBin: "/no/such/claude",
+		NarrativeRoute: "cards", Extractor: "claude", ExtractorExplicit: true, ClaudeBin: "/no/such/claude",
 		MaxRemoved: DefaultMaxRemovedRatio,
 	}
 	RunDirectOnce(cfg, false)

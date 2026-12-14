@@ -7,7 +7,7 @@ package main
 #cgo LDFLAGS: -framework Cocoa
 #include <stdlib.h>
 void createTray(const char *iconBytes, int iconLen, const char *tooltip, const char *quitTitle, const char *label, const char *openTitle);
-void setTrayStatus(const char *progress, const char *meter, int update);
+void setTrayStatus(const char *progress, const char *meter);
 */
 import "C"
 import (
@@ -26,31 +26,10 @@ func trayOnLeftClick() {
 	}
 }
 
-//export trayOnSync
-func trayOnSync() {
-	if trayApp != nil {
-		go func() { _ = trayApp.SyncNow() }()
-	}
-}
-
 //export trayOnDiag
 func trayOnDiag() {
 	if trayApp != nil {
 		go func() { _, _ = trayApp.ExportDiagnostics() }()
-	}
-}
-
-//export trayOnUpdate
-func trayOnUpdate() {
-	if trayApp != nil {
-		go func() { _ = trayApp.ApplyUpdate() }()
-	}
-}
-
-//export trayOnCheckUpdate
-func trayOnCheckUpdate() {
-	if trayApp != nil {
-		go trayApp.TrayCheckUpdate()
 	}
 }
 
@@ -85,9 +64,5 @@ func updateTrayStatus(l trayLines) {
 	m := C.CString(l.Meter)
 	defer C.free(unsafe.Pointer(p))
 	defer C.free(unsafe.Pointer(m))
-	u := C.int(0)
-	if l.Update {
-		u = 1
-	}
-	C.setTrayStatus(p, m, u)
+	C.setTrayStatus(p, m)
 }

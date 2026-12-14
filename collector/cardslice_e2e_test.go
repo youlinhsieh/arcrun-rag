@@ -93,7 +93,7 @@ func runBigDoc(t *testing.T, bundleVersion string, records int) []sliceCall {
 	cfg := &DirectConfig{
 		WatchFolders: []string{root}, Manifest: filepath.Join(t.TempDir(), "m.json"),
 		CypherURL: srv.URL, Namespace: "demo", APIKey: "demo", Library: "kb",
-		Extractor: "workers-ai", ExtractorExplicit: true, CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
+		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true, CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 	}
 	// 續讀一輪讀不完（見 maxChunksPerInvocation）⇒ 跑到蓋章為止；卡只在蓋章那輪之前陸續送，
 	// 每輪重送的都是同一批，所以只取最後一輪的呼叫。
@@ -248,7 +248,7 @@ func TestRequeueSharedSourceDocsOnceAfterUpgrade(t *testing.T) {
 	cfg := &DirectConfig{
 		WatchFolders: []string{root}, Manifest: filepath.Join(t.TempDir(), "m.json"),
 		CypherURL: srv.URL, Namespace: "demo", APIKey: "demo", Library: "kb",
-		Extractor: "workers-ai", ExtractorExplicit: true, CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
+		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true, CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 	}
 	stamped := func() *ManifestEntry {
 		m, err := LoadManifest(cfg.manifestPathFor(root), root)

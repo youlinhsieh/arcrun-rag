@@ -561,7 +561,7 @@ func TestAccountDataStructureFunctions(t *testing.T) {
 	parent := &DirectConfig{
 		Manifest:  "/tmp/m.json",
 		PollSec:   10,
-		Extractor: "claude", ExtractorExplicit: true,
+		NarrativeRoute: "cards", Extractor: "claude", ExtractorExplicit: true,
 		Accounts: []AccountConfig{
 			{CypherURL: "https://a.example", Namespace: "nsA", WatchFolders: []string{"/folder1"}},
 		},
@@ -638,7 +638,7 @@ func TestRunDirectOnceAccountResultsTagged(t *testing.T) {
 func TestMakeAccountSubConfigExtractorOverride(t *testing.T) {
 	parent := &DirectConfig{
 		Manifest:   "/tmp/m.json",
-		Extractor:  "claude", ExtractorExplicit: true,
+		NarrativeRoute: "cards", Extractor:  "claude", ExtractorExplicit: true,
 		PollSec:    5,
 		MaxRemoved: DefaultMaxRemovedRatio,
 	}
@@ -658,7 +658,7 @@ func TestMakeAccountSubConfigExtractorOverride(t *testing.T) {
 func TestMakeAccountSubConfigExtractorFallback(t *testing.T) {
 	parent := &DirectConfig{
 		Manifest:   "/tmp/m.json",
-		Extractor:  "workers-ai", ExtractorExplicit: true,
+		NarrativeRoute: "cards", Extractor:  "workers-ai", ExtractorExplicit: true,
 		PollSec:    5,
 		MaxRemoved: DefaultMaxRemovedRatio,
 	}

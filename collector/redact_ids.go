@@ -92,7 +92,7 @@ func lintSourceText(absRoot, relPath string, raw []byte) string {
 	}
 	if rep != nil && len(rep.ImagePageNums) > 0 {
 		dir := filepath.Join(wikiDirFor(absRoot, ""), ".imageread-cache")
-		if res, rerr := readPDFImages(raw, rep, pageNameOf(relPath), cacheOnlyImageReader(dir)); rerr == nil && res != nil {
+		if res, rerr := readPDFImagesOpts(raw, rep, pageNameOf(relPath), cacheOnlyImageReader(dir), imageReadOpts{IsCached: func([]byte) bool { return true }}); rerr == nil && res != nil {
 			if t := res.Text(); t != "" {
 				if strings.TrimSpace(txt) == "" {
 					txt = t

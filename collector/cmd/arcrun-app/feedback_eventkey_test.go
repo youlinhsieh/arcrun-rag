@@ -23,8 +23,9 @@ func TestEventKey_SameEventSameKey_DifferentEventDifferentKey(t *testing.T) {
 	if b := fileEventKey(h, "/Users/王/文件/合約", "二〇二六/乙方.docx", "雲端萃取失敗（HTTP 502）"); b == a1 {
 		t.Errorf("換一份檔 key 要不同：%s", b)
 	}
-	if c := fileEventKey(h, "/Users/王/文件/合約", "二〇二六/甲方.docx", "卡片位置被佔用"); c == a1 {
-		t.Errorf("換一類原因 key 要不同：%s", c)
+	// #442：事件鍵＝知識庫＋檔案，症狀換字（cloud_slow／cloud_write…）不另開新票。
+	if c := fileEventKey(h, "/Users/王/文件/合約", "二〇二六/甲方.docx", "卡片位置被佔用"); c != a1 {
+		t.Errorf("同一份檔換一類原因，key 要相同（不因症狀換字另開票）：%s ≠ %s", c, a1)
 	}
 	if d := fileEventKey("other.workers.dev", "/Users/王/文件/合約", "二〇二六/甲方.docx", "雲端萃取失敗（HTTP 502）"); d == a1 {
 		t.Errorf("換知識庫 key 要不同：%s", d)

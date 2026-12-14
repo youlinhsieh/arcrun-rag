@@ -12,30 +12,23 @@
 
 extern void trayOnLeftClick(void);
 extern void trayOnQuit(void);
-extern void trayOnSync(void);
 extern void trayOnDiag(void);
-extern void trayOnCheckUpdate(void);
-extern void trayOnUpdate(void);
 
 @interface ArcrunTray : NSObject
 @property (strong) NSStatusItem *item;
 @property (strong) NSMenu *menu;
 @property (strong) NSMenuItem *progressItem;
 @property (strong) NSMenuItem *meterItem;
-@property (strong) NSMenuItem *updateItem;
 - (void)onClick:(id)sender;
 - (void)onQuit:(id)sender;
 - (void)onOpen:(id)sender;
-- (void)onSync:(id)sender;
 - (void)onDiag:(id)sender;
-- (void)onUpdate:(id)sender;
-- (void)onCheckUpdate:(id)sender;
 @end
 
 @implementation ArcrunTray
 // 🔴 #418（leo 12-06）：左鍵點托盤 icon＝**直接把主視窗叫出來、帶到最前面**，不先彈面板、不必再按「打開 Arcrun」。
 //    右鍵（或 Ctrl+左鍵，macOS 慣例）＝彈「托盤面板」：上面兩行狀態（上傳進度、用量碼表），
-//    下面「打開 Arcrun」「立即同步」「匯出診斷檔…」「重新啟動以更新」「結束」——功能都留著，只是改放右鍵。
+//    下面「打開 Arcrun」「匯出診斷檔…」「結束」——功能都留著，只是改放右鍵。
 //    選單只在右鍵當下暫時掛上再拿掉（官方建議的寫法），所以左鍵事件不會被選單吃掉。
 - (void)onClick:(id)sender {
   NSEvent *e = [NSApp currentEvent];
@@ -50,10 +43,7 @@ extern void trayOnUpdate(void);
   trayOnLeftClick();
 }
 - (void)onOpen:(id)sender { trayOnLeftClick(); }
-- (void)onSync:(id)sender { trayOnSync(); }
 - (void)onDiag:(id)sender { trayOnDiag(); }
-- (void)onUpdate:(id)sender { trayOnUpdate(); }
-- (void)onCheckUpdate:(id)sender { trayOnCheckUpdate(); }
 - (void)onQuit:(id)sender { trayOnQuit(); }
 @end
 
@@ -122,15 +112,8 @@ static void createTrayNow(NSData *iconData, NSString *tip, NSString *quitTitle, 
   [gTray.menu addItem:[NSMenuItem separatorItem]];
   NSMenuItem *open = [[NSMenuItem alloc] initWithTitle:openTitle action:@selector(onOpen:) keyEquivalent:@""];
   [open setTarget:gTray]; [gTray.menu addItem:open];
-  NSMenuItem *sync = [[NSMenuItem alloc] initWithTitle:@"立即同步" action:@selector(onSync:) keyEquivalent:@""];
-  [sync setTarget:gTray]; [gTray.menu addItem:sync];
   NSMenuItem *diag = [[NSMenuItem alloc] initWithTitle:@"匯出診斷檔…" action:@selector(onDiag:) keyEquivalent:@""];
   [diag setTarget:gTray]; [gTray.menu addItem:diag];
-  NSMenuItem *chk = [[NSMenuItem alloc] initWithTitle:@"檢查更新…" action:@selector(onCheckUpdate:) keyEquivalent:@""];
-  [chk setTarget:gTray]; [gTray.menu addItem:chk];
-  gTray.updateItem = [[NSMenuItem alloc] initWithTitle:@"重新啟動以更新" action:@selector(onUpdate:) keyEquivalent:@""];
-  [gTray.updateItem setTarget:gTray]; gTray.updateItem.hidden = YES;
-  [gTray.menu addItem:gTray.updateItem];
   [gTray.menu addItem:[NSMenuItem separatorItem]];
   NSMenuItem *q = [[NSMenuItem alloc] initWithTitle:quitTitle
                                              action:@selector(onQuit:) keyEquivalent:@""];
@@ -149,7 +132,6 @@ static void createTrayNow(NSData *iconData, NSString *tip, NSString *quitTitle, 
 @interface ArcrunTrayStatus : NSObject
 @property (strong) NSString *progress;
 @property (strong) NSString *meter;
-@property (assign) BOOL update;
 - (void)run;
 @end
 @implementation ArcrunTrayStatus
@@ -158,14 +140,12 @@ static void createTrayNow(NSData *iconData, NSString *tip, NSString *quitTitle, 
   gTray.progressItem.title = self.progress;
   gTray.meterItem.title = self.meter;
   gTray.meterItem.hidden = (self.meter.length == 0);
-  gTray.updateItem.hidden = !self.update;
 }
 @end
 
-void setTrayStatus(const char *progress, const char *meter, int update) {
+void setTrayStatus(const char *progress, const char *meter) {
   ArcrunTrayStatus *st = [[ArcrunTrayStatus alloc] init];
   st.progress = [NSString stringWithUTF8String:progress];
   st.meter = [NSString stringWithUTF8String:meter];
-  st.update = update != 0;
   [st performSelectorOnMainThread:@selector(run) withObject:nil waitUntilDone:NO];
 }

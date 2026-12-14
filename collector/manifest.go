@@ -121,10 +121,23 @@ type ManifestEntry struct {
 	// 🔴 跨輪要記住的欄位，scan.go 的 carry 必須帶上。
 	PassageMode  bool `json:"passage_mode,omitempty"`
 	PassageCount int  `json:"passage_count,omitempty"`
+	// SrcPassageHash／SrcPassageCount＝「已經有卡的舊檔」另外由原檔切段補上原稿段落的記帳（#296 重開，見 passagepush.go
+	// 的 backfillSourcePassages）。Hash＝補的是哪一版原稿（與 IngestedHash 相同＝這版補過了，冪等）；Count＝送了幾段（下架／縮短要刪）。
+	// 與 PassageMode 分開：這種檔仍然有卡，改版時照卡片路重萃，之後 Hash 對不上再補一次。
+	// 🔴 跨輪要記住的欄位，scan.go 的 carry 必須帶上。
+	SrcPassageHash  string `json:"src_passage_hash,omitempty"`
+	SrcPassageCount int    `json:"src_passage_count,omitempty"`
 
 	// SentSlices＝大卡「分段送」走到一半時，已經確定送達雲端的後面幾段（inkstone/arcrun-rag#399）。
 	// 🔴 跨輪要記住的欄位，scan.go 的 carry 必須帶上。見 slicememo.go。
 	SentSlices *SentSlices `json:"sent_slices,omitempty"`
+
+	// ── 停工檔的「本地卡 vs 雲端卡」逐張對帳（inkstone/arcrun-rag#442，見 cardreconcile.go）────
+	// ReconCheckedAt＝最後一次對過這份停工檔的時間（unix 秒），決定多久重對一次。
+	// ReconMissing＝最後一次對帳時雲端缺的卡（頁名）；全到＝空。回報文字靠它說「缺哪張」。
+	// 🔴 跨輪要記住的欄位，scan.go 的 carry 必須帶上（漏了＝每輪重對、缺卡說不出來）。
+	ReconCheckedAt int64    `json:"recon_checked_at,omitempty"`
+	ReconMissing   []string `json:"recon_missing,omitempty"`
 }
 
 // IndexCardFail＝一張目錄卡送失敗的病歷。
@@ -260,11 +273,17 @@ func (m *Manifest) ClearTakedown(oldPath string) {
 // QueueTakedownOf＝QueueTakedown ＋ 若那份檔走過向量層，另記它的段數（#296）。e 可為 nil。
 func (m *Manifest) QueueTakedownOf(oldPath, pageName string, e *ManifestEntry) {
 	m.QueueTakedown(oldPath, pageName)
-	if e != nil && e.PassageMode && e.PassageCount > 0 {
-		if m.PendingPassageTrims == nil {
-			m.PendingPassageTrims = map[string]int{}
+	if e != nil {
+		n := e.SrcPassageCount
+		if e.PassageMode {
+			n = e.PassageCount
 		}
-		m.PendingPassageTrims[oldPath] = e.PassageCount
+		if n > 0 {
+			if m.PendingPassageTrims == nil {
+				m.PendingPassageTrims = map[string]int{}
+			}
+			m.PendingPassageTrims[oldPath] = n
+		}
 	}
 }
 

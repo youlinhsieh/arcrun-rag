@@ -77,7 +77,7 @@ func TestDirect_ExtractResumable_刪檔後概念卡逐一下架(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     manifestPath,
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", RemovedWF: "rag_takedown_direct", MaxRemoved: DefaultMaxRemovedRatio,
 	}
 

@@ -177,7 +177,7 @@ func runRouteDownScenario(t *testing.T, minutes, pollSec int, downFor time.Durat
 	cfg := &DirectConfig{
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CardIngestWF: "rag_ingest_card", IngestWF: "rag_ingest_direct", RemovedWF: "rag_takedown_direct",
-		Extractor: "workers-ai", ExtractorExplicit: true,
+		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		MachineLabel: "量測機",
 		MaxRemoved:   DefaultMaxRemovedRatio,
 		Accounts: []AccountConfig{{

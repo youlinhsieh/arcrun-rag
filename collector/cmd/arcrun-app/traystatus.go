@@ -11,17 +11,15 @@ import (
 	"strings"
 )
 
-// trayLines 是托盤面板最上面的兩行狀態字與一個「有新版」旗標。空字串＝那一行不顯示。
+// trayLines 是托盤面板最上面的兩行狀態字。空字串＝那一行不顯示。
 type trayLines struct {
 	Progress string
 	Meter    string
-	Update   bool
 }
 
 // trayLinesFor 由 UIState 組托盤文字。
-func trayLinesFor(st UIState, updateIsReady bool) trayLines {
+func trayLinesFor(st UIState) trayLines {
 	var l trayLines
-	l.Update = updateIsReady
 	p := st.Progress
 	switch {
 	case len(st.Accounts) == 0:

@@ -49,7 +49,12 @@ type ImageReadRequest struct {
 	Caption  string
 	Pass     string
 	PNG      []byte
+	// Kind：這頁預期是什麼（目前只有 ImageKindTable＝圖片表）。雲端可據此要求「照列照欄讀成表格」；舊雲端不認得就忽略。
+	Kind string
 }
+
+// ImageKindTable：這頁是貼成圖片的表（截圖表）——請讀成列欄結構（Markdown 表格），不是一段文字。
+const ImageKindTable = "table"
 
 // ImageReader 讀一頁圖，回文字。測試用假的，正式走 cloudImageReader。
 type ImageReader func(ImageReadRequest) (string, error)
@@ -197,44 +202,52 @@ func trimRepetition(s string) (string, bool) {
 	return s, false
 }
 
+// imageReadOpts：一輪讀圖的選項。
+//
+//	IsCached：這張圖（PNG）的讀圖結果本機已有。已有的不花額度、不佔這輪的「新讀」名額，
+//	          所以長檔每一輪都往前推進，不會每輪都卡在同樣的前 60 頁（inkstone/arcrun-rag#444）。
+//	Budget：這輪最多「新讀」幾頁（0＝預設 maxImageReadPages）。
+type imageReadOpts struct {
+	IsCached func(png []byte) bool
+	Budget   int
+}
+
 // readPDFImages 把 pages（PDF 頁序）逐頁畫圖、讀兩次、比對。
 // 雲端不支援讀圖（ErrImageReadUnsupported）⇒ 回 (nil, 該錯誤)，呼叫端退回舊行為。
 func readPDFImages(data []byte, rep *PDFReadReport, pageName string, rd ImageReader) (*ImageReadResult, error) {
+	return readPDFImagesOpts(data, rep, pageName, rd, imageReadOpts{})
+}
+
+// readPDFImagesOpts＝readPDFImages，多一份「這輪的新讀名額」與「哪些圖已讀過」。
+//
+// 以前一個檔最多讀 60 頁、其餘永遠略過（NRI 240 頁報告 72 頁圖只讀到 60，且下一輪還是同樣那 60 頁）。
+// 現在名額只算「新讀」的頁：讀過的頁（本機快取有）不佔名額，名額用完剩下的頁列入 Skipped，
+// 呼叫端（extractWithWorkersAI）據此回「還沒讀完」，下一輪從快取接著讀、一輪比一輪多，直到全部讀完。
+func readPDFImagesOpts(data []byte, rep *PDFReadReport, pageName string, rd ImageReader, o imageReadOpts) (*ImageReadResult, error) {
 	if rep == nil || len(rep.ImagePageNums) == 0 {
 		return nil, nil
 	}
-	pages := rep.ImagePageNums
+	budget := o.Budget
+	if budget <= 0 {
+		budget = maxImageReadPages
+	}
 	res := &ImageReadResult{Failed: map[int]error{}}
-	// 圖片表所在頁優先讀（超過上限時，被略過的是圖表／照片，不是數字表）。
+	// 圖片表所在頁優先讀（名額不夠時，先讀的是數字表，被往後排的是圖表／照片）。
 	tablePage := map[int]bool{}
 	for _, t := range rep.ImageTables {
 		tablePage[t.Page] = true
 	}
-	// 整份都是圖（掃描檔）⇒ 每頁都當要確認的內容；否則只有圖片表讀兩次，圖表與照片讀一次。
-	wholeScan := rep.Pages > 0 && len(pages) >= rep.Pages
-	if len(pages) > maxImageReadPages {
-		var first, rest []int
-		for _, p := range pages {
-			if tablePage[p] {
-				first = append(first, p)
-			} else {
-				rest = append(rest, p)
-			}
+	var first, rest []int
+	for _, p := range rep.ImagePageNums {
+		if tablePage[p] {
+			first = append(first, p)
+		} else {
+			rest = append(rest, p)
 		}
-		ordered := append(first, rest...)
-		kept := ordered[:maxImageReadPages]
-		res.Skipped = append(res.Skipped, ordered[maxImageReadPages:]...)
-		sort.Ints(kept)
-		sort.Ints(res.Skipped)
-		pages = kept
 	}
-	pngs, rfail, err := renderPDFPagesPNG(data, pages, imageReadDPI)
-	if err != nil {
-		return nil, err
-	}
-	for p, e := range rfail {
-		res.Failed[p] = e
-	}
+	ordered := append(first, rest...)
+	// 整份都是圖（掃描檔）⇒ 每頁都當要確認的內容；否則只有圖片表讀兩次，圖表與照片讀一次。
+	wholeScan := rep.Pages > 0 && len(rep.ImagePageNums) >= rep.Pages
 	caps := map[int]string{}
 	for _, t := range rep.ImageTables {
 		if caps[t.Page] == "" {
@@ -243,56 +256,83 @@ func readPDFImages(data []byte, rep *PDFReadReport, pageName string, rd ImageRea
 			caps[t.Page] += "；" + t.Caption
 		}
 	}
-	for _, p := range pages {
-		png, ok := pngs[p]
-		if !ok {
-			continue
+	newReads := 0
+	// 分批畫圖（一批最多 maxImageReadPages 張）：長檔不必一次把所有頁的 PNG 放進記憶體。
+	for start := 0; start < len(ordered); start += maxImageReadPages {
+		end := start + maxImageReadPages
+		if end > len(ordered) {
+			end = len(ordered)
 		}
-		req := ImageReadRequest{PageName: pageName, Page: p, Caption: caps[p], Pass: ImagePassPrimary, PNG: png}
-		a, err := readOnceMore(rd, req)
-		if errors.Is(err, ErrImageReadUnsupported) {
+		batch := ordered[start:end]
+		pngs, rfail, err := renderPDFPagesPNG(data, batch, imageReadDPI)
+		if err != nil {
 			return nil, err
 		}
-		if err != nil {
-			res.Failed[p] = err
-			continue
+		for p, e := range rfail {
+			res.Failed[p] = e
 		}
-		a, loopA := trimRepetition(a)
-		if strings.TrimSpace(a) == "" {
-			continue // 該頁沒有可讀的字（純照片等）
+		for _, p := range batch {
+			png, ok := pngs[p]
+			if !ok {
+				continue
+			}
+			if o.IsCached == nil || !o.IsCached(png) {
+				if newReads >= budget {
+					res.Skipped = append(res.Skipped, p)
+					continue
+				}
+				newReads++
+			}
+			req := ImageReadRequest{PageName: pageName, Page: p, Caption: caps[p], Pass: ImagePassPrimary, PNG: png}
+			if tablePage[p] {
+				req.Kind = ImageKindTable
+			}
+			a, err := readOnceMore(rd, req)
+			if errors.Is(err, ErrImageReadUnsupported) {
+				return nil, err
+			}
+			if err != nil {
+				res.Failed[p] = err
+				continue
+			}
+			a, loopA := trimRepetition(a)
+			if strings.TrimSpace(a) == "" {
+				continue // 該頁沒有可讀的字（純照片等）
+			}
+			if !wholeScan && !tablePage[p] {
+				// 圖表、照片：讀一次就收（總管 c18860 裁示，成本減半）；不做兩次核對。
+				res.Reads = append(res.Reads, ImagePageRead{Page: p, Text: strings.TrimSpace(a), Caption: caps[p], Flagged: loopA, Diff: loopNote(loopA)})
+				continue
+			}
+			req.Pass = ImagePassCheck
+			b, err := readOnceMore(rd, req)
+			if errors.Is(err, ErrImageReadUnsupported) {
+				return nil, err
+			}
+			pr := ImagePageRead{Page: p, Text: strings.TrimSpace(a), Caption: caps[p]}
+			b, loopB := trimRepetition(b)
+			if err != nil {
+				// 核對讀失敗＝沒有核對過 ⇒ 一樣標需人工確認，不當成已確認
+				pr.Flagged = true
+				pr.Diff = []string{"（核對讀取失敗）"}
+			} else if d := numberDiff(a, b); len(d) > 0 {
+				pr.Flagged = true
+				pr.Diff = d
+			}
+			if err == nil && textSimilarity(a, b) < minTextSimilarity {
+				pr.Flagged = true
+				pr.Diff = append(pr.Diff, "（兩次辨識的文字差異很大）")
+			}
+			if loopA || loopB {
+				// 模型重複亂轉：已從重複處截斷，後半頁可能沒讀到 ⇒ 不當成已確認
+				pr.Flagged = true
+				pr.Diff = append(pr.Diff, "（辨識途中重複亂轉，已截斷，後面的內容可能沒讀到）")
+			}
+			res.Reads = append(res.Reads, pr)
 		}
-		if !wholeScan && !tablePage[p] {
-			// 圖表、照片：讀一次就收（總管 c18860 裁示，成本減半）；不做兩次核對。
-			res.Reads = append(res.Reads, ImagePageRead{Page: p, Text: strings.TrimSpace(a), Caption: caps[p], Flagged: loopA, Diff: loopNote(loopA)})
-			continue
-		}
-		req.Pass = ImagePassCheck
-		b, err := readOnceMore(rd, req)
-		if errors.Is(err, ErrImageReadUnsupported) {
-			return nil, err
-		}
-		pr := ImagePageRead{Page: p, Text: strings.TrimSpace(a), Caption: caps[p]}
-		b, loopB := trimRepetition(b)
-		if err != nil {
-			// 核對讀失敗＝沒有核對過 ⇒ 一樣標需人工確認，不當成已確認
-			pr.Flagged = true
-			pr.Diff = []string{"（核對讀取失敗）"}
-		} else if d := numberDiff(a, b); len(d) > 0 {
-			pr.Flagged = true
-			pr.Diff = d
-		}
-		if err == nil && textSimilarity(a, b) < minTextSimilarity {
-			pr.Flagged = true
-			pr.Diff = append(pr.Diff, "（兩次辨識的文字差異很大）")
-		}
-		if loopA || loopB {
-			// 模型重複亂轉：已從重複處截斷，後半頁可能沒讀到 ⇒ 不當成已確認
-			pr.Flagged = true
-			pr.Diff = append(pr.Diff, "（辨識途中重複亂轉，已截斷，後面的內容可能沒讀到）")
-		}
-		res.Reads = append(res.Reads, pr)
 	}
 	sort.Slice(res.Reads, func(i, j int) bool { return res.Reads[i].Page < res.Reads[j].Page })
+	sort.Ints(res.Skipped)
 	return res, nil
 }
 
@@ -335,7 +375,7 @@ func (r *ImageReadResult) Notes() []string {
 		out = append(out, fmt.Sprintf("其中 %s 的圖片辨識有疑點（兩次數字對不上或辨識途中亂轉），需人工確認；引用這些頁的數字時請說明未經確認，並請對方查原檔。", strings.Join(flagged, "、")))
 	}
 	if n := len(r.Skipped); n > 0 {
-		out = append(out, fmt.Sprintf("另有 %d 頁圖片超過單次讀圖上限（%d 頁）尚未讀，從 PDF 第 %d 頁起。", n, maxImageReadPages, r.Skipped[0]))
+		out = append(out, fmt.Sprintf("另有 %d 頁圖片這一輪尚未讀（每輪最多新讀 %d 頁，其餘會在之後幾輪接著讀完），從 PDF 第 %d 頁起。", n, maxImageReadPages, r.Skipped[0]))
 	}
 	if n := len(r.Failed); n > 0 {
 		var ps []int
@@ -345,7 +385,7 @@ func (r *ImageReadResult) Notes() []string {
 		sort.Ints(ps)
 		var s []string
 		for _, p := range ps {
-			s = append(s, fmt.Sprintf("第 %d 頁", p))
+			s = append(s, fmt.Sprintf("第 %d 頁（%s）", p, shortReason(r.Failed[p])))
 		}
 		out = append(out, fmt.Sprintf("PDF %s 的圖片讀取失敗，內容讀不到。", strings.Join(s, "、")))
 	}
@@ -393,6 +433,7 @@ func cloudImageReader(client *http.Client, url, apiKey string) ImageReader {
 			"page_name":    r.PageName,
 			"page":         r.Page,
 			"caption":      r.Caption,
+			"kind":         r.Kind,
 			"pass":         r.Pass,
 			"mime":         "image/png",
 			"image_base64": base64.StdEncoding.EncodeToString(r.PNG),
@@ -441,6 +482,27 @@ func readOnceMore(rd ImageReader, req ImageReadRequest) (string, error) {
 		return rd(req)
 	}
 	return out, err
+}
+
+// shortReason：讀不到的頁在文件卡上講原因，只留一行短句（雲端錯誤全文可能很長）。
+func shortReason(err error) string {
+	if err == nil {
+		return "原因不明"
+	}
+	s := strings.Join(strings.Fields(err.Error()), " ")
+	if r := []rune(s); len(r) > 60 {
+		s = string(r[:60]) + "…"
+	}
+	return s
+}
+
+// imageCacheHas 回傳「這張圖的讀圖結果本機是否已有」的探測（cachedImageReader 同一把鍵：圖內容＋primary）。
+func imageCacheHas(dir string) func(png []byte) bool {
+	return func(png []byte) bool {
+		sum := sha256.Sum256(png)
+		_, err := os.Stat(filepath.Join(dir, hex.EncodeToString(sum[:16])+"-"+ImagePassPrimary+".txt"))
+		return err == nil
+	}
 }
 
 // cachedImageReader 把讀圖結果存在本機（dir 底下，以圖片內容＋pass 為鍵），同一張圖不重讀。

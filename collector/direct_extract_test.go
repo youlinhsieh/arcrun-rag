@@ -71,7 +71,7 @@ func TestDirectExtractorModeE2E(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 	}
 	results, exit, _ := RunDirectOnce(cfg, false)
@@ -175,7 +175,7 @@ func TestDirectExtractorRemovedClearsLocalCard(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", RemovedWF: "rag_takedown_direct",
 		// 單檔刪除＝removed ratio 100%，預設 0.4 防呆會壓下事件；本測試聚焦下架路，放寬到 1.0
 		//（1 > 1.0×1 為 false → 事件放行）。
@@ -230,7 +230,7 @@ func TestDirectExtractorRemovedNoLocalCardOK(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-		Extractor: "workers-ai", ExtractorExplicit: true,
+		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", RemovedWF: "rag_takedown_direct",
 		MaxRemoved: 1.0,
 	}
@@ -267,7 +267,7 @@ func TestDirectExtractorFailKeepsRetry(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CypherURL:    "https://x.example", Namespace: "demo", APIKey: "demo",
-		Extractor: "workers-ai", ExtractorExplicit: true, MaxRemoved: DefaultMaxRemovedRatio,
+		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true, MaxRemoved: DefaultMaxRemovedRatio,
 	}
 	results, exit, _ := RunDirectOnce(cfg, false)
 	_, fileResults := splitInventory(results) // 結構先行：總覽卡另計（此處 cypher 不通，總覽也 failed）
@@ -311,7 +311,7 @@ func TestMultiAccountInheritsExtractor(t *testing.T) {
 	cfg := &DirectConfig{
 		Manifest:  filepath.Join(t.TempDir(), "m.json"),
 		Library:   "kb",
-		Extractor: "workers-ai", ExtractorExplicit: true,
+		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card",
 		IngestWF:     "rag_ingest_direct",
 		RemovedWF:    "rag_takedown_direct",
@@ -373,7 +373,7 @@ func TestExtractorEmptyBlocksNonTextDirect(t *testing.T) {
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
 		Library: "kb",
-		Extractor: "workers-ai", ExtractorExplicit: true,
+		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		IngestWF:   "rag_ingest_direct",
 		RemovedWF:  "rag_takedown_direct",
 		MaxRemoved: DefaultMaxRemovedRatio,
@@ -425,7 +425,7 @@ func TestT181DefaultsToWorkersAI(t *testing.T) {
 				CypherURL:         "https://unused.example",
 				Namespace:         "demo",
 				APIKey:            "demo",
-				Extractor:         c.extractor,
+				NarrativeRoute: "cards", Extractor:         c.extractor,
 				ExtractorExplicit: c.explicit,
 				MaxRemoved:        DefaultMaxRemovedRatio,
 			}

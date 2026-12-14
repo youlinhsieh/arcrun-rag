@@ -26,6 +26,14 @@ const StallMinFiles = 3
 // stallExtraTries＝自動會好的那幾類，在暫停門檻之後又多撞幾次仍不過，就當作停工。
 const stallExtraTries = 4
 
+// StalledFile＝停工組裡的一份檔。Missing＝上一次本地卡 vs 雲端卡對帳時雲端缺的卡（#442；空＝沒缺或還沒對）。
+type StalledFile struct {
+	Root       string   `json:"-"`
+	Rel        string   `json:"-"`
+	Reconciled bool     `json:"-"` // 對過帳了（Missing 才有意義）
+	Missing    []string `json:"-"`
+}
+
 // StalledGroup＝一個知識庫裡、因同一個原因停工的一批檔。
 type StalledGroup struct {
 	Host        string   `json:"host"`
@@ -38,6 +46,8 @@ type StalledGroup struct {
 	MinFails    int      `json:"min_fails"`
 	MaxFails    int      `json:"max_fails"`
 	Roots       []string `json:"-"` // 受影響的資料夾（只在本機用，不送出）
+	// Files＝這一組裡每一份停工檔（只在本機用，不送出）。事件鍵（知識庫＋檔案）與對帳結果靠它。
+	Files []StalledFile `json:"-"`
 	Fingerprint string   `json:"fingerprint"`
 }
 
@@ -150,6 +160,8 @@ func StalledGroupsMin(host string, manifests map[string]*Manifest, minFiles int)
 			if len(g.Samples) < 5 {
 				g.Samples = append(g.Samples, filepath.Base(p))
 			}
+			g.Files = append(g.Files, StalledFile{Root: root, Rel: p,
+				Reconciled: e.ReconCheckedAt > 0, Missing: append([]string(nil), e.ReconMissing...)})
 			dup := false
 			for _, r := range g.Roots {
 				dup = dup || r == root
@@ -163,6 +175,12 @@ func StalledGroupsMin(host string, manifests map[string]*Manifest, minFiles int)
 	for _, g := range byKey {
 		if g.Count >= minFiles {
 			sort.Strings(g.Samples)
+			sort.Slice(g.Files, func(i, j int) bool {
+				if g.Files[i].Root != g.Files[j].Root {
+					return g.Files[i].Root < g.Files[j].Root
+				}
+				return g.Files[i].Rel < g.Files[j].Rel
+			})
 			out = append(out, *g)
 		}
 	}

@@ -286,3 +286,30 @@ test('站：走正門前先對齊 arcrun-mcp 的部署（最新版本≠現行 �
   assert.equal(v.posts.length, 1);
   assert.ok(r.detail.some((l) => /已補部署/.test(l)));
 });
+
+test('stage 宣告 replaceStaleProbe：上一趟殘留的 MCP_STATIC_TOKEN 直接覆蓋、走完照撤，不必人手動刪（inkstone/Arcrun#668）', async () => {
+  const w = fakeWorldWithSecrets({ existing: true });
+  const r = await frontDoorStation({ cfg: { ...cfg, replaceStaleProbe: true }, env: { FD_NS: 'ns' }, confirm: true, cf, fetchImpl: w.fetchImpl, mint: mintFor(w.fetchImpl) });
+  assert.equal(r.status, 'done');
+  assert.equal(w.secrets.MCP_STATIC_TOKEN, undefined, '覆蓋後走完照撤，不留殘留');
+  assert.ok(w.log.includes('PUT') && w.log.includes('DELETE'));
+});
+
+test('一次性憑證：撤的時候撞 10215（期間別條線部署了）→ 補部署後再撤一次，不留殘留（inkstone/Arcrun#668）', async () => {
+  const v = fakeVersionsApi();
+  const w = fakeWorldWithSecrets();
+  let delCount = 0;
+  const fx = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('/versions') || u.includes('/deployments')) return v.fetchImpl(url, init);
+    if (u.includes('/secrets/') && init.method === 'DELETE' && delCount++ === 0) {
+      return Response.json({ success: false, errors: [{ code: 10215, message: 'latest version not deployed' }] });
+    }
+    return w.fetchImpl(url, init);
+  };
+  const cred = await mintProbeCredential({ accountId: 'acc', cfToken: 't', script: 'arcrun-mcp', mcpUrl: 'https://mcp.test', fetchImpl: fx, sleep: noSleep });
+  await cred.revoke();
+  assert.equal(delCount, 2);
+  assert.equal(v.posts.length, 1, '撞 10215 後有補部署');
+  assert.equal(w.secrets.MCP_STATIC_TOKEN, undefined);
+});

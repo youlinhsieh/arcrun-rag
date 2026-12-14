@@ -133,7 +133,7 @@ func TestDirect_LargeBacklog_ProcessedInNewestFirstBatches(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 		MaxEventsPerRun: 3,
 	}
@@ -277,7 +277,7 @@ func TestDirect_StarvedBacklog_HealthyFilesEventuallyGetATurn(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 		MaxEventsPerRun: 3,
 	}
@@ -394,7 +394,7 @@ func TestDirect_ResumeAfterInterruption(t *testing.T) {
 			WatchFolders: []string{root},
 			Manifest:     manifestPath,
 			CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-			Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+			Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 			CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 			MaxEventsPerRun: 1, // 模擬「只做一件事就被打斷」
 		}
@@ -478,7 +478,7 @@ func TestDirect_RemovedRetriesOnFailureEvenWithIncrementalSave(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", RemovedWF: "rag_takedown_direct",
 		MaxRemoved: 1.0,
 	}

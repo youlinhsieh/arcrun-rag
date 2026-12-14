@@ -19,7 +19,7 @@ func TestParity430CapsListed(t *testing.T) {
 		}
 	}
 	// 只接背後真的有動作的；Portal 沒位置的匯出診斷檔不准列（列了 Portal 就畫假按鈕）
-	for _, c := range []string{"export-diagnostics"} {
+	for _, c := range []string{"export-diagnostics-unimplemented"} {
 		if strings.Contains(caps, ","+c+",") {
 			t.Errorf("caps 不該有 %s", c)
 		}
@@ -111,5 +111,38 @@ func TestCleanupPlanTextListsWhatGoes(t *testing.T) {
 	}
 	if strings.Contains(s, "卡I") {
 		t.Error("最多列 8 筆")
+	}
+}
+
+// #430 第 18 則：求救頁「匯出診斷檔」標題在小幫手裡可按 → 小幫手跳存檔框
+func TestExportDiagnosticsFromHelpPage(t *testing.T) {
+	caps := "," + strings.Join(buildHelperStatus(UIState{}).Helper.Caps, ",") + ","
+	if !strings.Contains(caps, ",export-diagnostics,") {
+		t.Fatal("caps 缺 export-diagnostics")
+	}
+	h := newFakeHost()
+	h.diagPath = "/Users/leo/Desktop/arcrun-diagnostics.json"
+	handleHelperMessage(h, twoAccounts(), 0, act("export-diagnostics", ""))
+	waitSent(t, h)
+	if r, ok := lastResult(h); !ok || !r.OK || !strings.Contains(r.Msg, "arcrun-diagnostics.json") {
+		t.Fatalf("存好要回存到哪：%+v", r)
+	}
+	// 取消存檔框：不回任何結果
+	h2 := newFakeHost()
+	handleHelperMessage(h2, twoAccounts(), 0, act("export-diagnostics", ""))
+	time.Sleep(80 * time.Millisecond)
+	h2.mu.Lock()
+	n, sent := h2.diagN, len(h2.sent)
+	h2.mu.Unlock()
+	if n != 1 || sent != 0 {
+		t.Fatalf("取消時只問一次、不回話：n=%d sent=%d", n, sent)
+	}
+	// 失敗：回原因
+	h3 := newFakeHost()
+	h3.diagErr = errors.New("磁碟滿了")
+	handleHelperMessage(h3, twoAccounts(), 0, act("export-diagnostics", ""))
+	waitSent(t, h3)
+	if r, _ := lastResult(h3); r.OK || !strings.Contains(r.Msg, "磁碟滿了") {
+		t.Fatalf("失敗要講原因：%+v", r)
 	}
 }

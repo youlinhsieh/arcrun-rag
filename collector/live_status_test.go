@@ -76,7 +76,7 @@ func TestStatusAndTreeMoveWhileRoundIsStillRunning(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     manifestPath,
 		CypherURL:    cypher.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 	}
 	results, _, _ := RunDirectOnce(cfg, false)

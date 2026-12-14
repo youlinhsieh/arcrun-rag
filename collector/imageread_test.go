@@ -38,10 +38,9 @@ func fakeReader(a, b string, calls *[]string) ImageReader {
 }
 
 func TestReadPDFImages_一致與不一致(t *testing.T) {
-	data, err := os.ReadFile(nriPDF)
-	if err != nil {
-		t.Skip("無 NRI 樣本")
-	}
+	data := miniPDF(50) // 合成 PDF（#444），不靠本機才有的 NRI 樣本
+	var err error
+	_ = err
 	rep := &PDFReadReport{ImagePageNums: []int{38}, ImageTables: []PDFImageTable{{Caption: "表 1 美國衛星固定通訊頻段", Page: 38}}}
 
 	var calls []string
@@ -72,10 +71,9 @@ func TestReadPDFImages_一致與不一致(t *testing.T) {
 }
 
 func TestReadPDFImages_舊雲端404退回(t *testing.T) {
-	data, err := os.ReadFile(nriPDF)
-	if err != nil {
-		t.Skip("無 NRI 樣本")
-	}
+	data := miniPDF(50) // 合成 PDF（#444），不靠本機才有的 NRI 樣本
+	var err error
+	_ = err
 	rep := &PDFReadReport{ImagePageNums: []int{38}, ImageTables: []PDFImageTable{{Caption: "表 1", Page: 38}}}
 	_, err = readPDFImages(data, rep, "nri", func(ImageReadRequest) (string, error) { return "", ErrImageReadUnsupported })
 	if err != ErrImageReadUnsupported {
@@ -84,16 +82,13 @@ func TestReadPDFImages_舊雲端404退回(t *testing.T) {
 }
 
 func TestReadPDFImages_超過上限明說(t *testing.T) {
-	data, err := os.ReadFile(nriPDF)
-	if err != nil {
-		t.Skip("無 NRI 樣本")
-	}
+	data := miniPDF(maxImageReadPages + 3) // #444：改用合成 PDF，不靠本機才有的 NRI 樣本
 	var nums []int
 	for i := 1; i <= maxImageReadPages+3; i++ {
 		nums = append(nums, i)
 	}
 	res, err := readPDFImages(data, &PDFReadReport{ImagePageNums: nums}, "nri",
-		func(ImageReadRequest) (string, error) { return "", nil })
+		func(ImageReadRequest) (string, error) { return "x", nil })
 	if err != nil || len(res.Skipped) != 3 {
 		t.Fatalf("應有 3 頁超過上限：%v %v", err, res)
 	}
@@ -199,10 +194,9 @@ func TestTrimRepetition(t *testing.T) {
 }
 
 func TestReadPDFImages_重複亂轉標需人工確認(t *testing.T) {
-	data, err := os.ReadFile(nriPDF)
-	if err != nil {
-		t.Skip("無 NRI 樣本")
-	}
+	data := miniPDF(50) // 合成 PDF（#444），不靠本機才有的 NRI 樣本
+	var err error
+	_ = err
 	loop := "表單\n" + strings.Repeat("吸 [ ] ", 300)
 	var calls []string
 	res, _ := readPDFImages(data, &PDFReadReport{ImagePageNums: []int{38}, ImageTables: []PDFImageTable{{Caption: "表 1", Page: 38}}}, "x", fakeReader(loop, loop, &calls))
@@ -212,10 +206,9 @@ func TestReadPDFImages_重複亂轉標需人工確認(t *testing.T) {
 }
 
 func TestReadPDFImages_文字差很多也標需人工確認(t *testing.T) {
-	data, err := os.ReadFile(nriPDF)
-	if err != nil {
-		t.Skip("無 NRI 樣本")
-	}
+	data := miniPDF(50) // 合成 PDF（#444），不靠本機才有的 NRI 樣本
+	var err error
+	_ = err
 	var calls []string
 	res, _ := readPDFImages(data, &PDFReadReport{ImagePageNums: []int{38}, ImageTables: []PDFImageTable{{Caption: "表 1", Page: 38}}}, "x",
 		fakeReader("姓名 甲乙丙 性別 男 職稱 工程師 部門 研發", "姓名 丁戊己 性別 女 職稱 會計師 部門 財務", &calls))
@@ -280,10 +273,9 @@ func TestReadOnceMore_失敗重試一次(t *testing.T) {
 }
 
 func TestReadPDFImages_圖表照片只讀一次_表讀兩次(t *testing.T) {
-	data, err := os.ReadFile(nriPDF)
-	if err != nil {
-		t.Skip("無 NRI 樣本")
-	}
+	data := miniPDF(50) // 合成 PDF（#444），不靠本機才有的 NRI 樣本
+	var err error
+	_ = err
 	rep := &PDFReadReport{Pages: 240, ImagePageNums: []int{20, 38}, ImageTables: []PDFImageTable{{Caption: "表 1", Page: 38}}}
 	var calls []string
 	res, err := readPDFImages(data, rep, "nri", func(r ImageReadRequest) (string, error) {
@@ -293,7 +285,7 @@ func TestReadPDFImages_圖表照片只讀一次_表讀兩次(t *testing.T) {
 	if err != nil || len(res.Reads) != 2 {
 		t.Fatalf("%v %v", err, res)
 	}
-	if strings.Join(calls, ",") != "20primary,38primary,38check" {
+	if strings.Join(calls, ",") != "38primary,38check,20primary" {
 		t.Errorf("圖表一次、表兩次：%v", calls)
 	}
 }

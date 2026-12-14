@@ -92,7 +92,7 @@ func runConcurrencyFixture(t *testing.T, fileConcurrency, nFiles int, delay time
 		WatchFolders: []string{root},
 		Manifest:     manifestPath,
 		CypherURL:    cypher.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 		MaxEventsPerRun: 100, FileConcurrency: fileConcurrency,
 	}
@@ -221,7 +221,7 @@ func TestDirectConcurrency_SecondRoundSendsNothing(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CypherURL:    cypher.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 		MaxEventsPerRun: 100, FileConcurrency: 4,
 	}

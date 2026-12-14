@@ -97,7 +97,7 @@ func TestDirect_卡上有身分證號_自動改寫不拒收(t *testing.T) {
 	cfg := &DirectConfig{
 		WatchFolders: []string{root}, Manifest: filepath.Join(t.TempDir(), "m.json"),
 		CypherURL: srv.URL, Namespace: "demo", APIKey: "demo", Library: "kb",
-		Extractor: "workers-ai", ExtractorExplicit: true, CardIngestWF: "rag_ingest_card",
+		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true, CardIngestWF: "rag_ingest_card",
 		MaxRemoved: DefaultMaxRemovedRatio,
 	}
 	results, exit, _ := RunDirectOnce(cfg, false)

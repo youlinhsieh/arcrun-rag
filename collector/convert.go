@@ -20,11 +20,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"golang.org/x/text/unicode/norm"
+	"arcrun-rag/officetext"
 )
 
 // ErrNoText：檔案讀得到、格式也認得，但**抽不出任何文字**。
@@ -32,11 +31,11 @@ import (
 // 為什麼要有這個獨立錯誤：掃描件／翻拍的 PDF 就是這種——PDFium 不做 OCR，會回空字串。
 // 這時**絕不能靜默略過**（那正是 leo 撞到的病：丟檔進去沒反應、用戶以為進去了其實是空的）。
 // 呼叫端必須把它轉成使用者看得懂的訊息。
-var ErrNoText = fmt.Errorf("檔案裡沒有可抽取的文字")
+var ErrNoText = officetext.ErrNoText
 
 // ErrUnsupported：副檔名不在支援清單內。與 ErrNoText 分開，因為給用戶的說法不同
 // （「這種檔案我還不會讀」vs「這個檔看起來是掃描的圖」）。
-var ErrUnsupported = fmt.Errorf("尚未支援的檔案格式")
+var ErrUnsupported = officetext.ErrUnsupported
 
 // extractor 吃檔案位元組，吐純文字。
 type extractor func(data []byte) (string, error)
@@ -56,6 +55,8 @@ type extractor func(data []byte) (string, error)
 // **JSON 多花 2.1 倍 token**——因為每一列都要重複寫一次欄位名。
 // 且 Markdown 與卡片格式同語言，萃出來的卡自然帶得走表格。
 var extractors = map[string]extractor{
+	// docx／csv／xlsx／pptx 的抽取＋正規化是 officetext 套件的「唯一一份」實作
+	// （inkstone/Arcrun#656：雲端 WASM 零件 office_text 編的是同一份原始碼，兩邊轉出逐字相同）。
 	".docx": extractDocx,
 	".csv":  extractCSV,
 	".xlsx": extractXLSX,
@@ -209,57 +210,10 @@ func decodeUTF16(b []byte, bigEndian bool) string {
 //     會導致**使用者搜不到自己的檔案**。NFKC 把它們摺回正常字。這是廉價保險，
 //     對其他來源同樣有效。
 //  2. 去掉控制字元、統一換行、壓掉過量空行——PDF 抽出的文字常夾雜排版殘渣。
-func normalizeText(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = norm.NFKC.String(s)
-
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		// 保留換行與 tab；其餘控制字元（PDF 常見的 \x00、\f 等）丟掉。
-		if r == '\n' || r == '\t' {
-			b.WriteRune(r)
-			continue
-		}
-		if unicode.IsControl(r) {
-			continue
-		}
-		b.WriteRune(r)
-	}
-
-	// 連續 3 個以上換行壓成 2 個（保留段落感，去掉整頁空白）。
-	out := b.String()
-	for strings.Contains(out, "\n\n\n") {
-		out = strings.ReplaceAll(out, "\n\n\n", "\n\n")
-	}
-	return strings.TrimSpace(out)
-}
+func normalizeText(s string) string { return officetext.NormalizeText(s) }
 
 // normalizeFormatting 與 normalizeText 做同樣的格式清理，
 // 但**不**套 NFKC 正規化。給 preNormExtractors 的抽取器用：
 // 它們已在 XML CharData 層套完 NFKC，結構標記在之後才組裝，
 // 不應再被 NFKC 二次轉換（例如全形「（備註）」→ 半形「(備註)」）。
-func normalizeFormatting(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		if r == '\n' || r == '\t' {
-			b.WriteRune(r)
-			continue
-		}
-		if unicode.IsControl(r) {
-			continue
-		}
-		b.WriteRune(r)
-	}
-
-	out := b.String()
-	for strings.Contains(out, "\n\n\n") {
-		out = strings.ReplaceAll(out, "\n\n\n", "\n\n")
-	}
-	return strings.TrimSpace(out)
-}
+func normalizeFormatting(s string) string { return officetext.NormalizeFormatting(s) }

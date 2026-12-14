@@ -9,6 +9,7 @@ require (
 )
 
 require (
+	arcrun-rag/officetext v0.0.0 // indirect
 	git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3 // indirect
 	github.com/bep/debounce v1.2.1 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
@@ -48,3 +49,6 @@ require (
 require arcrun-rag/collector v0.0.0
 
 replace arcrun-rag/collector => ../..
+
+// collector 自己的 replace 不會帶過來（Go 只認主模組的 replace），officetext 子模組要在這裡再指一次（inkstone/Arcrun#656 之後）。
+replace arcrun-rag/officetext => ../../officetext

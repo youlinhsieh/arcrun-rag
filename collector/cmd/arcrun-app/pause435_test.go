@@ -26,7 +26,7 @@ func TestPause435StatusShowsPaused(t *testing.T) {
 	if len(msg.Accounts) != 1 || msg.Accounts[0].Upload.State != "paused" {
 		t.Fatalf("帳號上傳狀態要是 paused：%+v", msg.Accounts)
 	}
-	if l := trayLinesFor(st, false); l.Progress != "已暫停" {
+	if l := trayLinesFor(st); l.Progress != "已暫停" {
 		t.Fatalf("托盤要寫已暫停：%q", l.Progress)
 	}
 }

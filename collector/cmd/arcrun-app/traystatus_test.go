@@ -9,15 +9,12 @@ func TestTrayLinesProgressAndMeter(t *testing.T) {
 	st := sampleState()
 	st.Working = true
 	st.Progress = UIProgress{Total: 352, Done: 340, Errors: 1}
-	l := trayLinesFor(st, false)
+	l := trayLinesFor(st)
 	if l.Progress != "上傳中 340／352 份・1 份送不上" {
 		t.Errorf("上傳中那行：%q", l.Progress)
 	}
 	if !strings.Contains(l.Meter, "80%") {
 		t.Errorf("碼表那行：%q", l.Meter)
-	}
-	if l.Update {
-		t.Error("沒有新版不該亮更新")
 	}
 }
 
@@ -35,12 +32,9 @@ func TestTrayLinesStates(t *testing.T) {
 		{"同步中但沒數字", UIState{Accounts: []UIAccount{{}}, Working: true}, "同步中…"},
 	}
 	for _, c := range cases {
-		if got := trayLinesFor(c.st, false).Progress; got != c.want {
+		if got := trayLinesFor(c.st).Progress; got != c.want {
 			t.Errorf("%s：got %q want %q", c.name, got, c.want)
 		}
-	}
-	if !trayLinesFor(UIState{}, true).Update {
-		t.Error("有新版備妥要亮「重新啟動以更新」")
 	}
 }
 
@@ -51,7 +45,7 @@ func TestTrayMeterPicksTightestAccount(t *testing.T) {
 		{Battery: &UIBattery{Percent: 12, PctKnown: true, Line: "今日剩餘用量 12%"}},
 		{},
 	}}
-	if got := trayLinesFor(st, false).Meter; got != "今日剩餘用量 12%" {
+	if got := trayLinesFor(st).Meter; got != "今日剩餘用量 12%" {
 		t.Errorf("應講最吃緊的：%q", got)
 	}
 }

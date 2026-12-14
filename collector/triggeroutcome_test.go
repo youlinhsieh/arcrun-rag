@@ -86,7 +86,7 @@ func TestWiring_雲端說沒寫進去就不准蓋已送達的章(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     manifestPath,
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "kb", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 	}
 	results, exit, _ := RunDirectOnce(cfg, false)

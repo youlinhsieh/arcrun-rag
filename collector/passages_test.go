@@ -36,8 +36,12 @@ func TestIsCriticalFolder(t *testing.T) {
 
 func TestPassageRouteFor(t *testing.T) {
 	c := &DirectConfig{}
+	if ok, _ := c.passageRouteFor("/r", "a.md", nil); !ok {
+		t.Fatal("12-13 起預設開（#296 重開）")
+	}
+	c.NarrativeRoute = "cards"
 	if ok, _ := c.passageRouteFor("/r", "a.md", nil); ok {
-		t.Fatal("預設不開")
+		t.Fatal("明寫 cards 才退回舊行為")
 	}
 	c.NarrativeRoute = "passages"
 	if ok, _ := c.passageRouteFor("/r", "a.md", nil); !ok {

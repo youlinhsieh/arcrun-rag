@@ -733,10 +733,12 @@ func Scan(root string, m *Manifest, opts ScanOptions) (*TriggerPayload, error) {
 			ne.CloudCheckedAt = carry.CloudCheckedAt
 			ne.CloudMissingAt = carry.CloudMissingAt
 			ne.NoCloudCard = carry.NoCloudCard
+			ne.SrcPassageHash, ne.SrcPassageCount = carry.SrcPassageHash, carry.SrcPassageCount // #296 重開：漏 carry＝補過的檔每輪重補
 			ne.PassageMode, ne.PassageCount = carry.PassageMode, carry.PassageCount // #296：漏 carry＝下架／縮短時不知道要刪幾段
 			ne.TwinRoot, ne.TwinPath = carry.TwinRoot, carry.TwinPath // #246 c18734：同內容併卡的指向，漏 carry 就每輪重萃
 			ne.TwinOriginPending = carry.TwinOriginPending            // #209 c10693：漏 carry＝本尊的出處永遠推不上去
 			ne.SentSlices = carry.SentSlices                          // #399：漏 carry＝大卡每輪都從頭重寫，永遠送不完
+			ne.ReconCheckedAt, ne.ReconMissing = carry.ReconCheckedAt, carry.ReconMissing // #442：漏 carry＝每輪重對雲端、缺卡說不出來
 		}
 		newEntries[p] = ne
 	}

@@ -64,7 +64,7 @@ func TestE2E_330_被切斷的長請求_真Stage(t *testing.T) {
 	cfg := &DirectConfig{
 		WatchFolders: []string{root}, Manifest: mpath,
 		CypherURL: srv.URL, Namespace: key, APIKey: key,
-		Library: "stage330", Extractor: "workers-ai", ExtractorExplicit: true,
+		Library: "stage330", NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card", MaxRemoved: DefaultMaxRemovedRatio,
 	}
 	entry := func() *ManifestEntry {

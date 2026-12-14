@@ -147,11 +147,19 @@ func extractWithWorkersAI(cypherURL, apiKey, absRoot, relPath string, origin Sou
 		readRep = plainTextReport(readRep, srcText) // 純文字檔也走原文保留（#277）
 	}
 
+	// #444 工頭先評估：讀圖工班派出去之前，先看這份檔裡有哪些文字表、截圖表、掃描頁、是不是長檔，
+	// 評估與讀圖進度留在本機 `.wiki/.assessment/`（查得到）。
+	assess := AssessReport(relPath, readRep)
+
 	// #251：PDF 裡的圖片頁（含整份掃描）寫入時讀一次存成文字。舊雲端沒有讀圖入口 ⇒ 維持原行為。
+	// #444：每輪最多「新讀」maxImageReadPages 頁，讀過的頁（本機快取）不佔名額；剩下的 pending，
+	// 見下面回 extractInProgress——檔案不會被當成讀完，下一輪從快取接著讀，直到全部讀完。
+	pendingImagePages, totalImagePages := 0, 0
 	if (err == nil || errors.Is(err, ErrNoText)) && readRep != nil && len(readRep.ImagePageNums) > 0 {
-		rd := cachedImageReader(filepath.Join(wikiDirFor(absRoot, ""), ".imageread-cache"),
+		cacheDir := filepath.Join(wikiDirFor(absRoot, ""), ".imageread-cache")
+		rd := cachedImageReader(cacheDir,
 			cloudImageReader(imageReadHTTP, workersAIReadImageURL(cypherURL), apiKey))
-		if res, rerr := readPDFImages(raw, readRep, pageName, rd); rerr == nil && res != nil {
+		if res, rerr := readPDFImagesOpts(raw, readRep, pageName, rd, imageReadOpts{IsCached: imageCacheHas(cacheDir)}); rerr == nil && res != nil {
 			if t := res.Text(); t != "" {
 				if strings.TrimSpace(srcText) == "" {
 					srcText = t
@@ -160,9 +168,12 @@ func extractWithWorkersAI(cypherURL, apiKey, absRoot, relPath string, origin Sou
 				}
 				err = nil
 			}
+			pendingImagePages, totalImagePages = len(res.Skipped), len(readRep.ImagePageNums)
+			assess.RecordRead(res)
 			readRep = readRep.afterRead(res)
 		}
 	}
+	_ = SaveAssessment(absRoot, relPath, assess) // 評估紀錄寫不下不影響萃取
 	if err != nil {
 		return nil, fmt.Errorf("轉檔失敗（%s）：%w", relPath, err)
 	}
@@ -181,7 +192,8 @@ func extractWithWorkersAI(cypherURL, apiKey, absRoot, relPath string, origin Sou
 	// 改走一般化的「分段、本機存書籤、每天接著讀」機制（extract_resume.go）。
 	// 這是**任何**大檔的共通路，不綁定文件形狀（不做「查表型偵測」之類的特判）。
 	if len(srcText) > maxWorkersAIExtractBytes {
-		return extractResumableWorkersAIWith(url, apiKey, absRoot, relPath, srcText, origin, retry, readRep.VerbatimSections(), notes...)
+		cards, rerr := extractResumableWorkersAIWith(url, apiKey, absRoot, relPath, srcText, origin, retry, readRep.VerbatimSections(), notes...)
+		return withPendingImagePages(cards, rerr, pendingImagePages, totalImagePages)
 	}
 
 	output, legacyCard, err := callWorkersAIExtract(workersAIHTTP, url, apiKey, pageName, srcText, extractRequestFor(srcText), retry)
@@ -204,7 +216,7 @@ func extractWithWorkersAI(cypherURL, apiKey, absRoot, relPath string, origin Sou
 			return nil, berr
 		}
 		// 沒有可萃概念＝合法結果：不產卡，00-INDEX 列「空」（同 gemma 路）。
-		return cards, nil
+		return withPendingImagePages(cards, nil, pendingImagePages, totalImagePages)
 	}
 
 	// legacy fallback：舊雲端（不認得 prompt）回 `card`（舊格式 markdown）。
@@ -319,4 +331,26 @@ func postWorkersAIExtract(client *http.Client, url, apiKey string, retry bool, p
 		return "", "", fmt.Errorf("雲端沒有回傳卡片內容")
 	}
 	return parsed.Output, parsed.Card, nil
+}
+
+// withPendingImagePages：圖片頁這輪沒讀完（名額用完）時，把「成功」改回 *extractInProgress——
+// 這輪讀到的內容照樣落卡上雲，但檔案不算讀完（direct.go 不蓋「已送達」章、不記失敗），
+// 下一輪 Scan 自然再補一發，從本機讀圖快取接著讀剩下的頁（inkstone/arcrun-rag#444）。
+// 已經是 *extractInProgress（文字分段也沒讀完）就保留它，文字那邊本來就會再來一輪。
+func withPendingImagePages(cards []string, err error, pending, total int) ([]string, error) {
+	if pending <= 0 {
+		return cards, err
+	}
+	if err != nil {
+		return cards, err // 失敗或文字分段續讀中：本來就會再來，不改
+	}
+	done := total - pending
+	pct := 0
+	if total > 0 {
+		pct = done * 100 / total
+	}
+	return cards, &extractInProgress{
+		Cards: cards, Done: done, Total: total, Percent: pct,
+		note: fmt.Sprintf("這份檔有 %d 頁圖片，這一輪讀了 %d 頁，剩下 %d 頁之後幾輪接著讀（已讀的不會重讀）", total, done, pending),
+	}
 }

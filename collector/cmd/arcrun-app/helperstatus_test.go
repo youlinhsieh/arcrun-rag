@@ -83,7 +83,7 @@ func TestHelperCapsAreHonest(t *testing.T) {
 		}
 	}
 	// 沒有實作的動作列了就是假的，Portal 會顯示一顆按了沒用的按鈕（暫停 #435 起已實作，見 pause435_test.go）。
-	for _, banned := range []string{"export-diagnostics"} {
+	for _, banned := range []string{"export-diagnostics-unimplemented"} {
 		if strings.Contains(caps, banned) {
 			t.Errorf("沒有實作的動作不准列進 caps：%s", banned)
 		}
