@@ -300,7 +300,7 @@ const STALL_MS = 300000; // 5 分鐘
 // 對 @<commit> 則**永久不變、永不供舊**。⇒ 推 bundle 的收尾步驟＝
 //   ① cd bundles repo && git rev-parse HEAD ② 換掉下面這行 ③ 部署本 worker（見 install-flow-map §3.5）
 // **漏做 ②③ ＝ 用戶永遠拿舊版**，比 @main 更明確地壞 ⇒ 好處是「壞法可預測、驗一次就知道」。
-const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@609a5921915e83c0ddbed37414feeaf3654806f4';
+const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@b9a1c0a265e0f40a19a81d6333f0d753e65c8bfa';
 const BUNDLE_BUILT = '2026-12-14'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
 function bundleBase(env) {
   return (env && env.BUNDLE_BASE ? String(env.BUNDLE_BASE) : DEFAULT_BUNDLE_BASE).replace(/\/+$/, '');
@@ -3462,6 +3462,73 @@ async function listAccountWorkerNames(token, accountId) {
 }
 
 /**
+ * inkstone/Arcrun#670：manifest 要求 Durable Object、線上那顆卻沒綁上它 ⇒ 這顆「不是最新」。
+ *
+ * 為什麼要有：差異更新只看內容指紋（sha256）。DO 是在「部署那一刻」才補上的；
+ * 一顆 worker 若是在安裝器學會 DO 之前就已經是這個內容（例：stage 的 arcrun-kbdb 被舊路徑部署過），
+ * 指紋一樣 ⇒ 被略過、「立即更新」回「已是最新」⇒ 佇列永遠裝不上，卻看不出來。
+ * 純函式：`liveByName` 是 { 零件名: 線上 bindings 陣列 | null（讀不到）}；讀不到不算缺（問不到 ≠ 缺）。
+ * `unsupported`＝這個帳號已被證實裝不上 DO（免費方案被 CF 拒收）的零件名集合，不再每次重推。
+ * @returns {string[]} 缺 DO 的零件名
+ */
+export function workersMissingRequiredDo(core, liveByName, unsupported) {
+  const out = [];
+  for (const entry of (core || [])) {
+    const specs = durableObjectSpecs(entry);
+    if (!specs.length) continue;
+    const mg = entry.requires && entry.requires.do_migrations;
+    if (!mg || typeof mg.tag !== 'string' || !mg.tag) continue; // 沒 migration 本來就裝不上，不當成缺
+    if (unsupported && unsupported.has(entry.name)) continue;
+    const live = liveByName ? liveByName[entry.name] : null;
+    if (!Array.isArray(live)) continue;
+    const have = new Set(live.filter((b) => b && b.type === 'durable_object_namespace').map((b) => b.name));
+    if (specs.some((sp) => !have.has(sp.binding))) out.push(entry.name);
+  }
+  return out;
+}
+
+const doUnsupportedKey = (accountId) => 'do-unsupported:' + accountId;
+
+/** 這個帳號在「這一版 bundle」上已被證實裝不上 DO 的零件名（讀不到就當沒有）。 */
+async function readDoUnsupported(env, accountId) {
+  try {
+    const rec = await env.INSTALLER_KV.get(doUnsupportedKey(accountId), 'json');
+    if (rec && rec.bundleBase === bundleBase(env) && Array.isArray(rec.names)) return new Set(rec.names);
+  } catch (_) { /* 讀不到＝當沒有 */ }
+  return new Set();
+}
+
+async function markDoUnsupported(env, accountId, name) {
+  try {
+    const cur = await readDoUnsupported(env, accountId);
+    cur.add(name);
+    await env.INSTALLER_KV.put(doUnsupportedKey(accountId), JSON.stringify({ bundleBase: bundleBase(env), names: [...cur] }), { expirationTtl: 90 * 86400 });
+  } catch (_) { /* 留不下標記只是下次多推一次，不炸安裝 */ }
+}
+
+/**
+ * 問帳號現實：manifest 要 DO 的那幾顆，線上有沒有綁。每顆一次 settings 讀取（目前只有 arcrun-kbdb 一顆）。
+ * 回 Set<名字>；任何一顆問不到就當沒缺（不拿「問不到」當證據）。
+ */
+async function findDoGaps(env, token, accountId, manifest) {
+  const gaps = new Set();
+  try {
+    const want = (manifest.core || []).filter((e) => durableObjectSpecs(e).length);
+    if (!want.length) return gaps;
+    const unsupported = await readDoUnsupported(env, accountId);
+    const liveByName = {};
+    for (const e of want) {
+      try {
+        const live = await cfFetch(token, `/accounts/${accountId}/workers/scripts/${encodeURIComponent(e.name)}/settings`);
+        liveByName[e.name] = (live && live.bindings) || [];
+      } catch (_) { liveByName[e.name] = null; }
+    }
+    for (const n of workersMissingRequiredDo(want, liveByName, unsupported)) gaps.add(n);
+  } catch (_) { /* 問不到＝沒缺 */ }
+  return gaps;
+}
+
+/**
  * 這一輪該有的名字裡，**哪幾個不在帳號上**（純函式，好測）。
  *
  * `present` 傳 null／undefined ＝「這次列不到」⇒ 回空陣列（不製造假的「缺件」報告），
@@ -5071,7 +5138,10 @@ async function runInstallSteps(env, sid, progress, force) {
       } catch (e) {
         progress.result.accountScriptListError = String((e && e.message) || e);
       }
-      const accountHas = (name) => (accountScripts ? accountScripts.has(name) : null);
+      // inkstone/Arcrun#670：manifest 要 Durable Object、線上卻沒綁的零件，一律當「要重推」（跟不在帳號上同一票否決）。
+      const doGaps = await findDoGaps(env, token, accountId, manifest);
+      if (doGaps.size) progress.result.durableObjectGaps = [...doGaps];
+      const accountHas = (name) => (doGaps.has(name) ? false : (accountScripts ? accountScripts.has(name) : null));
       // #342 遙測：這輪是新裝還是更新（帳號上已有部署紀錄或核心 worker ＝更新）。接力續跑不覆蓋第一輪的判斷。
       if (!progress.result.mode) {
         progress.result.mode = (prevDeployState || (accountScripts && accountScripts.has('arcrun-cypher-executor'))) ? 'update' : 'install';
@@ -5175,7 +5245,7 @@ async function runInstallSteps(env, sid, progress, force) {
       //    列不到清單（accountScripts === null）時**也不准走這條快路徑**：
       //    無法確認就沒有資格宣告「都沒有變動」，改走下面逐顆那條（它會逐顆再判一次）。
       const missingAll = missingFromAccount(manifest.core.map((c) => c.name), accountScripts);
-      const accountAllPresent = !!accountScripts && missingAll.length === 0;
+      const accountAllPresent = !!accountScripts && missingAll.length === 0 && doGaps.size === 0;
       if (accountScripts && missingAll.length) {
         // 留痕：這一輪為什麼沒有整批跳過。少了什麼要看得見，不是安靜地多推幾顆。
         progress.result.accountMissingAtStart = missingAll;
@@ -5309,7 +5379,7 @@ async function runInstallSteps(env, sid, progress, force) {
         //   prepare：只上傳不啟用，且**不寫已部署帳本**（它還沒部署，帳本不准說謊，#179）。
         //   switch ：這顆已有同內容的準備版 ⇒ 只切換；沒有（或內容對不上）就走原本的直接部署。
         const prepRec = progress.preparedVersions && progress.preparedVersions[entry.name];
-        const prepReady = !!(prepRec && prepRec.id && prepRec.sha === entryContentSha(entry));
+        const prepReady = !!(prepRec && prepRec.id && prepRec.sha === entryContentSha(entry)) && !doGaps.has(entry.name); // #670：缺 DO 的顆備版不能建 DO，只能直接部署
         // （prepare 且已準備過同一份內容的顆，已在上面額度判斷之前處理掉。）
         const versionOnly = progress.updateMode === 'prepare';
         if (versionOnly) {
@@ -5351,6 +5421,15 @@ async function runInstallSteps(env, sid, progress, force) {
         }
         progress.result.deployedNames.push(r.name);
         progress.state = 'running'; // 這一顆平安做完，恢復 running（上面是被砍時的保底）
+        // inkstone/Arcrun#670：DO 這次補上了／裝不上都要看得見；裝不上就記一筆，下次不再為它每輪重推。
+        if (r.durableObjectAdded && r.durableObjectAdded.length) {
+          progress.result.durableObjectAdded = (progress.result.durableObjectAdded || []).concat(r.durableObjectAdded.map((b) => `${r.name}:${b}`));
+        }
+        if (r.durableObjectNote) {
+          if (!Array.isArray(progress.result.durableObjectNotes)) progress.result.durableObjectNotes = [];
+          progress.result.durableObjectNotes.push(`${r.name}：${r.durableObjectNote}`);
+        }
+        if (r.durableObjectSkipped) await markDoUnsupported(env, accountId, r.name);
         if (r.usedFallback) progress.result.bundleFallbackUsed = true;
         // inkstone/Arcrun#190：對外路由沒開起來＝這顆零件別人打不到。不擋安裝，但**必須看得見**
         //（舊寫法是空 catch，用戶會拿到一台「安裝成功」但零件互相打不通的實例）。
@@ -7840,6 +7919,9 @@ async function instanceAlreadyCurrent(env, accountId) {
     const present = await listAccountWorkerNames(tok.access_token, accountId);
     const missing = missingFromAccount(manifest.core.map((c) => c.name), present);
     if (missing.length) return { current: false, reason: 'missing_workers' };
+    // inkstone/Arcrun#670：內容一樣、但 manifest 要的 Durable Object 沒綁上 ⇒ 不是最新（否則寫入佇列永遠補不到）
+    const doGaps = await findDoGaps(env, tok.access_token, accountId, manifest);
+    if (doGaps.size) return { current: false, reason: 'missing_durable_object:' + [...doGaps].join(',') };
     return { current: true, reason: 'ok' };
   } catch (_) {
     return { current: false, reason: 'unknown' };

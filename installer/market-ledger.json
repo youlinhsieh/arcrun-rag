@@ -2635,6 +2635,107 @@
       "previous": "2026.12.14-15f256c",
       "floor_bundle_version": "1.4.447",
       "ui_fingerprint": "d0a0a15db2ed8c43037b7a78388734c1e5609771a9085f51592d28b66a633c50"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.14-d0a0a15",
+      "target": "prod",
+      "at": "2026-12-14T09:26:17.249Z",
+      "ticket": "Arcrun#657",
+      "previous": "2026.12.14-15f256c",
+      "floor_bundle_version": "1.4.447",
+      "ui_fingerprint": "d0a0a15db2ed8c43037b7a78388734c1e5609771a9085f51592d28b66a633c50"
+    },
+    {
+      "version": "2026.12.14-ee998db",
+      "target": "prod",
+      "at": "2026-12-14T09:36:17.914Z",
+      "ticket": "Arcrun#657",
+      "previous": "2026.12.14-4c2398c",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.105.0",
+          "to": "0.105.2",
+          "kind": "updated"
+        },
+        {
+          "id": "kb",
+          "from": "1.10.1",
+          "to": "1.10.2",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.17-23de74c",
+      "target": "stage",
+      "at": "2026-12-17T06:43:08.697Z",
+      "ticket": null,
+      "previous": "2026.12.14-d0a0a15",
+      "floor_bundle_version": "1.4.447",
+      "ui_fingerprint": "23de74cc0f0f03b5cbf5103e2dc4f7e1ef8b9fa68add41f6c1998a1f3710b684"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.17-45536b5",
+      "target": "stage",
+      "at": "2026-12-17T08:11:25.833Z",
+      "ticket": null,
+      "previous": "2026.12.17-23de74c",
+      "floor_bundle_version": "1.4.447",
+      "ui_fingerprint": "45536b533ad76610fa0fe7b466f3c7a48f27493028f4acdb882e8e4cae8f6249"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.17-162ffdf",
+      "target": "stage",
+      "at": "2026-12-17T08:15:10.463Z",
+      "ticket": null,
+      "previous": "2026.12.17-45536b5",
+      "floor_bundle_version": "1.4.447",
+      "ui_fingerprint": "162ffdf1142148ee2346a5295f5ad85f2bf1e4d7377d48ba90c3c9b29bffe875"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.17-7284ef7",
+      "target": "stage",
+      "at": "2026-12-17T08:41:43.883Z",
+      "ticket": null,
+      "previous": "2026.12.17-162ffdf",
+      "floor_bundle_version": "1.4.447",
+      "ui_fingerprint": "7284ef72c8fabeab2883aba4e548cd23d9bf4f61bf3f2709219f6302c4a7c0ba"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.17-65c32bc",
+      "target": "stage",
+      "at": "2026-12-17T09:49:35.917Z",
+      "ticket": null,
+      "previous": "2026.12.17-45536b5",
+      "floor_bundle_version": "1.4.447",
+      "ui_fingerprint": "65c32bcb3a4f7b1cc5e76e1c2754069a5bd5af70a9dbe976130c7eeef4b373f9"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.17-44b2150",
+      "target": "stage",
+      "at": "2026-12-17T10:35:54.767Z",
+      "ticket": null,
+      "previous": "2026.12.17-65c32bc",
+      "floor_bundle_version": "1.4.447",
+      "ui_fingerprint": "44b2150f2ca1e4df017a26b2b05ce3f7f55594214b620541262bc9136a8fb0bb"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.17-44b2150",
+      "target": "prod",
+      "at": "2026-12-17T14:12:42.033Z",
+      "ticket": "arcrun-rag#452",
+      "previous": "2026.12.17-65c32bc",
+      "floor_bundle_version": "1.4.449",
+      "ui_fingerprint": "44b2150f2ca1e4df017a26b2b05ce3f7f55594214b620541262bc9136a8fb0bb"
     }
   ]
 }

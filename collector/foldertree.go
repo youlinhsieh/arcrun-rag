@@ -142,6 +142,10 @@ type FolderNode struct {
 	// 每份看得到自己的原因＋解法或回報鈕）。**只存本機、不上雲、不進雜湊**：檔名與錯誤是這台電腦的事，
 	// 上行酬載用 StripLocalOnly() 剝掉；與 ErrorFiles 同理，每次重試都會變，不能觸發整棵樹重送。
 	ErrorItems []FolderErrorItem `json:"error_items,omitempty"`
+	// TimedItems＝這一層每份檔最近一次請 AI 整理花了幾秒（inkstone/arcrun-rag#458）。
+	// 畫面只畫圖示＋數字：Done＝✓ N 秒；沒 Done＝轉圈＋這次已等 N 秒（leo 12-17：不寫字，客觀顯示數字）。
+	// 與 ErrorItems 同理只存本機、不上雲、不進雜湊。
+	TimedItems []FolderTimedItem `json:"timed_items,omitempty"`
 	// UnsupportedFiles＝副檔名我們還讀不了的（leo 講的「不支援的格式」）。
 	UnsupportedFiles int `json:"unsupported_files"`
 	// ExcludedFiles＝收檔策略決定不收的（leo 講的「程式碼」多半落在這裡，見 ingestplan.go）。
@@ -190,6 +194,17 @@ type FolderErrorItem struct {
 	// collector 寫快照時不填；與整個 ErrorItems 一樣只存本機、不進雜湊。
 	Reported bool `json:"reported,omitempty"`
 }
+
+// FolderTimedItem＝一份檔的費時（只有數字，沒有給人看的句子）。
+type FolderTimedItem struct {
+	Rel     string `json:"rel"`
+	Name    string `json:"name"`
+	TookSec int    `json:"took_sec"`
+	Done    bool   `json:"done"`
+}
+
+// maxTimedItemsPerNode：一層最多帶幾份檔的費時。
+const maxTimedItemsPerNode = 100
 
 // errorItemDetail 把 manifest 的 LastError 收成畫面放得下的一句：壓成單行、最多 120 字。
 func errorItemDetail(lastError string) string {
@@ -348,6 +363,12 @@ func BuildFolderTree(absRoot, library string, dirs map[string]*dirStat, entries 
 			n.UnsupportedFiles++ // #246 c18750：讀不出字的掃描檔歸不支援（hover 的「另有 N 個不收」），不進 !N
 			continue
 		}
+		if e.LastTookSec > 0 && len(n.TimedItems) < maxTimedItemsPerNode {
+			synced := e.IngestedHash != "" && e.IngestedHash == e.ContentHash
+			if synced || isSlowModelText(e.LastError) {
+				n.TimedItems = append(n.TimedItems, FolderTimedItem{Rel: rel, Name: path.Base(rel), TookSec: e.LastTookSec, Done: synced})
+			}
+		}
 		if e.IngestedHash != "" && e.IngestedHash == e.ContentHash {
 			n.SyncedFiles++
 		} else {
@@ -382,6 +403,7 @@ func BuildFolderTree(absRoot, library string, dirs map[string]*dirStat, entries 
 	// map 走訪順序不定，出錯檔清單排序，輸出才確定。
 	for _, n := range nodes {
 		sort.Slice(n.ErrorItems, func(i, j int) bool { return n.ErrorItems[i].Rel < n.ErrorItems[j].Rel })
+		sort.Slice(n.TimedItems, func(i, j int) bool { return n.TimedItems[i].Rel < n.TimedItems[j].Rel })
 	}
 
 	// 整棵被剪掉的目錄：列出來、講理由，數字留 0 但標 Skipped
@@ -482,6 +504,7 @@ func (t FolderTree) Hash() string {
 	for i := range c.Nodes {
 		c.Nodes[i].ErrorFiles = 0
 		c.Nodes[i].ErrorItems = nil
+		c.Nodes[i].TimedItems = nil
 	}
 	data, err := json.Marshal(c)
 	if err != nil {
@@ -496,6 +519,7 @@ func (t FolderTree) uploadNodes() []FolderNode {
 	out := append([]FolderNode(nil), t.Nodes...)
 	for i := range out {
 		out[i].ErrorItems = nil
+		out[i].TimedItems = nil
 	}
 	return out
 }
@@ -661,7 +685,7 @@ func syncFolderTree(cfg *DirectConfig, absRoot string, m *Manifest, tree FolderT
 }
 
 // syncVersionBeacon＝**一輪最前面**先把「小幫手現在是哪一版」報上去
-//（`inkstone/arcrun-collector#1`，2026-10-31 leo 實測：升級到 0.18.117 後更新中心仍寫 0.18.116）。
+// （`inkstone/arcrun-collector#1`，2026-10-31 leo 實測：升級到 0.18.117 後更新中心仍寫 0.18.116）。
 //
 // 病：版號只搭資料夾樹的便車（daemon_version 與樹同一筆），而樹要排在一整串前置工作之後——
 // 雲端對帳、原文位置修復、掃描、總覽卡、目錄卡，每一發 24〜57 秒；多個資料夾又是一個接一個，
@@ -673,7 +697,7 @@ func syncFolderTree(cfg *DirectConfig, absRoot string, m *Manifest, tree FolderT
 // 所以平常每輪零成本、零額外請求；送失敗（登入頁攔下／斷網）下一輪自動再來。
 //
 // 沒有快照（新資料夾、剛裝）、沒有 manifest、或快照屬於別的知識庫帳號 ⇒ 不送，交給正常流程
-//（那時整棵樹本來就是這一輪第一次算出來，沒有舊的可以先頂）。
+// （那時整棵樹本來就是這一輪第一次算出來，沒有舊的可以先頂）。
 // 送出走的是同一個 syncFolderTree，雜湊閘／退避／最小間隔全部照舊，不另開一條路。
 func syncVersionBeacon(cfg *DirectConfig, root string, now time.Time) *DirectResult {
 	v := daemonVersion()
@@ -809,7 +833,9 @@ func MergeFolderTreeStore(prev FolderTreeStore, fresh map[string]FolderTree, kno
 // 🔴 為什麼要有它（`inkstone/arcrun-rag#153` 第二輪，2026-08-28 實測）：
 // 一輪同步是**一條線**走完的，而對一個健康的雲端實例，每一發呼叫實測要 24〜33 秒
 // （`ARCRUN_TRACE=1` 量的：資料夾總覽 26.3s、目錄索引 24.0/24.1/23.5s、
-//  送出一份筆記 33.2/44.6s）。一個 12 層、10 個檔的資料夾，一輪就是**十幾分鐘**；
+//
+//	送出一份筆記 33.2/44.6s）。一個 12 層、10 個檔的資料夾，一輪就是**十幾分鐘**；
+//
 // leo 真正的設定是三個帳號、好幾千個檔，一輪是**好幾小時**。
 //
 // 而 `folder-trees.json` 從前**只在整輪的最後**才落地
@@ -822,6 +848,7 @@ func MergeFolderTreeStore(prev FolderTreeStore, fresh map[string]FolderTree, kno
 // 與收工時那次 SaveFolderTreeStore 的分工：
 //   - 這裡：只**更新這一個根**，不刪任何東西（還不知道整輪看守哪些根）。
 //   - 收工：跑完整的 MergeFolderTreeStore，該刪的（已不看守的根）在那時才刪。
+//
 // 兩次都是冪等的覆蓋，先寫一次不會讓收工那次結果不同。
 //
 // 失敗一律吞掉：快照是給畫面看的，寫不進去不該擋住同步本體。

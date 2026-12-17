@@ -138,6 +138,9 @@ func (m *Manifest) Progress() SyncProgress {
 		case isLocalNetworkText(e.LastError):
 			// #201：上次只是這台電腦沒連上網路 ⇒ 會自己再試，是排隊中，不是卡住。
 			p.Pending++
+		case isSlowModelText(e.LastError):
+			// #458：模型回得太慢＝還在整理中，不是卡住、也不是失敗（下一輪接著整理、等得更久）。
+			p.Pending++
 		case e.FailCount >= MaxFailBeforeSkip || (e.FailCount > 0 && FixableKind(e.LastError) != ""):
 			// #240 c18620：「無法處理或刻意不處理」（檔案太大、讀不出字、卡位被佔、格式不支援）
 			// 重試也不會好，第一次撞上就歸「!N」，不躺在排隊裡等一件不會發生的事。
@@ -193,12 +196,17 @@ const (
 	// 不准跟上面那個講成同一句——AI 額度的出口是「換一個模型」，而換模型救不了資料庫。
 	// 把它歸錯類，使用者就會去做一件不會有用的事，正是 `inkstone/arcrun-rag#197` 在治的歸錯因。
 	FailCloudDBQuota = "雲端資料庫今天的額度用完了"
+	// inkstone/arcrun-rag#458：知識庫（或它背後的 AI，例如地端 Lemonade）回得太慢、等到逾時、
+	// 連線中途被切斷。這**不是額度**——2026-12-14 大前地端 17 份裡 15 份被講成「今天的 AI 額度用完了」，
+	// 而那台根本不用 Workers AI、剎車也關了；用戶照著那句話去找額度，永遠找不到。
+	// 措辭與 stalled.go StallReason 的 cloud_slow 同一句（兩個面板講同一件事要同一句話）。
+	FailCloudSlow    = "知識庫回應太慢"
 	FailNoTextInFile = "檔案讀不出文字"
 	FailOther        = "其他"
 )
 
 // FailCategories 是分類的**固定順序**（畫面與診斷檔都照這個序，不隨 map 迭代跳動）。
-var FailCategories = []string{FailUnsupportedFormat, FailQuotaExhausted, FailCloudDBQuota, FailNoTextInFile, FailOther}
+var FailCategories = []string{FailUnsupportedFormat, FailQuotaExhausted, FailCloudDBQuota, FailCloudSlow, FailNoTextInFile, FailOther}
 
 // ClassifyFailure 把 collector／雲端吐出的原始錯誤歸進上面四類。
 //
@@ -215,13 +223,20 @@ func ClassifyFailure(raw string) string {
 	// 兩個字，順序一反過來就會被歸成 AI 額度 ⇒ 畫面叫使用者去換模型（見 FailCloudDBQuota）。
 	case isD1QuotaText(raw):
 		return FailCloudDBQuota
+	// 先認**精確**的 AI 額度識別字（上游原文 4006／neurons、QuotaNotice 的「幫你整理了」）。
+	// 2026-08-09（P8）：額度用完的檔，錯誤欄位存的是 QuotaNotice 三句話（quota.go Combined()），
+	// 文案裡刻意沒有「4006」——「幫你整理了」是三句話裡最不會變動的一段（兩個分支都有）。
 	case strings.Contains(raw, "neurons"), strings.Contains(raw, "4006"),
-		strings.Contains(raw, "額度"),
-		// 2026-08-09（P8）：額度用完的檔，錯誤欄位存的是 QuotaNotice 三句話
-		// （quota.go Combined()），文案裡刻意沒有「額度」「4006」這些字——
-		// 少了這兩個識別字，這批檔會被歸進「其他」，畫面上「今天的 AI 額度用完了」
-		// 反而一份都沒有。識別字取三句話裡最不會變動的兩段。
-		strings.Contains(raw, "幫你整理了"), strings.Contains(raw, "會自動恢復"):
+		strings.Contains(raw, "幫你整理了"):
+		return FailQuotaExhausted
+	// 🔴 #458：必須排在下面那個寬鬆的「額度」**之前**。以前這裡還用「會自動恢復」當額度識別字，
+	// 而 stallguard 的逾時句結尾正是「稍後會自動恢復」、路由退避句裡有「雲端額度用光」
+	// ⇒ 地端 AI 回得太慢全被講成「今天的 AI 額度用完了」。
+	case isSlowModelText(raw), isCloudSlowText(raw):
+		return FailCloudSlow
+	case isRouteBackoffText(raw):
+		return FailOther // 這條路連續失敗、暫停中：原因要看上游，不准猜成額度
+	case strings.Contains(raw, "額度"):
 		return FailQuotaExhausted
 	case strings.Contains(raw, "沒有可抽取的文字"):
 		return FailNoTextInFile
@@ -229,6 +244,30 @@ func ClassifyFailure(raw string) string {
 		return FailUnsupportedFormat
 	}
 	return FailOther
+}
+
+// isCloudSlowText＝知識庫回得太慢／等到逾時／連線中途被切斷（#458）。
+// 識別字取自 stallguard.go（record／strike）、cloudcallerr.go 與 Go net/http 的逾時原文，
+// 與 stalled.go StallReason 的 cloud_slow、connection_cut 兩格同源。
+func isCloudSlowText(raw string) bool {
+	if strings.Contains(raw, "等了") && (strings.Contains(raw, "沒有回應") || strings.Contains(raw, "回得太慢")) {
+		return true // stallguard：「「請雲端讀一份文件」等了 N 秒，知識庫「…」回得太慢／沒有回應；…稍後會自動恢復。」
+	}
+	for _, m := range []string{
+		"回得太慢", "等不到回應", "件事都等不到回覆", // stallguard／cloudcallerr 的白話
+		"連線在中途被切斷",                                                   // cloudcallerr（#330）
+		"context deadline exceeded", "Client.Timeout", "i/o timeout", // Go 逾時原文
+	} {
+		if strings.Contains(raw, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// isRouteBackoffText＝routebackoff.go 的「這條路連續失敗 N 次…先停…再試」暫停句。
+func isRouteBackoffText(raw string) bool {
+	return strings.Contains(raw, "這條路連續失敗")
 }
 
 // FailureBreakdown 是「無法同步 F 份」展開後的內容：只有分類與份數，**沒有檔名、沒有解法**。

@@ -3587,3 +3587,9 @@
 | 2026-12-14 07:47Z | stage | 點名 | rag-hand/686-rebuild-rag-ui | c1797234014465121 已交回（0 天前） |
 | 2026-12-14 07:53Z | stage | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（1 天前） |
 | 2026-12-14 07:53Z | stage | 點名 | rag-hand/686-rebuild-rag-ui | c1797234014465121 已交回（0 天前） |
+| 2026-12-14 09:16Z | prod | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（1 天前） |
+| 2026-12-14 09:16Z | prod | 點名 | rag-hand/686-rebuild-rag-ui | c1797234014465121 已交回（0 天前） |
+| 2026-12-14 09:23Z | prod | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（1 天前） |
+| 2026-12-14 09:23Z | prod | 點名 | rag-hand/686-rebuild-rag-ui | c1797234014465121 已交回（0 天前） |
+| 2026-12-14 09:31Z | prod | 點名 | arcrun-hand/403-recipe-bearer | c1797142149153997 已交回（1 天前） |
+| 2026-12-14 09:31Z | prod | 點名 | rag-hand/686-rebuild-rag-ui | c1797234014465121 已交回（0 天前） |

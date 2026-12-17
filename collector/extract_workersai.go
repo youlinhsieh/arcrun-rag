@@ -124,6 +124,13 @@ func workersAIExtractURL(cypherURL string) string {
 // `inkstone/arcrun-rag#121`：這條路不經 postJSON，所以在這裡自己把結果記進路由退避——
 // 2026-09-13 真機上對 youlin 打最多的正是這一條。
 func extractWithWorkersAI(cypherURL, apiKey, absRoot, relPath string, origin SourceOrigin, retry bool) ([]string, error) {
+	return extractWithWorkersAIWait(cypherURL, apiKey, absRoot, relPath, origin, retry, 0)
+}
+
+// extractWithWorkersAIWait＝extractWithWorkersAI，多帶 slowTries：這份檔先前已經「模型回得太慢」
+// 幾次（inkstone/arcrun-rag#458）。每慢一次這一發就多等一倍（slowScaledTimeout），
+// slowTries＝0 時等待上限與改版前一字不變。
+func extractWithWorkersAIWait(cypherURL, apiKey, absRoot, relPath string, origin SourceOrigin, retry bool, slowTries int) ([]string, error) {
 	if strings.TrimSpace(cypherURL) == "" {
 		return nil, fmt.Errorf("workers-ai 萃取路需要 cypher_url（config）")
 	}
@@ -192,11 +199,17 @@ func extractWithWorkersAI(cypherURL, apiKey, absRoot, relPath string, origin Sou
 	// 改走一般化的「分段、本機存書籤、每天接著讀」機制（extract_resume.go）。
 	// 這是**任何**大檔的共通路，不綁定文件形狀（不做「查表型偵測」之類的特判）。
 	if len(srcText) > maxWorkersAIExtractBytes {
-		cards, rerr := extractResumableWorkersAIWith(url, apiKey, absRoot, relPath, srcText, origin, retry, readRep.VerbatimSections(), notes...)
+		cards, rerr := extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText, origin, retry, slowTries, readRep.VerbatimSections(), notes...)
 		return withPendingImagePages(cards, rerr, pendingImagePages, totalImagePages)
 	}
 
-	output, legacyCard, err := callWorkersAIExtract(workersAIHTTP, url, apiKey, pageName, srcText, extractRequestFor(srcText), retry)
+	client := workersAIHTTP
+	if slowTries > 0 { // #458：慢過的檔這一發等久一點（其餘設定沿用同一個 client）
+		c := *workersAIHTTP
+		c.Timeout = slowScaledTimeout(workersAIHTTP.Timeout, slowTries)
+		client = &c
+	}
+	output, legacyCard, err := callWorkersAIExtract(client, url, apiKey, pageName, srcText, extractRequestFor(srcText), retry)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +222,7 @@ func extractWithWorkersAI(cypherURL, apiKey, absRoot, relPath string, origin Sou
 		if perr != nil {
 			return nil, perr
 		}
-		ex.Unreadable = notes // #253：圖片表等讀不到的部分，文件卡明講；#294：沒萃的機敏值也在這裡講
+		ex.Unreadable = notes                    // #253：圖片表等讀不到的部分，文件卡明講；#294：沒萃的機敏值也在這裡講
 		ex.Verbatim = readRep.VerbatimSections() // #253：文字層的表逐字存進文件卡，不經 LLM
 		cards, berr := BuildWikiDoc(absRoot, relPath, srcText, ex, origin, time.Now())
 		if berr != nil {
@@ -293,7 +306,11 @@ func postWorkersAIExtract(client *http.Client, url, apiKey string, retry bool, p
 
 	resp, err := client.Do(req)
 	if err != nil {
-		cloudRoutes.record(url, directNow(), 0, err, retry) // #121
+		// 🔴 #458：等到逾時＝模型回得太慢，不是這條路壞了 ⇒ 不進路由退避的帳
+		// （進了的話，連續 4 份慢檔就讓整條萃取路停手，畫面還會講「避免把雲端額度用光」）。
+		if !isStallError(err) {
+			cloudRoutes.record(url, directNow(), 0, err, retry) // #121
+		}
 		return "", "", cloudCallErr(err)
 	}
 	defer resp.Body.Close()

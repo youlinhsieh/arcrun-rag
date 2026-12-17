@@ -38,6 +38,7 @@ type fakeHost struct {
 	forced    map[string][]string
 	repFiles  []string // root|rel（已回報）
 	reportErr error
+	openedURLs []string // #463
 	// #430
 	usageAsked  []int
 	acctRemoved []int
@@ -114,6 +115,7 @@ func (f *fakeHost) exportDiagnostics() (string, error) {
 	f.diagN++
 	return f.diagPath, f.diagErr
 }
+func (f *fakeHost) openURL(u string) { f.mu.Lock(); f.openedURLs = append(f.openedURLs, u); f.mu.Unlock() }
 func (f *fakeHost) refreshUsage(i int) { f.mu.Lock(); f.usageAsked = append(f.usageAsked, i); f.mu.Unlock() }
 func (f *fakeHost) confirmRemoveAccount(i int) (bool, error) {
 	f.mu.Lock()

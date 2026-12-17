@@ -27,6 +27,7 @@
  */
 
 import { LICENSE_TEXT } from "./license-text.js";
+import { usecasePage, usecaseImage } from "./usecase-pages.js";
 
 // 辨識碼字元集：大寫去混淆字元（去 0/O/1/I）
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -784,6 +785,13 @@ export default {
       return handleSendPasswordReset(env, request);
     }
 
+    // inkstone/arcrun-rag#452：三個使用案例頁＋它們的真畫面圖（不進 sitemap，上 prod 前要 AHub 簽核）
+    if (pathname.startsWith("/use/") && (request.method === "GET" || request.method === "HEAD")) {
+      const pic = usecaseImage(pathname);
+      if (pic) return pic;
+      const page = usecasePage(pathname, { installBase: installBase(env), docsBase: docsBase(env) });
+      if (page) return htmlPage(withXnav(page, env));
+    }
     // Microsoft Store 上架必備兩頁（政策 10.5.1：Win32 產品「一律」要有隱私政策網址，
     // 不是「有蒐集個資才要」）。送審時貼的就是這兩個網址。詳 docs/store-submission.md。
     if (pathname === "/privacy" && (request.method === "GET" || request.method === "HEAD")) {

@@ -28,6 +28,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -70,6 +71,8 @@ type bridgeHost interface {
 	resumeSync() error
 	// #430：求救頁「匯出診斷檔」標題（小幫手視窗裡才可按）→ 系統存檔框；回傳存檔路徑，取消回空字串
 	exportDiagnostics() (string, error)
+	// #463：Portal 在小幫手 webview 裡按「開新分頁」的連結不會有反應，交給小幫手用系統瀏覽器開
+	openURL(u string)
 }
 
 type incoming struct {
@@ -83,7 +86,7 @@ type incoming struct {
 	PurgeCloud    *bool  `json:"purge_cloud"` // remove-folder：Portal 已問過就帶；不帶＝小幫手的確認框自己問
 	Node          string `json:"node"`        // include-node／exclude-node：該層 path（相對監看根，同 nodes[].path）
 	Rel           string `json:"rel"`         // report-file：error_items[].rel
-	URL           string `json:"url"`         // connect-login
+	URL           string `json:"url"`         // connect-login／open-url
 	Email         string `json:"email"`       // connect-login
 	Password      string `json:"password"`    // connect-login（只在這一刻換設定，不落檔）
 }
@@ -335,6 +338,11 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 				sendResult(h, m.Action, true, "已存到 "+p)
 			} // 取消存檔框＝什麼都不說
 		}()
+	case "open-url":
+		// #463：只放行 http／https，別的 scheme（file:、javascript: 等）一律不開
+		if u := externalURL(m.URL); u != "" {
+			h.openURL(u)
+		}
 	case "connect-login":
 		if strings.TrimSpace(m.URL) == "" || strings.TrimSpace(m.Email) == "" || m.Password == "" {
 			return
@@ -574,4 +582,13 @@ func (b *HelperBridge) Post(raw string) {
 		return
 	}
 	b.app.handleLoaderMessage(raw)
+}
+
+// externalURL 回傳可以交給系統瀏覽器開的網址（只收 http／https、要有主機）；不合格回空字串（#463）。
+func externalURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return ""
+	}
+	return u.String()
 }

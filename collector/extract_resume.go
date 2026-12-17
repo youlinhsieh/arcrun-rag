@@ -193,6 +193,12 @@ func extractResumableWorkersAI(url, apiKey, absRoot, relPath, srcText string, or
 // extractResumableWorkersAIWith＝extractResumableWorkersAI，多帶 verbatim：轉檔層逐字還原的段落
 // （PDF 文字層的表格，#253），每一輪組文件卡時都寫進去——大檔的表也不經 LLM 摘要。
 func extractResumableWorkersAIWith(url, apiKey, absRoot, relPath, srcText string, origin SourceOrigin, retry bool, verbatim []VerbatimSection, unreadable ...string) ([]string, error) {
+	return extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText, origin, retry, 0, verbatim, unreadable...)
+}
+
+// extractResumableWorkersAIWait＝extractResumableWorkersAIWith，多帶 slowTries（#458）：
+// 每一段的等待上限照 slowScaledTimeout 加長；slowTries＝0 時與改版前一字不變。
+func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string, origin SourceOrigin, retry bool, slowTries int, verbatim []VerbatimSection, unreadable ...string) ([]string, error) {
 	pageName := pageNameOf(relPath)
 	node, base := docNodeAndPath(absRoot, relPath)
 	nodeKey := nodeKeyOf(node)
@@ -232,7 +238,7 @@ func extractResumableWorkersAIWith(url, apiKey, absRoot, relPath, srcText string
 	processedThisCall := 0
 	for progress.Done < total && processedThisCall < maxChunksPerInvocation {
 		chunk := srcText[progress.ChunkBounds[progress.Done]:progress.ChunkBounds[progress.Done+1]]
-		client := &http.Client{Timeout: chunkCallTimeout(len(chunk))}
+		client := &http.Client{Timeout: slowScaledTimeout(chunkCallTimeout(len(chunk)), slowTries)}
 		output, legacyCard, callErr := callWorkersAIExtract(client, url, apiKey, pageName, chunk, extractRequestFor(chunk), retry)
 		if callErr != nil {
 			if strings.TrimSpace(legacyCard) != "" {

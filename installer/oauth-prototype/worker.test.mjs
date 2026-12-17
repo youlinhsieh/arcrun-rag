@@ -29,6 +29,7 @@ import worker, {
   selfBindingNames,
   durableObjectSpecs,
   planDurableObjects,
+  workersMissingRequiredDo,
   // inkstone/arcrun-rag#212：cron trigger（script API 不吃 wrangler.toml 的 [triggers]）
   CRON_TRIGGERS,
   cronsForEntry,
@@ -6489,4 +6490,18 @@ test('#670 DO：planDurableObjects／durableObjectSpecs 純函式邊界', () => 
   assert.ok(p.note);
   // 線上讀不到（null）⇒ 不動
   assert.deepEqual(planDurableObjects(doEntry, null).bindings, []);
+});
+
+test('#670 DO：workersMissingRequiredDo——內容一樣但線上沒綁 DO ⇒ 算缺；有綁／讀不到／裝不上標記／無 migration ⇒ 不算缺', () => {
+  const core = [doEntry, { name: 'arcrun-cypher-executor', requires: {} }];
+  const none = [{ type: 'plain_text', name: 'X', text: '1' }];
+  const bound = [{ type: 'durable_object_namespace', name: 'WRITE_BUFFER', class_name: 'WriteBuffer' }];
+  assert.deepEqual(workersMissingRequiredDo(core, { [doEntry.name]: none }, null), [doEntry.name]);
+  assert.deepEqual(workersMissingRequiredDo(core, { [doEntry.name]: bound }, null), []);
+  assert.deepEqual(workersMissingRequiredDo(core, { [doEntry.name]: null }, null), [], '讀不到 ≠ 缺');
+  assert.deepEqual(workersMissingRequiredDo(core, {}, null), []);
+  assert.deepEqual(workersMissingRequiredDo(core, { [doEntry.name]: none }, new Set([doEntry.name])), [], '已證實裝不上⇒不每輪重推');
+  const noMg = { ...doEntry, requires: { ...doEntry.requires, do_migrations: undefined } };
+  assert.deepEqual(workersMissingRequiredDo([noMg], { [noMg.name]: none }, null), []);
+  assert.deepEqual(workersMissingRequiredDo(null, null, null), []);
 });

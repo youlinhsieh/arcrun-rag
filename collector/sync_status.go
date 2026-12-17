@@ -218,6 +218,11 @@ type SyncStatus struct {
 	//（上一輪等太久不代表這一輪也在等，帶下來就會變成一個永遠擦不掉的警告）。
 	Stalls []StalledCall `json:"stalls,omitempty"`
 
+	// FileTimings＝每份檔最近一次請 AI 整理花了多久（inkstone/arcrun-rag#458 ④）。
+	// leo 12-17：「跑了 10 分鐘，客戶會覺得怎麼這麼慢，他可以看到是誰在拖」。
+	// 慢的排前面；與 Progress 同族，每輪從 manifest 現況重算，不進 CarryForwardActivity。
+	FileTimings []FileTiming `json:"file_timings,omitempty"`
+
 	// InRound＝這一輪還沒跑完時做到哪（`inkstone/arcrun-rag#200`，見 RoundProgress）。
 	// 收工時寫的那份不帶它 ⇒ 非空只可能是「一輪正在跑」或「上一輪跑到一半行程被殺掉」。
 	InRound *RoundProgress `json:"in_round,omitempty"`
@@ -326,7 +331,7 @@ func updateSyncStatus(path string, fn func(*SyncStatus) bool) error {
 // 讀到半份 JSON 的後果是那一秒畫面整個掉回「沒有紀錄」。
 //
 // Windows 上讀的人剛好開著檔案時改名會失敗 ⇒ 重試幾次，還是不行就退回直接覆寫
-//（寧可偶爾讓讀的人撞到半份，也不能讓狀態檔整輪寫不進去）。
+// （寧可偶爾讓讀的人撞到半份，也不能讓狀態檔整輪寫不進去）。
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {

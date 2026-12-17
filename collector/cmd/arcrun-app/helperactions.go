@@ -215,6 +215,7 @@ func (a *App) confirmErrors(accIdx int) error {
 
 func (a *App) refreshUsage(accIdx int)             { a.RefreshUsage(accIdx) }
 func (a *App) exportDiagnostics() (string, error) { return a.ExportDiagnostics() }
+func (a *App) openURL(u string)                    { a.OpenURL(u) } // #463
 
 func (a *App) connectLogin(url, email, password string) error {
 	return a.Connect(url, email, password)

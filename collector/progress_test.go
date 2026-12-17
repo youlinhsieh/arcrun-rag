@@ -4,7 +4,10 @@
 //	② 分類收斂：認不出來的一律進「其他」，不准為新錯誤一直長文案
 package collector
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func mkEntry(content, ingested string, failCount int) *ManifestEntry {
 	return &ManifestEntry{ContentHash: content, IngestedHash: ingested, FailCount: failCount}
@@ -157,5 +160,47 @@ func TestNoTextScanIsUnsupportedNotError(t *testing.T) {
 	}
 	if stalledEntry(m.Entries["KB/assets/scan.pdf"]) {
 		t.Fatal("不算停工")
+	}
+}
+
+// inkstone/arcrun-rag#458：大前地端（AI＝Lemonade，不用 Workers AI、剎車已關）17 份裡 15 份
+// 被講成「今天的 AI 額度用完了」。真因是地端 AI 回得太慢等到逾時——那幾句逾時話結尾是
+// 「稍後會自動恢復」，被舊的寬鬆識別字誤認成額度。原文照 stallguard.go／cloudcallerr.go 的格式。
+func TestClassifyFailure_SlowIsNotQuota(t *testing.T) {
+	host := "arcrunrag.kencnc.com:8443"
+	slow := []string{
+		"本地萃取失敗：「請雲端讀一份文件」等了 241 秒，知識庫「" + host + "」回得太慢；這一輪先跳過，其他資料夾照常同步，稍後會自動恢復。",
+		"本地萃取失敗：「請雲端讀一份文件」等了 300 秒，知識庫「" + host + "」沒有回應；這一輪先跳過，其他資料夾照常同步，稍後會自動恢復。",
+		"本地萃取失敗：「請雲端讀一份文件」等了 90 秒，知識庫「" + host + "」沒有回應；稍後會自動恢復。",
+		"知識庫「" + host + "」現在回得太慢（連續 2 件事都等不到回覆），這一輪先跳過它；其他資料夾照常同步，稍後會自動恢復。",
+		"本地萃取失敗：整理第 3／9 段時：知識庫回得太慢，等不到回應（context deadline exceeded (Client.Timeout exceeded while awaiting headers)）",
+		"本地萃取失敗：整理第 1／2 段時：連線在中途被切斷（unexpected EOF）",
+	}
+	for _, raw := range slow {
+		if got := ClassifyFailure(raw); got != FailCloudSlow {
+			t.Errorf("ClassifyFailure(%q) = %q, want %q", raw, got, FailCloudSlow)
+		}
+	}
+	// 路由暫停句裡有「雲端額度用光」四個字，但它講的是「這條路連續失敗」，不准猜成 AI 額度。
+	route := "知識庫「" + host + "」的「請雲端讀一份文件」這條路連續失敗 5 次（HTTP 502），先停 15m0s 再試，避免一直重撞把雲端額度用光；稍後會自動恢復。"
+	if got := ClassifyFailure(route); got == FailQuotaExhausted {
+		t.Errorf("路由暫停句被歸成 AI 額度：%q", route)
+	}
+	// 真的額度用完照舊歸額度：上游原文、QuotaNotice 三句話（兩個分支）。
+	now := time.Date(2026, 12, 14, 5, 0, 0, 0, time.UTC)
+	reset := nextQuotaResetTaiwan(now)
+	quota := []string{
+		"本地萃取失敗：Workers AI 執行失敗：4006: you have used up your daily free allocation of 10,000 neurons",
+		buildQuotaNotice(now, 3, reset).Combined(),
+		buildQuotaNotice(now, 0, reset).Combined(),
+	}
+	for _, raw := range quota {
+		if got := ClassifyFailure(raw); got != FailQuotaExhausted {
+			t.Errorf("真的額度用完應歸 %q，ClassifyFailure(%q) = %q", FailQuotaExhausted, raw, got)
+		}
+	}
+	// 兩個面板同一句話：StallReason 也要說「知識庫回應太慢」。
+	if _, label := StallReason(slow[0]); label != FailCloudSlow {
+		t.Errorf("StallReason 與 ClassifyFailure 措辭不一致：%q vs %q", label, FailCloudSlow)
 	}
 }

@@ -54,6 +54,10 @@ type localDiagnostics struct {
 	// 沒有東西被略過時兩者都是零值，JSON 省略。
 	SkippedSample []string `json:"skipped_sample,omitempty"`
 	SkippedMore   int      `json:"skipped_more,omitempty"`
+	// FileTimings＝每份檔最近一次請 AI 整理花了多久（inkstone/arcrun-rag#458 ④）：
+	// 「成功，花了 N 秒」或「小幫手等了 N 秒，模型還沒回」。慢的排前面。
+	// 2026-12-14 大前那份診斷檔就是少了這一格，才查不到每份等了多久。
+	FileTimings []collector.FileTiming `json:"file_timings,omitempty"`
 }
 
 // engineDiagnostics 回答「這台機器現在到底還有沒有在動」
@@ -386,6 +390,7 @@ func mergeDiagnostics(sync syncStatus, skipped *UISkipped, daemonVersion string,
 		Engine:           engine,
 		Progress:         sync.Progress,
 		FailureBreakdown: sync.FailureBreakdown,
+		FileTimings:      sync.FileTimings,
 	}
 	if skipped != nil {
 		local.SkippedSample = skipped.Files

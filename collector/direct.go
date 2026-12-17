@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -44,11 +45,11 @@ import (
 // 自己雲端實例的 AI，不再有任何第三方 LLM 金鑰）；舊 config 裡殘留的明碼由
 // LoadDirectConfig 讀到時抹掉並回寫檔案。
 type AccountConfig struct {
-	InstanceName string            `json:"instance_name,omitempty"`
-	Email        string            `json:"email,omitempty"`
-	CypherURL    string            `json:"cypher_url"`
-	Namespace    string            `json:"namespace"`
-	APIKey       string            `json:"api_key,omitempty"`
+	InstanceName string `json:"instance_name,omitempty"`
+	Email        string `json:"email,omitempty"`
+	CypherURL    string `json:"cypher_url"`
+	Namespace    string `json:"namespace"`
+	APIKey       string `json:"api_key,omitempty"`
 	// KbdbKey＝打雲端要帶的 Bearer 憑證（inkstone/arcrun-rag#334）。連線精靈
 	// `POST /portal/daemon/config` 回的 `config.kbdb_key`；舊版精靈連的帳號沒有這欄
 	// （相容期內只帶租戶名照通，重新連線一次就補上）。見 cypherauth.go。
@@ -73,14 +74,14 @@ type DirectConfig struct {
 	WatchFolders []string        `json:"watch_folders,omitempty"` // 監看的知識資料夾清單（daemon-beta task 1 多資料夾）
 	// RetiringFolders＝舊制（單帳號）的「移除並收回中」清單；新制走 Accounts[].RetiringFolders。
 	RetiringFolders []string `json:"retiring_folders,omitempty"`
-	Manifest     string          `json:"manifest"`                // manifest JSON 路徑（必填；多資料夾時為基底名，每根一份帶尾碼）
-	CypherURL    string          `json:"cypher_url,omitempty"`    // 實例 cypher base（舊制；新制走 Accounts）
-	Namespace    string          `json:"namespace,omitempty"`     // 租戶 namespace（舊制；新制走 Accounts）
-	APIKey       string          `json:"api_key,omitempty"`       // X-Arcrun-API-Key（舊制）
-	KbdbKey      string          `json:"kbdb_key,omitempty"`      // Bearer 憑證（舊制；新制走 Accounts[].KbdbKey）
-	Email        string          `json:"email,omitempty"`         // 實例主身分（舊制）
-	InstanceName string          `json:"instance_name,omitempty"` // 暱稱（舊制）
-	Library      string          `json:"library"`                 // 藏書地圖歸庫鍵（空＝kb；per-folder 未指定時的後備）
+	Manifest        string   `json:"manifest"`                // manifest JSON 路徑（必填；多資料夾時為基底名，每根一份帶尾碼）
+	CypherURL       string   `json:"cypher_url,omitempty"`    // 實例 cypher base（舊制；新制走 Accounts）
+	Namespace       string   `json:"namespace,omitempty"`     // 租戶 namespace（舊制；新制走 Accounts）
+	APIKey          string   `json:"api_key,omitempty"`       // X-Arcrun-API-Key（舊制）
+	KbdbKey         string   `json:"kbdb_key,omitempty"`      // Bearer 憑證（舊制；新制走 Accounts[].KbdbKey）
+	Email           string   `json:"email,omitempty"`         // 實例主身分（舊制）
+	InstanceName    string   `json:"instance_name,omitempty"` // 暱稱（舊制）
+	Library         string   `json:"library"`                 // 藏書地圖歸庫鍵（空＝kb；per-folder 未指定時的後備）
 	// t52：每個看守資料夾對應自己的庫（key＝絕對路徑，value＝庫名）；新制走 AccountConfig.Libraries。
 	Libraries map[string]string `json:"libraries,omitempty"`
 	IngestWF  string            `json:"ingest_workflow"`  // 直送萃取 workflow 名（空＝rag_ingest_direct）
@@ -91,9 +92,9 @@ type DirectConfig struct {
 	// 唯一合法值＝"workers-ai"；舊值 gemma／claude 讀進來一律當 workers-ai 並回寫。
 	Extractor string `json:"extractor,omitempty"`
 	// ExtractorExplicit：舊版「使用者主動選過引擎」旗標。引擎不再可選，保留欄位只為讀得進舊 config。
-	ExtractorExplicit bool    `json:"extractor_explicit,omitempty"`
-	ClaudeBin         string  `json:"claude_bin,omitempty"`           // claude 執行檔（空＝PATH 找 claude）
-	CardIngestWF      string  `json:"card_ingest_workflow,omitempty"` // 收卡 workflow（空＝rag_ingest_card）
+	ExtractorExplicit bool   `json:"extractor_explicit,omitempty"`
+	ClaudeBin         string `json:"claude_bin,omitempty"`           // claude 執行檔（空＝PATH 找 claude）
+	CardIngestWF      string `json:"card_ingest_workflow,omitempty"` // 收卡 workflow（空＝rag_ingest_card）
 	// inkstone/arcrun-rag#296：敘述類原稿先切段進向量層、不先萃成卡（見 passages.go）。
 	// NarrativeRoute＝""或"passages"（新檔的敘述類走新路，預設，12-13 起）／"cards"（明確退回改版前：一律萃卡）。
 	// CriticalFolders＝被管理者宣告為關鍵的資料夾（絕對路徑或相對監看根），照舊預先編譯。
@@ -101,9 +102,9 @@ type DirectConfig struct {
 	NarrativeRoute  string   `json:"narrative_route,omitempty"`
 	CriticalFolders []string `json:"critical_folders,omitempty"`
 	PassageIngestWF string   `json:"passage_ingest_workflow,omitempty"`
-	PollSec           int     `json:"poll_interval_sec"`              // 輪詢間隔秒（空/0＝5）
-	IdlePollMaxSec    int     `json:"idle_poll_max_sec,omitempty"`    // 連續沒事做時輪詢間隔的上限秒（空/0＝60）
-	MaxRemoved        float64 `json:"max_removed_ratio"`              // 大量刪除防呆門檻（空/0＝0.4）
+	PollSec         int      `json:"poll_interval_sec"`           // 輪詢間隔秒（空/0＝5）
+	IdlePollMaxSec  int      `json:"idle_poll_max_sec,omitempty"` // 連續沒事做時輪詢間隔的上限秒（空/0＝60）
+	MaxRemoved      float64  `json:"max_removed_ratio"`           // 大量刪除防呆門檻（空/0＝0.4）
 	// MaxEventsPerRun（2026-08-07 pacing task）：單輪最多處理幾個 added/modified/renamed/
 	// removed 事件，空/0＝DefaultMaxEventsPerRun。存在理由：巨量積壓（實據 27,164 檔）
 	// 不該一輪湧完——搭配節流間隔＋新檔優先排序，讓積壓慢慢消化，不擋今天剛寫的新檔。
@@ -538,7 +539,7 @@ func countsAsDocument(r DirectResult) bool {
 //
 // step 講的是「這一發在做什麼」（`inkstone/arcrun-rag#153`）：它決定這一發自己的
 // 上限，也決定卡住時畫面與日誌上那句話怎麼寫。同一個網址在不同地方是不同的事
-//（收卡那條路，可能是使用者剛存的新檔，也可能是在補修舊筆記的出處）——
+// （收卡那條路，可能是使用者剛存的新檔，也可能是在補修舊筆記的出處）——
 // 所以 step 由呼叫端給，不從網址反推，反推出來的名字會說謊。
 func (c *DirectConfig) postJSON(step callStep, url string, body any) (int, string, error) {
 	return c.postJSONAs(step, url, body, false)
@@ -850,6 +851,7 @@ func RunDirectOnce(cfg *DirectConfig, dryRun bool) ([]DirectResult, int, *Trigge
 	// 卡才是吃 D1 寫入額度的單位，份檔不是（見 quotameter.go CardCount）。
 	var totalCards, totalPendingCards CardCount
 	var stuckReasons []string
+	var fileTimings []FileTiming // #458 ④
 
 	// arcrun-rag#46：這一輪各個「移除並收回中」資料夾的進度（key＝資料夾路徑）。
 	// 每輪重建、照現況重報（level-triggered），App 看到 done 才把設定裡那一筆清掉。
@@ -883,6 +885,7 @@ func RunDirectOnce(cfg *DirectConfig, dryRun bool) ([]DirectResult, int, *Trigge
 		totalCards        CardCount
 		totalPendingCards CardCount
 		stuckReasons      []string
+		fileTimings       []FileTiming // #458 ④
 		retiring          map[string]RetiringStatus
 		resync            map[string]ResyncStatus
 		extractorOK       bool
@@ -904,6 +907,7 @@ func RunDirectOnce(cfg *DirectConfig, dryRun bool) ([]DirectResult, int, *Trigge
 		var totalProgress SyncProgress
 		var totalCards, totalPendingCards CardCount
 		var stuckReasons []string
+		var fileTimings []FileTiming // #458 ④
 		var retiring map[string]RetiringStatus
 		var resync map[string]ResyncStatus
 		extractorOK := true
@@ -933,7 +937,6 @@ func RunDirectOnce(cfg *DirectConfig, dryRun bool) ([]DirectResult, int, *Trigge
 				}
 			}
 		}
-
 
 		// t103：per-account 雲端版本偵測
 		cloudVer, cloudOK := cloudVersionThrottled(accCfg.CypherURL, cfg.ForceSync) // #121：一分鐘問一次，見 cloudcheck.go
@@ -1019,9 +1022,10 @@ func RunDirectOnce(cfg *DirectConfig, dryRun bool) ([]DirectResult, int, *Trigge
 			cfg.guard.enterFolder(accHost, root) // #200
 			r, e, p, rp := runDirectOnceRoot(accCfg, root, dryRun, qs, now)
 			totalProgress = totalProgress.Add(rp.Progress)
-			totalCards = totalCards.Add(rp.Cards)             // #209
+			totalCards = totalCards.Add(rp.Cards)                      // #209
 			totalPendingCards = totalPendingCards.Add(rp.PendingCards) // #209
 			stuckReasons = append(stuckReasons, rp.StuckReasons...)
+			fileTimings = append(fileTimings, rp.FileTimings...) // #458 ④
 			// #44：這一根的樹。**掃壞了（Nodes 空）就不要覆蓋上一輪的好資料**——
 			// 合併時沿用舊的（MergeFolderTreeStore ②），畫面不會突然變成「還沒回報」。
 			knownRoots = append(knownRoots, root)
@@ -1171,7 +1175,7 @@ func RunDirectOnce(cfg *DirectConfig, dryRun bool) ([]DirectResult, int, *Trigge
 			skippedOther: skippedOther, skippedOtherNames: skippedOtherNames, folderPlans: folderPlans,
 			folderTrees: folderTrees, knownRoots: knownRoots, folderProgress: folderProgress,
 			totalProgress: totalProgress, totalCards: totalCards, totalPendingCards: totalPendingCards,
-			stuckReasons: stuckReasons, retiring: retiring, resync: resync, extractorOK: extractorOK,
+			stuckReasons: stuckReasons, fileTimings: fileTimings, retiring: retiring, resync: resync, extractorOK: extractorOK,
 			extractorError: extractorError, accountDetails: accountDetails}
 	}
 
@@ -1220,6 +1224,7 @@ func RunDirectOnce(cfg *DirectConfig, dryRun bool) ([]DirectResult, int, *Trigge
 		totalCards = totalCards.Add(o.totalCards)
 		totalPendingCards = totalPendingCards.Add(o.totalPendingCards)
 		stuckReasons = append(stuckReasons, o.stuckReasons...)
+		fileTimings = append(fileTimings, o.fileTimings...) // #458 ④
 		for k, v := range o.retiring {
 			if retiring == nil {
 				retiring = map[string]RetiringStatus{}
@@ -1319,6 +1324,7 @@ func RunDirectOnce(cfg *DirectConfig, dryRun bool) ([]DirectResult, int, *Trigge
 			failReasons = append(failReasons, ErrUnsupported.Error())
 		}
 		st.FailureBreakdown = BuildFailureBreakdown(failReasons)
+		st.FileTimings = trimFileTimings(fileTimings) // #458 ④
 
 		// #209：常駐用量表。**放在 Progress 之後**是因為它用的是同一批現況數字，
 		// 只是換算成「張卡」——同一組數字被切開，不是第二份實作（同 FolderProgress 的理由）。
@@ -1753,6 +1759,7 @@ func accountsConnected(cfg *DirectConfig) bool {
 type rootProgress struct {
 	Progress     SyncProgress // 這一根的 Total/Done/Pending/Stuck（Unreadable 由呼叫端補，見 progress.go）
 	StuckReasons []string     // 已放棄自動重試那些條目的 LastError 原文，交給 ClassifyFailure 分類
+	FileTimings  []FileTiming // #458 ④：每份檔最近一次萃取花了多久（成功或模型還沒回）
 	// Resync＝這一根的「雲端補送」現況（#140）。**從 manifest 現況重算**，不是本輪計數
 	// ——後者在沒事做的那輪會歸零，那正是 2026-08-05 leo 實撞的「明明做完了畫面卻寫等待中」。
 	// 沒事＝零值，呼叫端不寫進 status.json（不製造常駐噪音）。
@@ -2454,6 +2461,8 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 			}
 			var cards []string
 			var xerr error
+			extractSlow := false // #458：這一發等到逾時（模型回得太慢）
+			extractTookSec := 0  // #458：這一發花了幾秒（成功或逾時都記）
 			switch cfg.Extractor {
 			case "workers-ai":
 				// t181（leo 08-04 最優先）：走自己雲端實例的 Workers AI ⇒ **免金鑰**。
@@ -2473,15 +2482,28 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				xgate := cfg.openGate(stepExtractDoc.on(ev.Path))
 				// #121：先前失敗過的檔再失敗，不算「路壞了」；#201：斷網那種不算前科
 				ownFail := m.HasOwnFailure(ev.Path) // 先讀（要握鎖），再放鎖去等雲端
-				stateMu.Unlock()                    // 🔴 #297：等雲端（秒到分鐘級）時不握鎖，別份檔才能同時在途
-				cards, xerr = extractWithWorkersAI(cfg.CypherURL, cfg.APIKey, absRoot, ev.Path, cardOrigin,
-					ownFail)
+				slowTries := 0                      // #458：這份檔先前已經「模型回得太慢」幾次 ⇒ 這一發等久一點
+				if e := m.Entries[ev.Path]; e != nil {
+					slowTries = e.SlowTries
+				}
+				stateMu.Unlock() // 🔴 #297：等雲端（秒到分鐘級）時不握鎖，別份檔才能同時在途
+				extractStarted := time.Now()
+				cards, xerr = extractWithWorkersAIWait(cfg.CypherURL, cfg.APIKey, absRoot, ev.Path, cardOrigin,
+					ownFail, slowTries)
+				extractTookSec = int(math.Ceil(time.Since(extractStarted).Seconds())) // 不足 1 秒記 1 秒（0＝沒有時間帳）
 				stateMu.Lock()
 				xgate.release()
 				if xerr == nil {
 					xgate.ok()
 				}
-				xerr = xgate.record(xerr) // 只有「等到超時」會被記帳，其餘錯誤原樣往下走
+				// 🔴 #458：萃取等到逾時＝模型回得太慢，**不是**這個知識庫沒有回應 ⇒ 不進斷路器的帳
+				// （進了的話，連續兩份慢檔就讓整個帳號這一輪被跳過，其他檔也跟著等）。
+				// 這台到底活不活著，每輪開頭的 stepProbeAI 已經問過了。
+				if isStallError(xerr) {
+					extractSlow = true
+				} else {
+					xerr = xgate.record(xerr) // 其餘錯誤原樣往下走
+				}
 			default:
 				// RunDirectOnce 開頭已把舊值正規化成 workers-ai；走到這裡代表 config 有沒見過的值
 				// ——誠實報錯，不要靜默跳過（禁假綠）。
@@ -2497,6 +2519,24 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 					cards = pe.Cards
 					xerr = nil
 				}
+			}
+			if xerr != nil && extractSlow {
+				// 🔴 inkstone/arcrun-rag#458：模型回得太慢不是失敗（客戶用什麼模型、跑在什麼硬體上，
+				// 我們沒辦法限制）。不記失敗、不排退避、不進 8 次停工；這份檔是「處理中」，
+				// 下一輪接著整理、而且等得更久（MarkSlow 加 SlowTries ⇒ slowScaledTimeout）。
+				// 狀態沿用 #213 的 partial（有進度、不算失敗、不進失敗清單）。
+				lane.pressure() // 慢 ⇒ 並行數減半，別再同時壓好幾份給同一個模型
+				m.MarkSlow(ev.Path, now, extractTookSec)
+				res.Status = "partial"
+				if e := m.Entries[ev.Path]; e != nil {
+					res.Error = e.LastError
+				} else {
+					res.Error = slowModelErr(extractTookSec)
+				}
+				saveManifest()
+				liveReport("partial")
+				out = append(out, res)
+				return
 			}
 			if xerr != nil && isLocalNetworkErr(xerr) {
 				// 🔴 #201：這台電腦根本沒連出去（DNS 查不到／網路不通）⇒ 不是這個檔的失敗。
@@ -2693,6 +2733,9 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				lane.good() // #297：連續成功 ⇒ 並行數慢慢爬回上限
 				// 記下是誰萃的（t73/leo 07-27）：換萃取器時才分辨得出哪些卡是舊的。
 				m.MarkIngestedBy(ev.Path, ev.SourceHash, now, cfg.Extractor)
+				if e := m.Entries[ev.Path]; e != nil && extractTookSec > 0 {
+					e.LastTookSec = extractTookSec // #458 ④：「成功，花了 N 秒」
+				}
 				if e := m.Entries[ev.Path]; e != nil && !cloudHasSlicedNotes(cfg.CloudVersion) {
 					e.TripletRev = 0 // 舊版雲端還在共用 source_uri：這一發不算新送法，升級後要再送一次
 				}
@@ -2958,7 +3001,6 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 		results = append(results, o...)
 	}
 
-
 	// InkStoneCo#44 ⑩：補打「改名／搬移後還沒下架成功」的舊路徑——包含本輪剛
 	// 上面排進去的，以及之前輪次失敗留下的（同一個待辦清單,一次處理完)。
 	// 與 orderedEvents 共用同一個節流器（pace）,避免一輪多筆改名瞬間打爆雲端。
@@ -3046,6 +3088,7 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 			rp.StuckReasons = append(rp.StuckReasons, e.LastError)
 		}
 	}
+	rp.FileTimings = fileTimingsOf(m) // #458 ④
 	// #140：同一套「現況快照」邏輯——補送進度也是原地數出來的，不是本輪計數器。
 	if pending, repaired := ResyncSummary(m, runNow); pending > 0 || repaired > 0 || auditErr != "" {
 		rp.Resync = ResyncStatus{

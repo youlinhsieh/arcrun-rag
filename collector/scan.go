@@ -716,15 +716,18 @@ func Scan(root string, m *Manifest, opts ScanOptions) (*TriggerPayload, error) {
 			ne.FailCount = carry.FailCount
 			ne.LastFailAt = carry.LastFailAt
 			ne.NextRetry = carry.NextRetry
+			// #458：漏 carry＝慢的檔每輪都從最短的等待重來，永遠等不到模型回（上面那句警告的又一次實例）。
+			ne.SlowTries = carry.SlowTries
+			ne.LastTookSec = carry.LastTookSec
 			// 🔴 2026-08-08（Evan 封測回報「20 份沒送進知識庫」但展開看不到真因）：
 			//   LastError 是 t195 同一批加的欄位，卻**漏在這個 carry 裡** ⇒
 			//   每輪掃描（預設 5 秒）就把失敗真因抹掉一次，下一輪退避訊息組不出「｜原因：」
 			//   ⇒ 畫面只剩 humanizeFailure 的最後退路「當時沒有記下原因」。
 			//   這正是上面那句警告的第二次實例——真因是我們自己刪掉的，不是沒記。
 			ne.LastError = carry.LastError
-			ne.FailLintRev = carry.FailLintRev           // #240：同上，漏 carry 就分不出暫停是哪一版品質閘判的
+			ne.FailLintRev = carry.FailLintRev             // #240：同上，漏 carry 就分不出暫停是哪一版品質閘判的
 			ne.FailDaemonVersion = carry.FailDaemonVersion // #256：同上，漏 carry 巡邏就每輪重試
-			ne.FailCloudVersion = carry.FailCloudVersion // #196：同上那句警告——漏 carry 就分不出暫停是在哪一版雲端記的
+			ne.FailCloudVersion = carry.FailCloudVersion   // #196：同上那句警告——漏 carry 就分不出暫停是在哪一版雲端記的
 			// 🔴 #140（2026-08-26）：雲端對帳的三個欄位同樣要 carry，而且漏了會**很貴**：
 			//   - CloudCheckedAt 歸零 ⇒ 每輪都判「太久沒對帳」⇒ 每輪重問整批（請求風暴）
 			//   - CloudMissingAt 歸零 ⇒ **防重送迴圈的 grace 消失** ⇒ 補送 → 下一輪又拔章
@@ -735,11 +738,11 @@ func Scan(root string, m *Manifest, opts ScanOptions) (*TriggerPayload, error) {
 			ne.CloudMissingAt = carry.CloudMissingAt
 			ne.NoCloudCard = carry.NoCloudCard
 			ne.SrcPassageHash, ne.SrcPassageCount = carry.SrcPassageHash, carry.SrcPassageCount // #296 重開：漏 carry＝補過的檔每輪重補
-			ne.PassageMode, ne.PassageCount = carry.PassageMode, carry.PassageCount // #296：漏 carry＝下架／縮短時不知道要刪幾段
-			ne.TwinRoot, ne.TwinPath = carry.TwinRoot, carry.TwinPath // #246 c18734：同內容併卡的指向，漏 carry 就每輪重萃
-			ne.TwinOriginPending = carry.TwinOriginPending            // #209 c10693：漏 carry＝本尊的出處永遠推不上去
-			ne.SentSlices = carry.SentSlices                          // #399：漏 carry＝大卡每輪都從頭重寫，永遠送不完
-			ne.ReconCheckedAt, ne.ReconMissing = carry.ReconCheckedAt, carry.ReconMissing // #442：漏 carry＝每輪重對雲端、缺卡說不出來
+			ne.PassageMode, ne.PassageCount = carry.PassageMode, carry.PassageCount             // #296：漏 carry＝下架／縮短時不知道要刪幾段
+			ne.TwinRoot, ne.TwinPath = carry.TwinRoot, carry.TwinPath                           // #246 c18734：同內容併卡的指向，漏 carry 就每輪重萃
+			ne.TwinOriginPending = carry.TwinOriginPending                                      // #209 c10693：漏 carry＝本尊的出處永遠推不上去
+			ne.SentSlices = carry.SentSlices                                                    // #399：漏 carry＝大卡每輪都從頭重寫，永遠送不完
+			ne.ReconCheckedAt, ne.ReconMissing = carry.ReconCheckedAt, carry.ReconMissing       // #442：漏 carry＝每輪重對雲端、缺卡說不出來
 		}
 		newEntries[p] = ne
 	}

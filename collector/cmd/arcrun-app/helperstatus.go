@@ -180,10 +180,11 @@ type helperStatusMsg struct {
 // local-app：小幫手在、橋通，本機才能用的雲地 App 才有人接（沒開小幫手時 Portal 自己灰掉並說明）。
 // v1.1（#418 第 17 則）：open-logs／open-errors／report-stall／remove-folder／restart-update／folder-tree，
 // 每一個都在 helperbridge.go 接好才列。
+// open-url（#463）：Portal 裡開新分頁的連結交給系統瀏覽器（webview 本身開不了新視窗）。
 var helperCaps = []string{"pick-folder", "open-folder", "retry", "connect-account", "local-app",
 	"open-logs", "open-errors", "report-stall", "remove-folder", "restart-update", "folder-tree",
 	"include-node", "exclude-node", "report-file", "check-update", "account-login",
-	"refresh-usage", "remove-account", "connect-login", "pause", "resume", "export-diagnostics", "report-errors"} // #430（export-diagnostics＝求救頁既有「匯出診斷檔」標題，#430 第 18 則）
+	"refresh-usage", "remove-account", "connect-login", "pause", "resume", "export-diagnostics", "report-errors", "open-url"} // #430（export-diagnostics＝求救頁既有「匯出診斷檔」標題，#430 第 18 則）
 
 // folderID 由資料夾路徑得到穩定 id（id 只在本機對回路徑）。
 func folderID(path string) string {

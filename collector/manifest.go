@@ -28,8 +28,8 @@ type ManifestEntry struct {
 	// 見 cardslice.go 的 requeueSharedSourceDocs。
 	TripletRev int `json:"triplet_rev,omitempty"`
 	// PassageRev＝這個檔的原稿段落補送到第幾版（0＝沒補過；inkstone/Arcrun#343）。見 passagepush.go。
-	PassageRev int `json:"passage_rev,omitempty"`
-	IngestedAt   int64  `json:"ingested_at,omitempty"`
+	PassageRev int   `json:"passage_rev,omitempty"`
+	IngestedAt int64 `json:"ingested_at,omitempty"`
 	// ExtractedBy＝這張卡是誰萃的（"claude"／"gemma"／""＝無萃取器的直送路）。
 	//
 	// 為什麼要記（leo 2026-07-27 問「如果已經萃過了它知道嗎？」時發現的缺口）：
@@ -54,6 +54,13 @@ type ManifestEntry struct {
 	FailCount  int   `json:"fail_count,omitempty"`   // 連續失敗次數（成功即歸零）
 	LastFailAt int64 `json:"last_fail_at,omitempty"` // 最後一次失敗的 unix 秒
 	NextRetry  int64 `json:"next_retry,omitempty"`   // 早於這個時間不重試（0＝可立即重試）
+	// SlowTries＝連續幾次「模型回得太慢、等到逾時」（inkstone/arcrun-rag#458）。
+	// 不是失敗次數：慢不算失敗、不進 8 次停工。只用來讓下一發等久一點
+	// （slowmodel.go 的 slowScaledTimeout），成功即歸零。
+	SlowTries int `json:"slow_tries,omitempty"`
+	// LastTookSec＝最近一次萃取花了幾秒（#458 ④：回報要寫得出「成功，花了 N 秒」
+	// 或「小幫手等了 N 秒，模型還沒回」）。成功與逾時都記，給畫面與診斷檔用。
+	LastTookSec int `json:"last_took_sec,omitempty"`
 	// LastError＝最後一次失敗的**真正原因**（原文，不改寫）。
 	//
 	// 🔴 leo 2026-08-06 立的原則：「**別人的錯誤一律要顯示給用戶看，
@@ -160,7 +167,7 @@ const MaxFailBeforeSkip = 8
 
 // Manifest 對應一個被勾選的資料夾。
 type Manifest struct {
-	FolderID string                    `json:"folder_id"`
+	FolderID string `json:"folder_id"`
 	// CloudVersion＝這一輪這個帳號的雲端版本（執行期由呼叫端填，不寫進檔案）。
 	// MarkFailed 把它記進病歷、ShouldRetry 拿它判斷「雲端是不是已經修好那面牆」（#196）。
 	CloudVersion string `json:"-"`
@@ -176,8 +183,8 @@ type Manifest struct {
 	// 退避到點自動重送，永不暫停——目錄卡沒上雲，AI 就走不到任何一張卡，不能安靜放著）。
 	WikiIndexHashes map[string]string         `json:"wiki_index_hashes,omitempty"`
 	WikiIndexFails  map[string]*IndexCardFail `json:"wiki_index_fails,omitempty"`
-	Root     string                    `json:"root"`
-	Entries  map[string]*ManifestEntry `json:"entries"`
+	Root            string                    `json:"root"`
+	Entries         map[string]*ManifestEntry `json:"entries"`
 	// InventoryHash＝最後一次**成功送達雲端**的資料夾總覽卡內容雜湊（結構先行，
 	// InkStoneCo#43，見 inventory.go）。與 entries 的跨輪 carry 陷阱無關——這是
 	// Manifest 層欄位，Scan() 的 rebuild 只重建 Entries，不會碰它，天然跨輪存活。
@@ -368,6 +375,7 @@ func (m *Manifest) MarkIngestedBy(path, sourceHash string, at int64, extractor s
 	e.SentSlices = nil // #399：整份送完（含最後送的第一段＝提交標記），分段記帳完成使命
 	// 成功即清掉失敗狀態（t195）：下次再壞會從第一階退避重新算起。
 	e.FailCount, e.LastFailAt, e.NextRetry = 0, 0, 0
+	e.SlowTries = 0 // #458
 	e.LastError = ""
 	e.FailCloudVersion = ""
 	e.FailLintRev = 0
@@ -414,9 +422,9 @@ func (m *Manifest) MarkFailed(path string, at int64, reason string) bool {
 	}
 	e.FailCount++
 	e.LastFailAt = at
-	e.FailCloudVersion = m.CloudVersion // #196：記下這次撞的是哪一版雲端
+	e.FailCloudVersion = m.CloudVersion   // #196：記下這次撞的是哪一版雲端
 	e.FailDaemonVersion = m.DaemonVersion // #256：記下這次是哪一版小幫手試的
-	e.FailLintRev = lintGateRevision    // #240：記下這次是哪一版品質閘判的
+	e.FailLintRev = lintGateRevision      // #240：記下這次是哪一版品質閘判的
 	if strings.TrimSpace(reason) != "" {
 		e.LastError = reason // 存真因；退避訊息由呼叫端另外組，不覆蓋這裡
 	}
@@ -425,6 +433,29 @@ func (m *Manifest) MarkFailed(path string, at int64, reason string) bool {
 		idx = len(retryBackoff) - 1
 	}
 	e.NextRetry = at + int64(retryBackoff[idx].Seconds())
+	return true
+}
+
+// MarkSlow 記下「這一發模型回得太慢、等到逾時」（inkstone/arcrun-rag#458）。
+//
+// 🔴 慢不是失敗：客戶用什麼模型、跑在什麼硬體上，我們沒辦法限制（leo 12-17）。
+// 所以這裡**不加 FailCount、不排退避、不進 8 次停工**，只把 SlowTries 加一，
+// 讓下一發等久一點；畫面上這份檔是「處理中」（Progress 數進 Pending）。
+// 先前若已經因為同一件事被記成失敗（舊版把逾時記成失敗、還講成額度用完），
+// 那些次數也一併清掉——它們本來就不是這份檔的病。
+func (m *Manifest) MarkSlow(path string, at int64, waitedSec int) bool {
+	e, ok := m.Entries[path]
+	if !ok {
+		return false
+	}
+	if e.FailCount > 0 && (isCloudSlowText(e.LastError) || isSlowModelText(e.LastError) || isLocalNetworkText(e.LastError)) {
+		e.FailCount = 0
+	}
+	e.SlowTries++
+	e.LastFailAt = at
+	e.NextRetry = 0
+	e.LastTookSec = waitedSec
+	e.LastError = slowModelErr(waitedSec)
 	return true
 }
 
@@ -479,6 +510,10 @@ func (m *Manifest) ShouldRetry(path string, now int64, force bool) bool {
 	// 要放在 FailCount==0 之前：MarkNetworkUnavailable 不加次數，放後面等於那 60 秒不存在。
 	if isLocalNetworkText(e.LastError) {
 		return now >= e.NextRetry
+	}
+	// #458：上次是模型回得太慢 ⇒ 不是失敗，下一輪就接著整理（下一發會等得更久，見 MarkSlow）。
+	if isSlowModelText(e.LastError) {
+		return true
 	}
 	// #246 c18745：舊版「檔太大、沒收」的病歷——現行程式會分次讀＋書籤續讀，立刻重排一次
 	// （重撞會記成新的 LastError，不會無限重排）。

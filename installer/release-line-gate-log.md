@@ -806,3 +806,7 @@
 | 2026-12-14 07:00:09 | prod | bundle 1.4.446；daemon 0.18.139；installer 1.0.139 | ✅ 放行 | — |
 | 2026-12-14 07:03:41 | prod | bundle 1.4.446；daemon 0.18.139；installer 1.0.139 | ✅ 放行 | — |
 | 2026-12-14 08:00:12 | stage | bundle 1.4.447；daemon 0.18.139；installer 1.0.139 | ✅ 放行 | — |
+| 2026-12-14 17:34:46 | prod | bundle 1.4.447；daemon 0.18.139；installer 1.0.140 | ✅ 放行 | — |
+| 2026-12-17 11:24:13 | stage | bundle 1.4.449；daemon 0.18.139；installer 1.0.141 | ✅ 放行 | — |
+| 2026-12-17 11:37:14 | stage | bundle 1.4.449；daemon 0.18.139；installer 1.0.141 | ✅ 放行 | — |
+| 2026-12-17 11:49:41 | stage | bundle 1.4.449；daemon 0.18.139；installer 1.0.141 | ✅ 放行 | — |
