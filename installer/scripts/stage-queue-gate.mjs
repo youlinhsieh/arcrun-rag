@@ -15,6 +15,10 @@
  *   ③ 這次的來源必須是線上那一顆本身或其後代；不含 ⇒ 擋，列出少掉的 commit 與各屬哪張票
  *   ④ 查不到線上那一顆 ⇒ 擋（fail closed）；不憑上一版紀錄猜
  *
+ * prod 也用同一道（inkstone/arcrun-rag#471，leo 2026-12-18「班車的目的不是累積，是避免互相蓋板」）：
+ *   gateName／liveName／discardEnv 換成 prod／leo21c／PROD_QUEUE_DISCARD_LIVE，判準一字不改——
+ *   每一班都疊在 prod 現在那一顆上面，舊的蓋不掉新的；出車前（push 站）再查一次，期間別班先出了就擋。
+ *
  * 純函式＋repo／fetch 注入，可在臨時 git repo 演練。
  */
 import { execFileSync } from 'node:child_process';
@@ -75,11 +79,11 @@ export async function fetchLiveCommit(cypherUrl, fetchImpl = fetch) {
  * @param {string} [p.discard]   STAGE_QUEUE_DISCARD_LIVE：明講要丟掉的那一顆（sha 前綴，≥7）
  * @returns {Promise<{ok:boolean,status:string,message:string,live?:string,carried?:object,discarded?:object}>}
  */
-export async function checkStageQueue({ repo, currentSha, mainRef = 'origin/main', liveHealthUrl, fetchImpl = fetch, discard = '' }) {
+export async function checkStageQueue({ repo, currentSha, mainRef = 'origin/main', liveHealthUrl, fetchImpl = fetch, discard = '', gateName = 'stage', liveName = 'youlin', discardEnv = 'STAGE_QUEUE_DISCARD_LIVE' }) {
   const cur7 = currentSha.slice(0, 7);
   const mainFull = tryGit(repo, ['rev-parse', '--verify', '-q', `${mainRef}^{commit}`]);
   if (!mainFull) {
-    return { ok: false, status: 'no-main', message: `stage 佇列閘：${repo} 找不到 ${mainRef}，無法確認來源在 main 上。\n     → git -C ${repo} fetch origin main（Artifacts 用 InkStoneCo 的 artifacts-git.sh）後重跑` };
+    return { ok: false, status: 'no-main', message: `${gateName} 佇列閘：${repo} 找不到 ${mainRef}，無法確認來源在 main 上。\n     → git -C ${repo} fetch origin main（Artifacts 用 InkStoneCo 的 artifacts-git.sh）後重跑` };
   }
   const main7 = mainFull.slice(0, 7);
 
@@ -89,7 +93,7 @@ export async function checkStageQueue({ repo, currentSha, mainRef = 'origin/main
     return {
       ok: false, status: 'not-on-main',
       message:
-        `stage 佇列閘：這次的 Arcrun 來源 ${cur7} 不在 ${mainRef}（${main7}）上——stage 只收 main。\n` +
+        `${gateName} 佇列閘：這次的 Arcrun 來源 ${cur7} 不在 ${mainRef}（${main7}）上——${gateName} 只收 main。\n` +
         `     它比 main 多 ${extra.length} 筆沒併 main 的 commit：\n${listing(extra)}\n` +
         `     → 先把這條線併 main（總管決定），再用 main 的後代出貨；若 ${mainRef} 是舊的，先 fetch。`,
     };
@@ -98,7 +102,7 @@ export async function checkStageQueue({ repo, currentSha, mainRef = 'origin/main
   // ④ 線上那一顆
   const live = await fetchLiveCommit(liveHealthUrl, fetchImpl);
   if (live.error) {
-    return { ok: false, status: 'live-unknown', message: `stage 佇列閘：查不到 youlin 線上現在跑哪一顆，不准憑上一版紀錄猜（fail closed）。\n     原因：${live.error}\n     → 確認 youlin cypher 活著再重跑。` };
+    return { ok: false, status: 'live-unknown', message: `${gateName} 佇列閘：查不到 ${liveName} 線上現在跑哪一顆，不准憑上一版紀錄猜（fail closed）。\n     原因：${live.error}\n     → 確認 ${liveName} cypher 活著再重跑。` };
   }
   const liveFull = tryGit(repo, ['rev-parse', '--verify', '-q', `${live.commit}^{commit}`]);
   const discardOk = (full, short) => discard && discard.length >= 7 && (full ? full.startsWith(discard.toLowerCase()) : short.startsWith(discard.toLowerCase()));
@@ -107,13 +111,13 @@ export async function checkStageQueue({ repo, currentSha, mainRef = 'origin/main
     // repo 沒有這顆：多半是別條線直推、分支沒 fetch 下來。無法判斷先後。
     if (discardOk(null, live.commit.toLowerCase())) {
       const d = { sha: live.commit, commits: [], tickets: [], note: '這顆在本 repo 找不到，無法列出丟掉哪些 commit' };
-      return { ok: true, status: 'discarded', live: live.commit, discarded: d, message: `⚠️ stage 佇列閘：操作者明講丟掉線上 ${live.commit}（本 repo 找不到這顆，列不出內容）——記入出貨報告` };
+      return { ok: true, status: 'discarded', live: live.commit, discarded: d, message: `⚠️ ${gateName} 佇列閘：操作者明講丟掉線上 ${live.commit}（本 repo 找不到這顆，列不出內容）——記入出貨報告` };
     }
     return {
       ok: false, status: 'live-not-in-repo',
       message:
-        `stage 佇列閘：youlin 線上現在跑 Arcrun@${live.commit}（${live.version || '?'}），但 ${repo} 找不到這顆 commit，無法確認這次 ${cur7} 有沒有包含它。\n` +
-        `     → git -C ${repo} fetch origin 把那條線抓下來再重跑；若確定要丟掉它：STAGE_QUEUE_DISCARD_LIVE=${live.commit.slice(0, 7)}（會寫進出貨報告）`,
+        `${gateName} 佇列閘：${liveName} 線上現在跑 Arcrun@${live.commit}（${live.version || '?'}），但 ${repo} 找不到這顆 commit，無法確認這次 ${cur7} 有沒有包含它。\n` +
+        `     → git -C ${repo} fetch origin 把那條線抓下來再重跑；若確定要丟掉它：${discardEnv}=${live.commit.slice(0, 7)}（會寫進出貨報告）`,
     };
   }
   const live7 = liveFull.slice(0, 7);
@@ -127,36 +131,36 @@ export async function checkStageQueue({ repo, currentSha, mainRef = 'origin/main
       return {
         ok: true, status: 'discarded', live: liveFull, discarded: d,
         message:
-          `⚠️ stage 佇列閘：操作者明講丟掉線上那一顆 Arcrun@${live7}（不在 main；在 ${branches}），出貨會把它蓋掉。\n` +
+          `⚠️ ${gateName} 佇列閘：操作者明講丟掉線上那一顆 Arcrun@${live7}（不在 main；在 ${branches}），出貨會把它蓋掉。\n` +
           `     被丟掉的、main 沒有的 ${onlyLive.length} 筆（票：${d.tickets.join(' ') || '無'}）：\n${listing(onlyLive)}\n     → 已記入出貨報告`,
       };
     }
     return {
       ok: false, status: 'live-not-on-main', live: liveFull,
       message:
-        `stage 佇列閘：youlin 線上現在跑的 Arcrun@${live7}（${live.version || '?'}）不在 ${mainRef} 上，出貨會把它洗掉。\n` +
+        `${gateName} 佇列閘：${liveName} 線上現在跑的 Arcrun@${live7}（${live.version || '?'}）不在 ${mainRef} 上，出貨會把它洗掉。\n` +
         `     它在：${branches}；比 main 多 ${onlyLive.length} 筆（票：${uniqTickets(onlyLive).join(' ') || '無'}）：\n${listing(onlyLive)}\n` +
-        `     → 先把那條線併 main，再用 main 的後代出貨；真要丟掉它，明講丟哪一顆：STAGE_QUEUE_DISCARD_LIVE=${live7}（會寫進出貨報告，不是靜默蓋掉）`,
+        `     → 先把那條線併 main，再用 main 的後代出貨；真要丟掉它，明講丟哪一顆：${discardEnv}=${live7}（會寫進出貨報告，不是靜默蓋掉）`,
     };
   }
 
   // ③ 這次的來源包含線上那一顆
   if (liveFull === currentSha) {
-    return { ok: true, status: 'same', live: liveFull, carried: { from: liveFull, commits: [], tickets: [] }, message: `stage 佇列閘：與 youlin 線上同一顆（Arcrun@${cur7}，在 main 上）✓` };
+    return { ok: true, status: 'same', live: liveFull, carried: { from: liveFull, commits: [], tickets: [] }, message: `${gateName} 佇列閘：與 ${liveName} 線上同一顆（Arcrun@${cur7}，在 main 上）✓` };
   }
   if (isAncestor(repo, liveFull, currentSha)) {
     const carried = commitsIn(repo, `${liveFull}..${currentSha}`);
     const tickets = uniqTickets(carried);
     return {
       ok: true, status: 'descendant', live: liveFull, carried: { from: liveFull, commits: carried, tickets },
-      message: `stage 佇列閘：Arcrun@${cur7} 在 main 上、且包含線上那一顆 ${live7}（多帶 ${carried.length} 筆；票：${tickets.join(' ') || '無'}）✓`,
+      message: `${gateName} 佇列閘：Arcrun@${cur7} 在 main 上、且包含線上那一顆 ${live7}（多帶 ${carried.length} 筆；票：${tickets.join(' ') || '無'}）✓`,
     };
   }
   const missing = commitsIn(repo, `${currentSha}..${liveFull}`);
   return {
     ok: false, status: 'missing-live', live: liveFull,
     message:
-      `stage 佇列閘：這次的 Arcrun@${cur7} 不包含 youlin 線上現在跑的 Arcrun@${live7}（${live.version || '?'}）——出了等於把別人已上 stage 的東西洗掉。\n` +
+      `${gateName} 佇列閘：這次的 Arcrun@${cur7} 不包含 ${liveName} 線上現在跑的 Arcrun@${live7}（${live.version || '?'}）——出了等於把別人已上 ${gateName} 的東西洗掉。\n` +
       `     少了 ${missing.length} 筆（${cur7}..${live7}），涉及票：${uniqTickets(missing).join(' ') || '無'}：\n${listing(missing)}\n` +
       `     → 把來源換成 ${live7} 的後代（先合上它）；後上的必須包含先上的。`,
   };

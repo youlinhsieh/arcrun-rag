@@ -456,6 +456,16 @@
       "visaGate_": "inkstone/arcrun-rag#348（ADR D101 第三步）：出 prod 前向 AHub 查這一版有沒有有效的意圖完成簽證（visa-gate 站），並要求 CHANGELOG 固定兩段「這版完成／順帶修好」。簽證是附加條件，prod 放行仍以 AHub 簽核為準（requiresArm）。stage 不宣告這一格＝不查。",
       "daemonDist": "dist",
       "daemonChannel": "prod",
+      "prodQueue": {
+        "_": [
+          "inkstone/arcrun-rag#471（leo 2026-12-18 13:53「stage 和 prod 班車的目的不是累積，是避免互相蓋板」）：prod 跟 stage 用同一道佇列閘（stage-queue-gate.mjs）。",
+          "preflight 查一次、push 站出車前再查一次：Arcrun 來源必須在 mainRef 上，且是 leo21c 線上現在跑的那一顆（liveHealthUrl 的 /health bundle_commit）本身或其後代。",
+          "驗完一件就自成一班，不等湊批；別班先出了，這班就不是後代 ⇒ 擋，從 prod 現版重新往上疊再出。真要丟掉線上那顆：PROD_QUEUE_DISCARD_LIVE=<sha 前綴>（寫進出貨報告）。"
+        ],
+        "mainRef": "origin/main",
+        "liveName": "leo21c",
+        "liveHealthUrl": "https://arcrun-cypher-executor.leo21c.workers.dev"
+      },
       "armTicket": {
         "repo": "InkStoneCo",
         "coversMainPush": true,

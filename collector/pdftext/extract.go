@@ -330,15 +330,23 @@ func (pe *pageExtractor) addImage(xo pdfread.Value, ctm mat) {
 	// 單位正方形經 ctm 的面積
 	area := math.Abs(tmDet(ctm))
 	sig := ""
+	// 先記上這張圖，再算指紋：指紋算不出來也不能讓圖消失。
+	// 掃描檔的整頁圖多半是 JPEG（DCTDecode），用會解碼的 Reader 會 panic 被外層吞掉，
+	// 整頁就被當成「沒有圖、沒有字」而不送讀圖（inkstone/arcrun-rag#458 打包時在真實掃描檔上查到）。
+	// 指紋只拿來判斷「同一張圖重複出現＝底圖」，取未解碼的原始位元組即可（同舊 PDFium GetImageDataRaw）。
+	pe.images = append(pe.images, imgObj{area: area})
 	if area > bigImageFrac*pe.pageArea {
-		if rd := xo.Reader(); rd != nil {
-			hsh := sha256.New()
-			io.CopyN(hsh, rd, 1<<20) //nolint:errcheck
-			rd.Close()
-			sig = hex.EncodeToString(hsh.Sum(nil)[:12])
-		}
+		func() {
+			defer func() { _ = recover() }()
+			if rd := xo.RawReader(); rd != nil {
+				hsh := sha256.New()
+				io.CopyN(hsh, rd, 1<<20) //nolint:errcheck
+				rd.Close()
+				sig = hex.EncodeToString(hsh.Sum(nil)[:12])
+			}
+		}()
+		pe.images[len(pe.images)-1].sig = sig
 	}
-	pe.images = append(pe.images, imgObj{area: area, sig: sig})
 }
 
 // assemblePageText：依內容串流順序把字接成頁文字（等同 PDFium GetPageText 的作法）：

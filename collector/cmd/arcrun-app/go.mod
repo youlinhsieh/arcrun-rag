@@ -48,7 +48,7 @@ require (
 	// supervisor 套件在 collector 主模組裡（重起退避／狀態機／round 解析都在那）——
 	// 用 replace 指過去，**不複製一份**（複製＝兩份會漂移，今天已被 leo 點破過同類問題）。
 	arcrun-rag/collector v0.0.0
-	arcrun-rag/pdftext v0.0.0
+	arcrun-rag/pdftext v0.0.0 // indirect
 )
 
 replace arcrun-rag/collector => ../..

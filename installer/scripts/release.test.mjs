@@ -425,3 +425,29 @@ test('孤兒版號：簽核舊版（signed）的號碼由出貨紀錄決定，�
     rmSync(repoRoot, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('🔴 #471 引擎和小幫手拆開出：被簽的引擎在 stage 帶 0.18.140，prod 這班帶 0.18.139 ⇒ 認得是同一份引擎；別的差異照擋', async () => {
+  const { contentFingerprint, verifyManifest } = await import('./release.mjs');
+  const repoRoot = tempDir('release-test-repo-');
+  const dir = tempDir('release-test-prod-');
+  try {
+    seedDaemonBundle(dir, '0.18.139');
+    syncManifest(dir, { repoRoot, quiet: true });
+    const core = manifestOf(dir).core;
+    const signedFp = contentFingerprint(core, '', '0.18.140', ''); // stage 上簽的那份：小幫手 0.18.140
+    // 沒給候選 ⇒ 照舊擋（不出沒被簽的內容）
+    assert.throws(() => syncManifest(dir, { repoRoot, quiet: true, signed: { release: '1.4.461', fingerprint: signedFp, built: 'b' } }), /不是被簽的 1\.4\.461/);
+    // 給 stage 通道的小幫手版號當候選 ⇒ 認得，版號沿用被簽的，manifest 記這一包真的內容
+    const r = syncManifest(dir, { repoRoot, quiet: true, signed: { release: '1.4.461', fingerprint: signedFp, built: 'b', daemonCandidates: ['0.18.140'] } });
+    assert.equal(r.release, '1.4.461');
+    assert.deepEqual(r.signedDaemonSplit, { signedDaemon: '0.18.140', shippedDaemon: '0.18.139', signedFingerprint: signedFp });
+    assert.equal(r.fingerprint, contentFingerprint(core, '', '0.18.139', ''));
+    assert.deepEqual(verifyManifest(dir, { repoRoot }).filter((p) => /daemon|指紋/.test(p)), []);
+    // 引擎內容不同（簽的是別份）⇒ 給了候選也擋
+    const otherFp = contentFingerprint([{ name: 'x', sha256: 'y' }], '', '0.18.140', '');
+    assert.throws(() => syncManifest(dir, { repoRoot, quiet: true, signed: { release: '1.4.461', fingerprint: otherFp, built: 'b', daemonCandidates: ['0.18.140'] } }), /不是被簽的/);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

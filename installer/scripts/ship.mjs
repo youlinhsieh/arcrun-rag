@@ -136,6 +136,24 @@ import { branchTip, setBranchTip, checkSourcePin } from './source-pin.mjs';
 import { readLedger, recordShipment, resolveSignedVersion, ensureSourceAt, checkSignedBuild, LEDGER_FILE } from './release-ledger.mjs';
 import { checkSourceNotOlder } from './source-regression-gate.mjs';
 import { checkStageQueue } from './stage-queue-gate.mjs';
+// 被簽的引擎版當初在 stage 帶的小幫手版號候選（inkstone/arcrun-rag#471）：stage 通道最新已發佈的那一版。
+function signedDaemonCandidates() {
+  try {
+    const t = readFileSync(join(REPO_ROOT, DAEMON_CHANGELOG_REL), 'utf8');
+    const m = t.match(daemonReleasedReFor(REPO_ROOT, 'stage'));
+    return m ? [m[1]] : [];
+  } catch { return []; }
+}
+// prod 佇列閘（inkstone/arcrun-rag#471）：preflight 查一次、push 出車前再查一次。
+async function checkProdQueueNow() {
+  return checkStageQueue({
+    repo: ctx.arcrunRepo, currentSha: ctx.arcrunHeadSha,
+    mainRef: T.prodQueue.mainRef || 'origin/main',
+    liveHealthUrl: process.env.PROD_QUEUE_LIVE_URL || T.prodQueue.liveHealthUrl,
+    discard: process.env.PROD_QUEUE_DISCARD_LIVE || '',
+    gateName: 'prod', liveName: T.prodQueue.liveName || 'prod', discardEnv: 'PROD_QUEUE_DISCARD_LIVE',
+  });
+}
 import { frontDoorStation } from './front-door.mjs';
 import { userPathUpdateStation, listWorkerSecretNames } from './user-path-update.mjs';
 import { ensureInstanceOnRelease, readInstanceHealth, commitFromManifestSource, findAcr, acrEnv, defaultRunAcr } from './instance-update.mjs';
@@ -1347,6 +1365,17 @@ const STEPS = [
     lines.push(q.message);
   }
 
+  // (b1.55) prod 佇列（inkstone/arcrun-rag#471，leo 2026-12-18 13:53「stage 和 prod 班車的目的不是累積，是避免互相蓋板」）：
+  //   跟 stage 同一道閘、同一句判準——來源在 main 上、且是 leo21c 線上那一顆本身或其後代。
+  //   驗完一件就自成一班，不等湊批；舊的蓋不掉新的。push 站出車前會再查一次（期間別班先出了就擋＝排隊）。
+  if (T.prodQueue) {
+    try { execFileSync('git', ['fetch', '-q', 'origin'], { cwd: ctx.arcrunRepo, stdio: 'ignore', timeout: 90_000 }); } catch { /* 用現有 ref */ }
+    const q = await checkProdQueueNow();
+    if (!q.ok) throw new Error(q.message);
+    ctx.prodQueue = { status: q.status, live: q.live || null, carried: q.carried || null, discarded: q.discarded || null };
+    lines.push(q.message);
+  }
+
   // (b1.6) stage 現況寫得進嗎（inkstone/arcrun-rag#301）：只唯讀探一次（GET /ahub/stage），**提示，不擋**。
   //   總監裁決（2026-11-10）：AHub 寫不進去不能擋住 stage 出貨——否則 leo21c 升到 0.15.0 之前每條線都出不了 stage，
   //   等於自己造一道新的洗法。寫不進去的處置在最後一站 stage-record：警告、存待補、照常出貨、報告寫明。
@@ -2079,17 +2108,22 @@ const STEPS = [
       console.log(`   ${lb.message}`);
     }
   }
-  const { release, fingerprint: builtFingerprint, skipped: skippedReleases } = syncManifest(ctx.bundlesDir, {
+  const { release, fingerprint: builtFingerprint, skipped: skippedReleases, signedDaemonSplit } = syncManifest(ctx.bundlesDir, {
     repoRoot: REPO_ROOT, quiet: true, sharedState: shared, isReserved,
     // inkstone/Arcrun#471：App 市集目錄（AHub／報社…）進內容指紋——只換 App 也要出新的累計版號（與 #141 工作流、#353 daemon 同病）。
     appsFingerprint: appsFeedFingerprint(ctx.arcrunRepo),
     // #302：出被簽的舊版——版號取自出貨紀錄、不由共用狀態推算，也不寫回共用狀態（見 release.mjs）。
-    signed: ctx.signedEntry ? { release: ctx.signedEntry.version, fingerprint: ctx.signedEntry.fingerprint, built: ctx.signedEntry.built } : null,
+    signed: ctx.signedEntry ? { release: ctx.signedEntry.version, fingerprint: ctx.signedEntry.fingerprint, built: ctx.signedEntry.built,
+      // #471：引擎和小幫手拆開出——被簽的引擎版當初在 stage 帶的小幫手版號（stage 通道最新已發佈），用來認「只有小幫手那段不同」。
+      daemonCandidates: signedDaemonCandidates() } : null,
   });
-  ctx.contentFingerprint = builtFingerprint;
+  // #471：只有小幫手那段不同時，出貨帳仍記被簽的那份引擎指紋（帳的意思是「這個引擎版號＝這份被簽的引擎內容」）；
+  //   bundle manifest 記的是這一包真的內容（含 prod 小幫手版號）。
+  ctx.contentFingerprint = signedDaemonSplit ? signedDaemonSplit.signedFingerprint : builtFingerprint;
+  if (signedDaemonSplit) console.log(`   ✂️ 引擎與小幫手拆開出（#471）：被簽的 ${ctx.signedEntry.version} 引擎內容一致；小幫手 stage 帶 ${signedDaemonSplit.signedDaemon}，這一班帶 ${signedDaemonSplit.shippedDaemon || '（無）'}（正式版另出）`);
   if (skippedReleases && skippedReleases.length) console.log(`   ⏭ 孤兒版號：${skippedReleases.join('、')} 在 bundle repo 已有別的內容用掉（出貨中途斷掉、共用狀態沒記帳）⇒ 自動取下一號 ${release}`);
   if (ctx.signedEntry) {
-    const chk = checkSignedBuild({ version: ctx.signedEntry.version, entry: ctx.signedEntry, builtRelease: release, builtFingerprint });
+    const chk = checkSignedBuild({ version: ctx.signedEntry.version, entry: ctx.signedEntry, builtRelease: release, builtFingerprint: ctx.contentFingerprint });
     if (!chk.ok) throw new Error(chk.message);
   }
   // inkstone/arcrun-rag#363 第 3 處：同一個版號不能換成另一包——**在任何部署／推送／寫 AHub 之前**查，
@@ -2419,6 +2453,12 @@ const STEPS = [
 
 // ── 5. push ──────────────────────────────────────────────────────────────
 { id: 'push', title: '推上 bundle repo', mutates: true, async run() {
+  // prod 一次只出一班（inkstone/arcrun-rag#471）：preflight 之後若別班先換了 prod，這班就不是它的後代了——
+  //   在第一個對外可見的動作之前再查一次，不是就擋（重新從 prod 現版往上疊再出）。
+  if (T.prodQueue) {
+    const q = await checkProdQueueNow();
+    if (!q.ok) throw new Error(`出車前再查一次 prod 佇列：${q.message}`);
+  }
   ctx.headSha = sh('git', ['rev-parse', 'HEAD'], ctx.bundlesDir);
   if (T.bundles.remote === 'local-selftest') {
     return { status: 'skip', detail: ['selftest 目標不推遠端（登錄簿宣告）'] };

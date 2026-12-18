@@ -1101,6 +1101,25 @@ func (v Value) Reader() io.ReadCloser {
 	return io.NopCloser(rd)
 }
 
+// RawReader 回傳串流未經 Filter 解碼的原始位元組（加密檔仍會解密）。
+// 給只需要「內容指紋」的用途（例：圖片 XObject 的 DCTDecode／JBIG2Decode，Reader 解不了會 panic），
+// 對應舊 PDFium FPDFImageObj_GetImageDataRaw 的語意（inkstone/arcrun-rag#458 打包時查到的掃描檔倒退）。
+func (v Value) RawReader() io.ReadCloser {
+	x, ok := v.data.(stream)
+	if !ok {
+		return &errorReadCloser{fmt.Errorf("stream not present")}
+	}
+	streamLen := v.Key("Length").Int64()
+	if streamLen <= 0 {
+		return io.NopCloser(bytes.NewReader(nil))
+	}
+	var rd io.Reader = io.NewSectionReader(v.r.f, x.offset, streamLen)
+	if v.r.key != nil {
+		rd = decryptStream(v.r.key, v.r.useAES, x.ptr, rd)
+	}
+	return io.NopCloser(rd)
+}
+
 func applyFilter(rd io.Reader, name string, param Value) io.Reader {
 	switch name {
 	default:

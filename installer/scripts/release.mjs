@@ -231,12 +231,29 @@ export function syncManifest(bundlesDir, { repoRoot = process.cwd(), quiet = fal
     if (noApps === signed.fingerprint) { fingerprint = noApps; fingerprintApps = ''; }
     else if (legacy === signed.fingerprint) { fingerprint = legacy; fingerprintDaemon = ''; fingerprintApps = ''; }
   }
+  // 🔴 inkstone/arcrun-rag#471（leo 2026-12-18：引擎和小幫手拆開各自出）：被簽的引擎版當初上 stage 時，指紋裡算的是
+  //   stage 通道的小幫手（例 0.18.140）；prod 這一班帶的是 prod 通道還在用的那一版（例 0.18.139，正式版另出）。
+  //   引擎內容（core＋酬載＋App）一樣、只有小幫手那一段不同 ⇒ 是同一份被簽的引擎，不擋。
+  //   呼叫端給 signed.daemonCandidates（stage 通道當時的小幫手版號）；用它們代入 daemon 那一段重算，對得上才算。
+  //   manifest 記的仍是**這一包真的內容**的指紋（含 prod 的小幫手版號），verifyManifest 照舊重算得出來。
+  let signedDaemonSplit = null;
+  if (signed && fingerprint !== signed.fingerprint && Array.isArray(signed.daemonCandidates)) {
+    for (const cand of signed.daemonCandidates) {
+      if (!cand || cand === fingerprintDaemon) continue;
+      const withApps = contentFingerprint(core, payloadFingerprint, cand, fingerprintApps);
+      const noApps = contentFingerprint(core, payloadFingerprint, cand, '');
+      if (withApps === signed.fingerprint || noApps === signed.fingerprint) {
+        signedDaemonSplit = { signedDaemon: cand, shippedDaemon: fingerprintDaemon, signedFingerprint: signed.fingerprint };
+        break;
+      }
+    }
+  }
   // 🔴 inkstone/arcrun-rag#302：重出「已經簽核的舊版」（signed＝{release, fingerprint, built}，取自 release-ledger）。
   //   這一趟的版號**不由共用狀態推算**（共用狀態已經走到比較新的版，照算會變成新的 patch、對不上簽核），
   //   而是：內容指紋必須等於帳上那一版 ⇒ 版號就是那一版；對不上就丟錯（不出沒被簽的內容）。
   //   而且**不寫回共用狀態**——它記的是「最新一版」，倒寫回去會讓下一次 stage 重用別人的號碼。
   if (signed) {
-    if (fingerprint !== signed.fingerprint) {
+    if (fingerprint !== signed.fingerprint && !signedDaemonSplit) {
       throw new Error(
         `重打出來的內容指紋（${fingerprint.slice(0, 12)}…）不是被簽的 ${signed.release}（${String(signed.fingerprint).slice(0, 12)}…）：不出沒被簽的內容。`);
     }
@@ -292,7 +309,7 @@ export function syncManifest(bundlesDir, { repoRoot = process.cwd(), quiet = fal
       ? `📦 版本 ${prevRelease || '(無)'} → ${release}（內容有變，patch +1${skipped.length ? `；${skipped.join('、')} 已被 bundle repo 上另一包用掉（孤兒版號），跳過` : ''}）`
       : `📦 版本 ${release}（內容未變，不動）`);
   }
-  return { release, changed, fingerprint, previous: prevRelease, skipped };
+  return { release, changed, fingerprint, previous: prevRelease, skipped, signedDaemonSplit };
 }
 
 /**

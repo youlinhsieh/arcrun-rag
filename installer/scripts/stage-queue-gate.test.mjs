@@ -130,3 +130,33 @@ test('找不到 origin/main ⇒ 擋（不猜）', async () => {
   assert.equal(r.ok, false);
   assert.equal(r.status, 'no-main');
 });
+
+// inkstone/arcrun-rag#471（leo 2026-12-18「班車的目的不是累積，是避免互相蓋板」）：prod 用同一道閘。
+const prodOpts = { gateName: 'prod', liveName: 'leo21c', discardEnv: 'PROD_QUEUE_DISCARD_LIVE' };
+
+test('🔴 prod：這班比 prod 現版舊（舊蓋新）⇒ 擋，訊息講 prod／leo21c', async () => {
+  const f = fixture();
+  const r = await run(f, f.m1, f.m2, prodOpts);
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 'missing-live');
+  assert.match(r.message, /^prod 佇列閘/);
+  assert.match(r.message, /leo21c 線上/);
+  assert.match(r.message, /已上 prod/);
+});
+
+test('prod：驗完一件就自成一班——是 prod 現版的後代就放行，不必湊批', async () => {
+  const f = fixture();
+  const r = await run(f, f.m3, f.m2, prodOpts);
+  assert.equal(r.ok, true);
+  assert.equal(r.status, 'descendant');
+  assert.deepEqual(r.carried.tickets, ['#12']);
+});
+
+test('🔴 prod：出車前別班先換了 prod ⇒ 這班不再是後代 ⇒ 擋（一次一班）', async () => {
+  const f = fixture();
+  // 兩班都從 m1 出發：A 班＝m2 先出到 prod；B 班＝side（s1）出車前再查
+  git(f.dir, ['update-ref', 'refs/remotes/origin/main', f.s1]); // 讓 s1 在 main 上，只測後代判準
+  const r = await run(f, f.s1, f.m2, prodOpts);
+  assert.equal(r.ok, false);
+  assert.match(r.message, /PROD_QUEUE_DISCARD_LIVE=|不包含 leo21c 線上/);
+});
