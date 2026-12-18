@@ -11,7 +11,7 @@ Arcrun RAG 的門面：一顆 Cloudflare Worker，同時是 landing page 和啟�
 | 端點 | 方法 | 說明 |
 |---|---|---|
 | `/` | GET | 單頁 landing（HTML 內嵌，正體中文，responsive） |
-| `/api/request-code` | POST | `{email, subscribe}` → 驗格式、生 8 碼啟動碼（大寫、去 0/O/1/I 混淆字元）、存 KV。**冪等**：同 email 重複請求回同一碼。**回應絕不吐 code**（防略過 email 驗證）。 |
+| `/api/request-code` | POST | `{email}`（舊頁面帶的 subscribe 一律忽略；#360 起沒有訂閱勾選）→ 驗格式、生 8 碼啟動碼（大寫、去 0/O/1/I 混淆字元）、存 KV。**冪等**：同 email 重複請求回同一碼。**回應絕不吐 code**（防略過 email 驗證）。 |
 | `/api/verify-code` | POST | `{email, code}` → 比對 KV，中 → 標 `activated:true` 回 `{ok:true}`，不中回 `{ok:false}`。 |
 | `/api/health` | GET | `{ok:true}` |
 

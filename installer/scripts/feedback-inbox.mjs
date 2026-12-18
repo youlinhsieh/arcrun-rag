@@ -59,7 +59,7 @@ export async function deployInbox({ base = INBOX_BASE, ns = INBOX_NS, fetchImpl 
     const { component, ...p } = c;
     return { ...n, componentId: typeof component === 'string' ? component : n.componentId, data: Object.keys(p).length ? { ...(n.data || {}), ...p } : n.data };
   });
-  const graph = { id: wf.name, name: wf.name, nodes, edges: d.cypher.edges };
+  const graph = { id: wf.name, name: wf.name, nodes, edges: d.cypher.edges, ...(wf.caller !== undefined ? { caller: wf.caller } : {}) };
   const r2 = await fetchImpl(`${base}/webhooks/named`, { method: 'POST', headers: h, body: JSON.stringify({ name: wf.name, graph, config: cfg, description: wf.description || '' }) });
   if (!r2.ok) throw new Error(`部署失敗 HTTP ${r2.status}`);
   return { status: r2.status };

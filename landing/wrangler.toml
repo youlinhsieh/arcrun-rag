@@ -32,6 +32,12 @@ send_email = [
 ]
 
 [vars]
+# inkstone/arcrun-rag#360：報名者勾「訂閱產品更新」同步到 Kit。三件齊（KIT_SYNC_URL、KIT_SYNC_TAG_ID、
+# Workers secret KIT_SYNC_KEY）才動作，缺一＝關閉、不影響報名。
+# prod 刻意留空：要開＝先把 kit_subscriber_sync 部署到 prod 實例並設好兩把金鑰（出 prod 要 leo／簽核），
+# 再填 KIT_SYNC_URL＝<prod cypher>/webhooks/named/kit-sync/kit_subscriber_sync/query、KIT_SYNC_TAG_ID＝26143392（arcrun-updates 正式標籤）。
+KIT_SYNC_URL = ""
+KIT_SYNC_TAG_ID = ""
 # "true" 時啟用寄啟動碼信（需上方 send_email binding 與帳號已 onboard 的寄件網域）
 EMAIL_ENABLED = "true"
 EMAIL_FROM = "noreply@arcrun.dev"
@@ -87,6 +93,12 @@ binding = "SIGNUPS"
 id = "8a19ffe38ae246929c563b530e5eb5f7"  # SIGNUPS_STAGING（2026-08-07 建，與 prod SIGNUPS 完全分離）
 
 [env.staging.vars]
+# inkstone/ISEP#356：測試站只寄給測試信箱（worker.js mailRecipientAllowed）。這一站是公開網址，
+# 不設的話任何人送一個 email 就會從 arcrun.dev 寄出真信。`a@b.c` 也涵蓋 `a+任何字@b.c`。
+MAIL_TO_ALLOW = "leo21c@gmail.com"
+# #360：stage 只准指向測試標籤 arcrun-updates-test（26143390），絕不放正式標籤。暗號 KIT_SYNC_KEY 是 Workers secret。
+KIT_SYNC_URL = "https://arcrun-cypher-executor.arcrun-yuga3bse.workers.dev/webhooks/named/kit-sync/kit_subscriber_sync/query"
+KIT_SYNC_TAG_ID = "26143390"
 EMAIL_ENABLED = "true"
 EMAIL_FROM = "noreply@arcrun.dev"
 # inkstone/arcrun-rag#420：youlin stage 的辨識碼改走這一站寄（見下面 youlin-stage 段）。
@@ -126,6 +138,9 @@ binding = "SIGNUPS"
 id = "885faf2c788744359287348ee9a7c043"  # SIGNUPS_YOULIN_STAGE（2026-09-25 建）
 
 [env.youlin-stage.vars]
+# #360：同 staging，只准指向測試標籤 arcrun-updates-test（26143390）。
+KIT_SYNC_URL = "https://arcrun-cypher-executor.arcrun-yuga3bse.workers.dev/webhooks/named/kit-sync/kit_subscriber_sync/query"
+KIT_SYNC_TAG_ID = "26143390"
 EMAIL_ENABLED = "false"
 EMAIL_FROM = "noreply@arcrun.dev"
 RETURN_BASES = ""  # 這一站不寄信；辨識碼走 uncle6 staging landing（#420）

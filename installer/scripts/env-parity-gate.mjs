@@ -264,6 +264,38 @@ export const WAIVERS = [
       + 'worker.js:421/470 對 `EMAIL_ENABLED != true` 回乾淨的 503，不 500、不噴 stack。',
     解除條件: '與上一筆 `send_email` 豁免同一個解除條件——兩筆要一起補、一起刪。',
   },
+  {
+    檔案: 'landing/wrangler.toml',
+    鍵: 'vars.KIT_SYNC_URL',
+    到期: '2027-01-17',
+    理由:
+      'inkstone/arcrun-rag#360（19d7d368）：報名者訂閱意願同步到 Kit 是新功能，先在 stage 驗。'
+      + 'prod 這兩個變數是空字串＝不觸發同步，報名流程一字未改；同步會把真實名單送進外部的 Kit，'
+      + '屬於對外發佈，prod 要等 AHub 簽核才開。stage 先開才驗得到（#360 驗法：stage 報名 → Kit 出現訂閱者）。',
+    解除條件:
+      '#360 的 prod 簽核通過、prod 也填上 KIT_SYNC_URL／KIT_SYNC_TAG_ID 之後，兩邊一致，刪掉這兩筆豁免；'
+      + '到期前 #360 還沒上 prod，就回 #360 確認是否維持 stage 先行。',
+  },
+  {
+    檔案: 'landing/wrangler.toml',
+    鍵: 'vars.KIT_SYNC_TAG_ID',
+    到期: '2027-01-17',
+    理由: '同上一筆 vars.KIT_SYNC_URL 豁免——KIT_SYNC_TAG_ID 是同一個 Kit 同步的標籤編號，與 KIT_SYNC_URL 成對出現。',
+    解除條件: '與 vars.KIT_SYNC_URL 那筆同時刪。',
+  },
+  {
+    檔案: 'landing/wrangler.toml',
+    鍵: 'vars.MAIL_TO_ALLOW',
+    到期: '2027-03-17',
+    理由:
+      'inkstone/ISEP#356（2026-12-17）：staging landing 是公開網址，不限收件人就會從 arcrun.dev 寄真信給任何人；'
+      + '12-17 測試已誤打正式 Kit 退訂真讀者（inkstone/arcrun-rag#360 第 11 則），寄信是同一種洞。'
+      + '測試站只寄給測試信箱（worker.js mailRecipientAllowed）；prod 本來就要寄給所有報名者，不宣告＝不限制，'
+      + '這條程式路徑在 prod 不會走到，由 landing-mail-allow.test.mjs 鎖住兩邊的行為。',
+    解除條件:
+      '有專用的測試寄件網域或測試信箱服務、stage 不再從 arcrun.dev 寄真信時刪掉；'
+      + '到期時回 ISEP#356 重新確認測試站仍需要只寄測試信箱。',
+  },
 ];
 
 // ═══════════════════════════════════════════════════════════════════════════

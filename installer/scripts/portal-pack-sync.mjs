@@ -13,6 +13,15 @@
  *   · 不一樣、要簽核（prod）→ 在任何東西被改之前擋下，叫人先走 ship-portal 簽核（沒簽的畫面包不翻指標；
  *     而指標不換，舊畫面包就會蓋掉新內嵌畫面，所以不能放行）
  *
+ * ── 後上的包含先上的（inkstone/arcrun-rag#469）────────────────────────────────
+ * 病（2026-12-17 12:18 實撞）：Arcrun#675 那條線上 prod 畫面包 45536b5（floor 1.4.448），11 秒後 arcrun-rag#459 那條線
+ * 上 65c32bc（floor 1.4.447）把它蓋掉——只比「指紋跟線上一不一樣」，不一樣就翻指標；指標也沒記來源，無從比。
+ * 判準照搬 stage-queue-gate：翻指標前（stage、prod 都一樣，publishInspected 唯一入口）
+ *   ① 重讀線上指標，跟打包時讀到的不同 ⇒ 擋（打包後被別條線換了）
+ *   ② 這次的來源必須是線上指標 source_commit 的本身或後代；不是 ⇒ 擋，列少掉的 commit 與票
+ *      舊指標沒 source_commit ⇒ 用帳本同版號反查；查不到才放行並寫明「無法比對」
+ *   ③ floor 比線上低 ⇒ 擋，除非 --floor-down <理由>（理由進帳本）
+ *
  * ship-portal.mjs（只出畫面）與 ship.mjs（出主程式）共用這裡的「打包／比對／上架」，不各寫一份。
  */
 import { readFileSync, writeFileSync, mkdtempSync, realpathSync, existsSync } from 'node:fs';
@@ -23,11 +32,107 @@ import { fileURLToPath } from 'node:url';
 import { assertMarketDeclared, appendMarketLedger, readMarketLedger } from './market-line.mjs';
 import { packVersionOf, samePortal, planPortalPack, publishPortalPack, readLivePortal, verifyLivePortal } from './portal-pack-line.mjs';
 import { cloudflareDeployEnv } from './cf-credential.mjs';
+import { commitsIn, ticketsIn } from './stage-queue-gate.mjs';
 
 /** 這一次該怎麼辦？（純函式） @returns {'same'|'publish'|'blocked'} */
 export function decidePortalSync({ live, uiFingerprint, needSign }) {
   if (samePortal(live, uiFingerprint)) return 'same';
   return needSign ? 'blocked' : 'publish';
+}
+
+const gitIn = (repo, args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+const tryGit = (repo, args) => { try { return gitIn(repo, args); } catch { return null; } };
+const isAncestor = (repo, a, b) => { try { gitIn(repo, ['merge-base', '--is-ancestor', a, b]); return true; } catch { return false; } };
+const semverParts = (v) => String(v || '').split('.').map((n) => parseInt(n, 10) || 0);
+/** floor 比較：a < b ？ */
+export function floorLower(a, b) {
+  const x = semverParts(a), y = semverParts(b);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
+  return false;
+}
+
+/** 這一包的來源 commit：Arcrun 來源 repo 的 HEAD。讀不到回 null。 */
+export function defaultSourceCommit(source) { return tryGit(source, ['rev-parse', 'HEAD']); }
+
+/** 線上指標是從哪個 commit 打的：指標自己記的，沒有就用帳本同版號那筆反查；都沒有回 null。 */
+export function liveSourceCommit(live, ledger) {
+  if (!live) return null;
+  if (live.source_commit) return live.source_commit;
+  const hit = (ledger && Array.isArray(ledger.entries) ? ledger.entries : [])
+    .filter((e) => e && e.kind === 'portal' && e.version === live.version && e.source_commit);
+  return hit.length ? hit[hit.length - 1].source_commit : null;
+}
+
+const listing = (commits, max = 12) => {
+  const rows = commits.slice(0, max).map((c) => `       ${c.sha} ${c.subject.slice(0, 80)}${c.tickets.length ? `　[${c.tickets.join(' ')}]` : ''}`);
+  if (commits.length > max) rows.push(`       …另 ${commits.length - max} 筆`);
+  return rows.join('\n');
+};
+
+/**
+ * 翻指標前的閘（純函式＋注入，可在臨時 git repo 演練）。
+ * @param {object} p
+ * @param {string} p.repo            Arcrun 來源 repo（查 commit 先後用）
+ * @param {string|null} p.sourceCommit 這一包打自哪個 commit
+ * @param {object|null} p.packedLive 打包時讀到的線上指標
+ * @param {Function} p.readLive      現在重讀線上指標
+ * @param {string} p.installerBase
+ * @param {string} p.floor           這一包的 floor
+ * @param {string} [p.floorDown]     明講要降 floor 的理由（進帳本）
+ * @param {object} [p.ledger]
+ * @returns {Promise<{ok:boolean,status:string,message:string,floorDown?:string}>}
+ */
+export async function checkPortalQueue({ repo, sourceCommit, packedLive, readLive, installerBase, floor, floorDown = '', ledger = null }) {
+  const now = await readLive({ installerBase });
+  const liveName = (l) => (l ? `${l.version}${l.ticket ? `（${l.ticket}）` : ''}` : '（無）');
+  const verOf = (l) => (l ? l.version : null);
+  // ① 打包後線上被換
+  if (verOf(now) !== verOf(packedLive)) {
+    return { ok: false, status: 'live-changed', message:
+      `畫面包閘：打包之後線上指標被別條線換了——打包時是 ${liveName(packedLive)}，現在是 ${liveName(now)}。\n` +
+      `     → 重跑（重新打包、重讀線上）；若這一包沒包含線上那一包的來源，會在下一關被擋。` };
+  }
+  if (!now) return { ok: true, status: 'no-live', message: '畫面包閘：線上還沒有畫面包，直接上 ✓' };
+
+  const problems = [];
+  let status = 'ok';
+  let note = '';
+  // ② 來源必須是線上那一包的本身或後代
+  const liveSrc = liveSourceCommit(now, ledger);
+  if (!liveSrc) {
+    note = `無法比對來源：線上畫面包 ${liveName(now)} 沒記來源 commit、帳本也反查不到（舊指標）——放行；這一包起指標會記 source_commit。`;
+  } else if (!sourceCommit) {
+    problems.push(`查不到這一包打自哪個 commit（${repo} 讀不到 HEAD），無法確認有沒有包含線上那一包 ${liveSrc.slice(0, 7)}（fail closed）。`);
+    status = 'no-source';
+  } else {
+    const liveFull = tryGit(repo, ['rev-parse', '--verify', '-q', `${liveSrc}^{commit}`]);
+    if (!liveFull) {
+      problems.push(`線上畫面包 ${liveName(now)} 的來源 ${liveSrc.slice(0, 7)} 在 ${repo} 找不到，無法比先後。\n     → git -C ${repo} fetch origin（Artifacts 用 artifacts-git.sh）後重跑。`);
+      status = 'live-not-in-repo';
+    } else if (liveFull !== sourceCommit && !isAncestor(repo, liveFull, sourceCommit)) {
+      const missing = commitsIn(repo, `${sourceCommit}..${liveFull}`);
+      const tix = ticketsIn(missing.flatMap((c) => c.tickets).join(' '));
+      problems.push(
+        `這一包來源 ${sourceCommit.slice(0, 7)} 不包含線上畫面包 ${liveName(now)} 的來源 ${liveFull.slice(0, 7)}——出了等於把別條線已上架的畫面蓋掉。\n` +
+        `     少了 ${missing.length} 筆，涉及票：${tix.join(' ') || '無'}：\n${listing(missing)}\n` +
+        `     → 用含兩者的來源重打（先把兩條線併進同一個 main 再出）；兩張票要一班車簽，用 ship-portal --with 讓同一個包版號被兩邊簽。`);
+      status = 'missing-live';
+    }
+  }
+  // ③ floor 不准往下
+  let usedFloorDown;
+  if (floorLower(floor, now.floor_bundle_version)) {
+    if (floorDown) usedFloorDown = floorDown;
+    else {
+      problems.push(`floor ${floor} 比線上的 ${now.floor_bundle_version} 低——舊主程式的實例會套到要求新主程式的畫面。\n     → 用不低於 ${now.floor_bundle_version} 的 --floor；真要降，明講理由：--floor-down "<理由>"（會進帳本）。`);
+      if (status === 'ok') status = 'floor-down';
+    }
+  }
+  if (problems.length) return { ok: false, status, message: `畫面包閘：不准翻指標（線上是 ${liveName(now)}，floor ${now.floor_bundle_version}）。\n  · ${problems.join('\n  · ')}` };
+  return {
+    ok: true, status: note ? 'unknown-live-source' : 'descendant', floorDown: usedFloorDown,
+    message: note ? `畫面包閘：${note}` : `畫面包閘：這一包包含線上 ${liveName(now)} 的來源 ✓${usedFloorDown ? `（⚠️ 降 floor ${now.floor_bundle_version}→${floor}：${usedFloorDown}）` : ''}`,
+  };
 }
 
 /** 目標要不要簽核畫面包（與 ship-portal 同一條判準）。 */
@@ -57,21 +162,25 @@ export function reusedPackVersion(ledger, uiFingerprint) {
 }
 const PACK_VERSION_OK = /^\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7}$/;
 
-export async function inspectPortal({ T, source, build = defaultBuild, readLive = readLivePortal, now = new Date(), ledger = readMarketLedger(REPO_ROOT) }) {
+export async function inspectPortal({ T, source, build = defaultBuild, readLive = readLivePortal, readSourceCommit = defaultSourceCommit, now = new Date(), ledger = readMarketLedger(REPO_ROOT) }) {
   assertMarketDeclared(T.market);
   const dir = mkdtempSync(join(tmpdir(), 'portal-pack-'));
   const packPath = join(dir, 'pack.json');
   const info = build({ source, packPath });
   const live = await readLive({ installerBase: T.market.installerBase });
   const version = reusedPackVersion(ledger, info.ui_fingerprint) || packVersionOf(info.ui_fingerprint, now);
-  return { dir, packPath, info, live, version };
+  return { dir, packPath, info, live, version, source, sourceCommit: readSourceCommit(source) || null };
 }
 
 /** 上架：包 → 指標最後 → 從實例會走的路讀回 → 落帳。@returns {{plan, ledgerPath}} */
-export async function publishInspected({ inspected, cfg, T, targetName, repoRoot, floor, ticket = null, run = null, verify = verifyLivePortal }) {
-  const { dir, packPath, info, live, version } = inspected;
+export async function publishInspected({ inspected, cfg, T, targetName, repoRoot, floor, ticket = null, run = null, verify = verifyLivePortal, readLive = readLivePortal, floorDown = '' }) {
+  const { dir, packPath, info, live, version, source, sourceCommit } = inspected;
+  // inkstone/arcrun-rag#469：翻指標前最後一道——stage、prod 都過這裡（ship-portal 與 ship.mjs 共用）
+  const ledgerBefore = readMarketLedger(repoRoot);
+  const gate = await checkPortalQueue({ repo: source, sourceCommit, packedLive: live, readLive, installerBase: T.market.installerBase, floor, floorDown, ledger: ledgerBefore });
+  if (!gate.ok) throw new Error(gate.message);
   const cred = run ? { env: {} } : cloudflareDeployEnv({ cfg, accountId: T.market.accountId, startDir: repoRoot });
-  const plan = planPortalPack({ packPath, uiFingerprint: info.ui_fingerprint, fileCount: info.file_count, version, floor, ticket, previous: live ? live.version : null });
+  const plan = planPortalPack({ packPath, uiFingerprint: info.ui_fingerprint, fileCount: info.file_count, version, floor, ticket, previous: live ? live.version : null, sourceCommit });
   const doRun = run || ((args, { label }) => {
     for (let i = 1; i <= 8; i++) {
       try { execFileSync('npx', args, { cwd: tmpdir(), env: { ...process.env, ...cred.env }, stdio: 'pipe' }); return; }
@@ -84,7 +193,9 @@ export async function publishInspected({ inspected, cfg, T, targetName, repoRoot
   const ledger = appendMarketLedger(readMarketLedger(repoRoot), {
     kind: 'portal', version, target: targetName, at: plan.pointer.published_at, ticket, previous: plan.pointer.previous,
     floor_bundle_version: floor, ui_fingerprint: info.ui_fingerprint,
+    ...(sourceCommit ? { source_commit: sourceCommit } : {}),
+    ...(gate.floorDown ? { floor_down: gate.floorDown } : {}),
   });
   writeFileSync(ledgerPath, JSON.stringify(ledger, null, 2) + '\n');
-  return { plan, packKey: r.packKey, pointerKey: r.pointerKey, ledgerPath };
+  return { plan, packKey: r.packKey, pointerKey: r.pointerKey, ledgerPath, gate };
 }

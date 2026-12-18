@@ -43,7 +43,7 @@ export function samePortal(livePointer, uiFingerprint) {
  * 這一次要放的物件，順序即上傳順序：包 → 指標（最後，由 publish 寫）。
  * @returns {{ object:{key,path,contentType,cacheControl}, pointer:object }}
  */
-export function planPortalPack({ packPath, uiFingerprint, fileCount, version, floor, ticket, previous, now = new Date() }) {
+export function planPortalPack({ packPath, uiFingerprint, fileCount, version, floor, ticket, previous, sourceCommit = null, now = new Date() }) {
   if (!PACK_VERSION_RE.test(version)) throw new Error(`畫面包版號格式不合法：${version}`);
   if (!SEMVER3.test(String(floor || ''))) throw new Error(`floor_bundle_version 要是 x.y.z：${floor}`);
   const buf = readFileSync(packPath);
@@ -63,6 +63,7 @@ export function planPortalPack({ packPath, uiFingerprint, fileCount, version, fl
       published_at: now.toISOString(),
       ticket: ticket || null,
       previous: previous || null,
+      source_commit: sourceCommit || null, // inkstone/arcrun-rag#469：這一包打自哪個 Arcrun commit，後上的要包含它
     },
   };
 }

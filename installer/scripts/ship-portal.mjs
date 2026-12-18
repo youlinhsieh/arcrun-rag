@@ -9,6 +9,7 @@
  *                                                                       prod：同市集線，先問 AHub 這個畫面包版號有沒有被簽核人放行
  *   --source <Arcrun repo>   畫面原稿來源（預設 ship.targets.json 的 source.arcrunRepo 或 ARCRUN_SOURCE）；要是 main 最新
  *   --with <引擎版號[,…]>    同一班的其他版號（inkstone/arcrun-rag#438）：一起問簽核，缺的一次列齊
+ *   --floor-down <理由>      明講要把 floor 降到比線上低（預設擋；理由進帳本，inkstone/arcrun-rag#469）
  *   --floor <x.y.z>          這份畫面要求的最低主程式版本（預設＝installer/release-state.json 的 release，保守）
  *
  * 不做的事（刻意）：不重打零件包、不重推 UI worker、不動主程式版號與 /health、不要用戶按「立即更新」。
@@ -20,9 +21,9 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertMarketDeclared } from './market-line.mjs';
-import { samePortal } from './portal-pack-line.mjs';
-import { inspectPortal, publishInspected } from './portal-pack-sync.mjs';
+import { assertMarketDeclared, readMarketLedger } from './market-line.mjs';
+import { samePortal, readLivePortal } from './portal-pack-line.mjs';
+import { inspectPortal, publishInspected, checkPortalQueue } from './portal-pack-sync.mjs';
 import { checkTicketArmed, resolveArmTicket } from './ticket-arm-guard.mjs';
 import { planShipmentVersions, checkShipmentArmed } from './ship-signoff-plan.mjs';
 import { prepareShipEnv } from './ship-env.mjs';
@@ -57,6 +58,12 @@ async function main() {
   console.log(`這一包：${version}｜${info.file_count} 個檔｜${(info.bytes / 1024).toFixed(0)} KB｜floor ${floor}`);
   if (samePortal(live, info.ui_fingerprint)) { console.log('\n畫面內容與線上相同，不上架。'); return 0; }
 
+  // ②之一 後上的包含先上的（inkstone/arcrun-rag#469）：預演也先看，不等簽完才知道會被擋
+  const floorDown = arg('--floor-down') || '';
+  const q = await checkPortalQueue({ repo: source, sourceCommit: inspected.sourceCommit, packedLive: live, readLive: readLivePortal, installerBase: T.market.installerBase, floor, floorDown, ledger: readMarketLedger(REPO_ROOT) });
+  console.log(q.message);
+  if (!q.ok) { console.error('\n✖ 這一包上架會蓋掉別條線——先處理上面那段。'); return confirm ? 1 : 0; }
+
   // ③ 簽核（prod）：簽的是畫面包版號；沒簽不翻指標
   const needSign = targetName === 'prod' || T.market.requiresSignoff === true;
   let ticket = null;
@@ -79,7 +86,7 @@ async function main() {
   if (!confirm) { console.log(`\n（預演，沒有放任何東西。${needSign ? `請在簽核單 ${ticket || '<票>'} 為版本 ${version} 請簽。` : '加 --confirm 上架。'}）`); return 0; }
 
   // ④ 放上去（包 → 指標最後）⑤ 從用戶實例會走的那條路讀回來 ⑥ 落帳（與市集同一本帳，kind=portal）
-  const r = await publishInspected({ inspected, cfg, T, targetName, repoRoot: REPO_ROOT, floor, ticket });
+  const r = await publishInspected({ inspected, cfg, T, targetName, repoRoot: REPO_ROOT, floor, ticket, floorDown });
   console.log(`已放 ${r.packKey}＋指標 ${r.pointerKey}`);
   console.log(`✔ 從 ${T.market.installerBase}/portal 讀回：畫面包 ${version}`);
   console.log('落帳：installer/market-ledger.json（記得 commit；主程式版號沒動、worker 沒重推）');

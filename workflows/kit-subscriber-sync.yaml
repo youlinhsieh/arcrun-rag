@@ -1,0 +1,259 @@
+# kit_subscriber_sync — 報名者的「訂閱產品更新」同步到 Kit（電子報平台）（inkstone/arcrun-rag#360，爸爸 #358）
+#
+# 為什麼是工作流：leo 原則「邏輯是資料，不寫死在 landing 程式裡」。landing（報名頁的 worker）只在
+# 「email 已驗證＋訂閱意願有變」那一刻把 {email, subscribe, tag_id, key} 交給這條工作流；
+# 要不要加進 Kit、要不要拿掉標籤、Kit 端已退訂的人怎麼辦，全在這裡，看得到執行紀錄。
+# 形狀照 portal-password-reset-mail.local.yaml：landing 觸發、工作流打外部 API。
+#
+# 觸發（landing 呼叫，不是給人手動打的）：POST <實例>/webhooks/named/kit-sync/kit_subscriber_sync/query
+#   input = {email, subscribe, tag_id, key}
+#     email      報名時用的 email（landing 已驗證過辨識碼＝證明信箱是本人的）
+#     subscribe  true＝要收產品更新；false＝取消勾選
+#     tag_id     Kit 標籤 id（正式 arcrun-updates＝26143392；測試 arcrun-updates-test＝26143390）。是輸入不是寫死，
+#                landing 的環境變數 KIT_SYNC_TAG_ID 決定；stage 一定放測試標籤
+#     key        landing 與這條工作流共用的暗號，必須等於金鑰中心的 {{credential.kit_sync_key}}
+#                （不對就什麼都不做：公開觸發點不驗就等於任何人能把任意 email 灌進 Kit）
+#
+# 規則（#358 的假設，不是我們新定的）：
+#   · 名單＝所有驗過信箱的安裝者（leo 2026-12-17：release mail 要有，裝了就在名單上，報名頁不再有訂閱勾選）。
+#     landing 一律送 subscribe=true；subscribe=false（拿掉標籤、訂閱者本人留在 Kit，不刪）保留給之後的退訂入口與測試。
+#   · Kit 端已退訂／退信／檢舉（state 是 cancelled／bounced／complained）的人，絕不加回——退訂由 Kit 管。
+#   · 查不到訂閱者而要取消勾選＝什麼都不用做（成功）。
+#
+# 🔴 紅線：
+#   · 金鑰只寫名字（D36）：`{{credential.kit_api_key}}`（Kit API v4 金鑰）、`{{credential.kit_sync_key}}`（共用暗號）。
+#   · 名單（email）不落 repo、不進票；輸出只有 {ok, action, reason}，不回 email、不回金鑰。
+#
+# ⚠ 引擎相容：所有 code 節點一律回 success:true、用 `route` 欄位＋if_control 分流（同 feedback-probe-daily.yaml）。
+
+name: kit_subscriber_sync
+description: >
+  報名者的訂閱意願同步到 Kit：勾選＝加進 Arcrun 更新標籤、取消勾選＝拿掉標籤、Kit 端已退訂的人不加回。
+  landing 在 email 驗證通過或意願改變時觸發。（inkstone/arcrun-rag#360）
+
+# 公開觸發點：引擎預設不接受「用了金鑰的工作流」被匿名觸發；這條要給 landing 呼叫，所以明講 caller: true，
+# 呼叫者的真偽由第一個節點 check 用共用暗號驗（不對就不碰 Kit）。
+caller: true
+
+flow:
+  - "input >> ON_SUCCESS >> check"
+  - "check >> ON_SUCCESS >> gate_check"
+  - "gate_check >> ON_TRUE >> lookup"
+  - "gate_check >> ON_FALSE >> done_skip"
+  - "lookup >> ON_SUCCESS >> plan"
+  - "lookup >> ON_FAIL >> plan"
+  - "plan >> ON_SUCCESS >> gate_add"
+  - "gate_add >> ON_TRUE >> gate_create"
+  - "gate_create >> ON_TRUE >> create_sub"
+  - "gate_create >> ON_FALSE >> add_tag"
+  - "create_sub >> ON_SUCCESS >> add_tag"
+  - "create_sub >> ON_FAIL >> done_add"
+  - "gate_add >> ON_FALSE >> gate_remove"
+  - "gate_remove >> ON_TRUE >> remove_tag"
+  - "gate_remove >> ON_FALSE >> done_skip"
+  - "add_tag >> ON_SUCCESS >> done_add"
+  - "add_tag >> ON_FAIL >> done_add"
+  - "remove_tag >> ON_SUCCESS >> done_remove"
+  - "remove_tag >> ON_FAIL >> done_remove"
+
+config:
+  # 1) 驗暗號與輸入。暗號不對／輸入不合法 ⇒ route=reject，後面一律不打 Kit。
+  check:
+    component: code
+    code: |
+      var raw = function (v) { if (typeof v === 'string' && /^\s*\{\{[\w.]+\}\}\s*$/.test(v)) return undefined; return v; };
+      var key = raw(input.key);
+      var expected = raw(input.expected);
+      if (typeof expected !== 'string' || expected === '') {
+        return { success: true, route: 'reject', reason: 'not_configured', error: '金鑰中心沒有 kit_sync_key（沒設定就不處理）' };
+      }
+      if (typeof key !== 'string' || key !== expected) {
+        return { success: true, route: 'reject', reason: 'bad_key', error: '暗號不對' };
+      }
+      var email = raw(input.email);
+      email = typeof email === 'string' ? email.trim().toLowerCase() : '';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 254) {
+        return { success: true, route: 'reject', reason: 'bad_email', error: 'email 格式不對' };
+      }
+      var tag = raw(input.tag_id);
+      tag = typeof tag === 'number' ? String(tag) : (typeof tag === 'string' ? tag.trim() : '');
+      if (!/^\d{1,12}$/.test(tag)) {
+        return { success: true, route: 'reject', reason: 'bad_tag', error: 'tag_id 要是數字' };
+      }
+      var sub = raw(input.subscribe);
+      if (sub !== true && sub !== false && sub !== 'true' && sub !== 'false') {
+        return { success: true, route: 'reject', reason: 'bad_subscribe', error: 'subscribe 要是 true 或 false' };
+      }
+      return { success: true, route: 'ok', email: email, email_enc: encodeURIComponent(email), tag_id: tag, want: (sub === true || sub === 'true') };
+    input:
+      key: "{{input.key}}"
+      expected: "{{credential.kit_sync_key}}"
+      email: "{{input.email}}"
+      tag_id: "{{input.tag_id}}"
+      subscribe: "{{input.subscribe}}"
+    limits:
+      timeout_ms: 2000
+      max_output_bytes: 65536
+
+  gate_check:
+    component: if_control
+    condition: "route == ok"
+    input:
+      route: "{{check.data.route}}"
+
+  # 2) 這個 email 在 Kit 裡是誰、狀態是什麼（status=all：連退訂的也找得到）。
+  lookup:
+    component: http_request
+    method: GET
+    url: "https://api.kit.com/v4/subscribers?email_address={{check.data.email_enc}}&status=all"
+    headers:
+      Accept: "application/json"
+      X-Kit-Api-Key: "{{credential.kit_api_key}}"
+
+  # 3) 決定做什麼：add／remove／skip／fail。
+  plan:
+    component: code
+    code: |
+      var raw = function (v) { if (typeof v === 'string' && /^\s*\{\{[\w.]+\}\}\s*$/.test(v)) return undefined; return v; };
+      var body = raw(input.lookup_body);
+      if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = null; } }
+      var err = raw(input.lookup_err);
+      var list = body && typeof body === 'object' && Array.isArray(body.subscribers) ? body.subscribers : null;
+      if (!list) {
+        return { success: true, route: 'fail', reason: 'kit_lookup_failed', error: 'Kit 查訂閱者失敗：' + (err ? String(err).slice(0, 200) : '沒有 subscribers 欄位') };
+      }
+      var want = raw(input.want) === true;
+      var mail = String(raw(input.email) || '').toLowerCase();
+      // 防再犯（2026-12-17 測試誤退訂真實讀者）：email 空的就什麼都不做，絕不讓空值走到拿標籤／加人那一步
+      if (!mail) return { success: true, route: 'fail', reason: 'empty_email', error: 'email 是空的，中止' };
+      var hit = null;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && String(list[i].email_address || '').toLowerCase() === mail) { hit = list[i]; break; }
+      }
+      // Kit 的 state：active／inactive 是「還在名單裡」；cancelled（退訂）、bounced、complained 是「不要再寄」。
+      var gone = !!hit && ['cancelled', 'bounced', 'complained'].indexOf(String(hit.state)) >= 0;
+      if (want) {
+        if (gone) return { success: true, route: 'skip', reason: 'kit_unsubscribed', state: String(hit.state) };
+        return { success: true, route: 'add', reason: hit ? 'exists' : 'new', create_flag: hit ? 'no' : 'yes' };
+      }
+      if (!hit) return { success: true, route: 'skip', reason: 'not_in_kit' };
+      return { success: true, route: 'remove', reason: 'unsubscribe_tag', sub_id: String(hit.id) };
+    input:
+      lookup_body: "{{lookup.data.body}}"
+      lookup_err: "{{lookup.error}}"
+      want: "{{check.data.want}}"
+      email: "{{check.data.email}}"
+    limits:
+      timeout_ms: 2000
+      max_output_bytes: 65536
+
+  gate_add:
+    component: if_control
+    condition: "route == add"
+    input:
+      route: "{{plan.data.route}}"
+
+  gate_remove:
+    component: if_control
+    condition: "route == remove"
+    input:
+      route: "{{plan.data.route}}"
+
+  gate_create:
+    component: if_control
+    condition: "create_flag == yes"
+    input:
+      create_flag: "{{plan.data.create_flag}}"
+
+  # 4a-0) Kit 的「貼標籤」端點不會建人（對不存在的 email 回 404，2026-12-17 實測），所以新的人先建成訂閱者。
+  #       這支是 upsert；已退訂／退信的人在 plan 就被擋掉，不會走到這裡。
+  create_sub:
+    component: http_request
+    method: POST
+    url: "https://api.kit.com/v4/subscribers"
+    headers:
+      Accept: "application/json"
+      Content-Type: "application/json"
+      X-Kit-Api-Key: "{{credential.kit_api_key}}"
+    body_json:
+      email_address: "{{check.data.email}}"
+
+  # 4a) 貼標籤（此時訂閱者一定存在）。
+  add_tag:
+    component: http_request
+    method: POST
+    url: "https://api.kit.com/v4/tags/{{check.data.tag_id}}/subscribers"
+    headers:
+      Accept: "application/json"
+      Content-Type: "application/json"
+      X-Kit-Api-Key: "{{credential.kit_api_key}}"
+    body_json:
+      email_address: "{{check.data.email}}"
+
+  # 4b) 拿掉標籤（訂閱者留在 Kit）。
+  remove_tag:
+    component: http_request
+    method: DELETE
+    url: "https://api.kit.com/v4/tags/{{check.data.tag_id}}/subscribers/{{plan.data.sub_id}}"
+    headers:
+      Accept: "application/json"
+      X-Kit-Api-Key: "{{credential.kit_api_key}}"
+
+  done_add:
+    component: code
+    code: |
+      var raw = function (v) { if (typeof v === 'string' && /^\s*\{\{[\w.]+\}\}\s*$/.test(v)) return undefined; return v; };
+      var body = raw(input.body);
+      if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = null; } }
+      var sub = body && typeof body === 'object' ? body.subscriber : null;
+      if (sub && typeof sub === 'object' && sub.id) {
+        return { success: true, ok: true, action: 'tagged', reason: raw(input.reason) || '', state: String(sub.state || '') };
+      }
+      var err = raw(input.err);
+      var cerr = raw(input.create_err);
+      if (cerr) return { success: true, ok: false, action: 'create_failed', reason: 'kit_create_failed', error: 'Kit 建訂閱者失敗：' + String(cerr).slice(0, 200) };
+      return { success: true, ok: false, action: 'tag_failed', reason: 'kit_tag_failed', error: 'Kit 貼標籤失敗：' + (err ? String(err).slice(0, 200) : '回應沒有 subscriber') };
+    input:
+      body: "{{add_tag.data.body}}"
+      err: "{{add_tag.error}}"
+      create_err: "{{create_sub.error}}"
+      reason: "{{plan.data.reason}}"
+    limits:
+      timeout_ms: 2000
+      max_output_bytes: 65536
+
+  done_remove:
+    component: code
+    code: |
+      var raw = function (v) { if (typeof v === 'string' && /^\s*\{\{[\w.]+\}\}\s*$/.test(v)) return undefined; return v; };
+      var err = raw(input.err);
+      // http_request 只有 2xx 才走 ON_SUCCESS（成功時不給狀態碼，2026-12-17 youlin 實測回 {data:{body:""}}）；
+      // Kit 對「本來就沒貼這個標籤」也回 204，所以「沒有錯誤」＝結果就是想要的。
+      if (!err) return { success: true, ok: true, action: 'untagged', reason: 'removed' };
+      return { success: true, ok: false, action: 'untag_failed', reason: 'kit_untag_failed', error: 'Kit 拿掉標籤失敗：' + String(err).slice(0, 200) };
+    input:
+      err: "{{remove_tag.error}}"
+    limits:
+      timeout_ms: 2000
+      max_output_bytes: 65536
+
+  # 5) 沒有要做的事（或前面就擋下）：把原因說清楚。ok:false 只有「出錯」，「不用做」是 ok:true。
+  done_skip:
+    component: code
+    code: |
+      var raw = function (v) { if (typeof v === 'string' && /^\s*\{\{[\w.]+\}\}\s*$/.test(v)) return undefined; return v; };
+      var cr = raw(input.check_route);
+      if (cr && cr !== 'ok') return { success: true, ok: false, action: 'rejected', reason: raw(input.check_reason) || 'rejected', error: raw(input.check_error) || '' };
+      var pr = raw(input.plan_route);
+      if (pr === 'fail') return { success: true, ok: false, action: 'failed', reason: raw(input.plan_reason) || 'fail', error: raw(input.plan_error) || '' };
+      return { success: true, ok: true, action: 'skipped', reason: raw(input.plan_reason) || 'skip' };
+    input:
+      check_route: "{{check.data.route}}"
+      check_reason: "{{check.data.reason}}"
+      check_error: "{{check.data.error}}"
+      plan_route: "{{plan.data.route}}"
+      plan_reason: "{{plan.data.reason}}"
+      plan_error: "{{plan.data.error}}"
+    limits:
+      timeout_ms: 2000
+      max_output_bytes: 65536

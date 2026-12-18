@@ -1,0 +1,394 @@
+# kit_release_mail_daily — 每天最多一封「Arcrun 新版本」信，合併這段期間所有版本（inkstone/arcrun-rag#361，爸爸 #358）
+#
+# 要達成：訂閱 Arcrun 更新的人，一天最多收到一封信，裡面是上次寄信之後所有新版本的說明；沒新版就不寄。
+#
+# 流程（節點名字就是它做的事）：
+#   daily_cron   每天兩次（預設 UTC 01:30、07:30＝臺北 09:30、15:30，由渲染參數決定）。第二次是備援：GitHub 匿名 API 共用出口 IP 有時 403（限流），
+#                第一次讀不到 ⇒ 不寄、紀錄 ok:false；第二次補上。第一次已寄就被「一天一封」擋掉，不會寄兩封。
+#   kit_list     讀 Kit 上「這個標籤」已有的 release mail（靠 broadcast 的 description 記號 arcrun-release-mail|tag=…|last=…|day=…）
+#                ——狀態就存在 Kit 自己身上（它本來就是寄信的真相源），不另外開資料表／KV
+#   gh_list      讀 GitHub releases（對外版本說明的真相源，匿名讀，D20）
+#   plan         決定寄不寄：當天（臺北日）已寄過＝不寄；沒有比上次更新的版本＝不寄；Kit／GitHub 讀失敗或狀態不明＝不寄；
+#                要寄＝把各版說明「拿掉內部票號與『版本對應』段」後合併成一封（subject＋HTML＋broadcast 請求內文）
+#   claim        在 Kit 建一封「草稿」並帶記號（還沒寄）；subscriber_filter 只有渲染時指定的那一個標籤
+#   claim_check  再讀一次 Kit 清單
+#   judge        搶位檢查：同一天同一標籤，我的草稿必須是最早的那一封，且草稿的收件條件確實只有那個標籤；
+#                不是 ⇒ 刪掉我的草稿、不寄（兩個觸發同時進來時，只會有一封活下來）
+#   schedule     草稿設 send_at＝兩分鐘後（Kit 才會寄）
+#   drop         搶位輸了或收件條件對不上 ⇒ 刪草稿
+#   done_*       把結果說清楚：ok:false 只有「出錯」，「不用寄」是 ok:true
+#
+# 🔴 硬規則（leo：一天最多一封不是「通常」）：
+#   · 「一天」＝臺北時間的日期。同一個標籤、同一個臺北日，Kit 上已有一封帶記號、且沒被中止的信（含草稿搶位中）＝不寄。
+#   · 狀態不明（Kit 清單讀不到、清單分頁沒讀完又找不到記號）＝不寄，不是「猜沒寄過」。
+#   · 第一封（這個標籤從沒寄過）只合併「最近 __FIRST_WINDOW_HOURS__ 小時內」發佈的版本，不把整個歷史倒給訂閱者。
+# 🔴 紅線：
+#   · 金鑰只寫名字：`{{credential.kit_api_key}}`（D36）。名單（email）完全不經過這條工作流。
+#   · 收件標籤＝渲染時指定的 __TAG_ID__，不是輸入：正式 arcrun-updates＝26143392、測試 arcrun-updates-test＝26143390。
+#     測試渲染（--stage）拒絕正式標籤；工作流本身在建草稿後再驗一次 subscriber_filter（judge）。
+#   · 不給封測者寄測試信：測試一律只放 leo 的測試標籤。
+# ⚠ 引擎相容：所有 code 節點一律回 success:true、用 `route` 欄位＋if_control 分流（同 kit-subscriber-sync.yaml）。
+# ⚠ 本檔是模板，`__X__` 佔位由 installer/scripts/render-kit-release-mail.mjs 渲染；殘留佔位渲染器直接丟。
+
+name: kit_release_mail_daily
+description: >
+  每天最多一封：上次寄信之後若有新的對外版本，用 Kit 發一封 broadcast 給 Arcrun 更新標籤的訂閱者，
+  內容合併這段期間所有版本的說明（拿掉內部票號）；當天已寄過或沒新版就不寄。（inkstone/arcrun-rag#361）
+
+caller: __CALLER__
+
+flow:
+  - "daily_cron >> ON_SUCCESS >> kit_list"
+  - "kit_list >> ON_SUCCESS >> gh_list"
+  - "kit_list >> ON_FAIL >> gh_list"
+  - "gh_list >> ON_SUCCESS >> plan"
+  - "gh_list >> ON_FAIL >> gh_alt"
+  - "gh_alt >> ON_SUCCESS >> plan"
+  - "gh_alt >> ON_FAIL >> plan"
+  - "plan >> ON_SUCCESS >> gate_send"
+  - "gate_send >> ON_TRUE >> claim"
+  - "gate_send >> ON_FALSE >> done_skip"
+  - "claim >> ON_SUCCESS >> claim_check"
+  - "claim >> ON_FAIL >> claim_check"
+  - "claim_check >> ON_SUCCESS >> judge"
+  - "claim_check >> ON_FAIL >> judge"
+  - "judge >> ON_SUCCESS >> gate_go"
+  - "gate_go >> ON_TRUE >> schedule"
+  - "gate_go >> ON_FALSE >> gate_drop"
+  - "gate_drop >> ON_TRUE >> drop"
+  - "gate_drop >> ON_FALSE >> done_skip"
+  - "schedule >> ON_SUCCESS >> done_sent"
+  - "schedule >> ON_FAIL >> done_sent"
+  - "drop >> ON_SUCCESS >> done_skip"
+  - "drop >> ON_FAIL >> done_skip"
+
+config:
+  daily_cron:
+    component: cron
+    cron_expr: "__CRON__"
+    description: "每天一次：合併新版本寄一封 Arcrun 更新信（inkstone/arcrun-rag#361）"
+
+  # 1) Kit 上已有的信（新→舊，一頁 100 封；記號在 description，清單預設不含內文）
+  kit_list:
+    component: http_request
+    method: GET
+    url: "https://api.kit.com/v4/broadcasts?per_page=100"
+    headers:
+      Accept: "application/json"
+      X-Kit-Api-Key: "{{credential.kit_api_key}}"
+    max_bytes: 1048576
+
+  # 2) 對外版本說明（匿名讀）
+  gh_list:
+    component: http_request
+    method: GET
+    url: "https://api.github.com/repos/youlinhsieh/arcrun-rag/releases?per_page=30"
+    headers:
+      Accept: "application/vnd.github+json"
+      User-Agent: "arcrun-release-mail"
+    max_bytes: 1048576
+
+  # 2b) 備援：GitHub 匿名 API 從 Cloudflare 共用出口常被限流（2026-12-17 stage 實撞 403）。
+  #     公開鏡像 main 的 CHANGELOG.md 就是出貨線寫進 release 內文的那份原稿（只含已發佈的版本）；走 jsDelivr 讀。
+  #     jsDelivr 對 @main 有快取（最多約半天），所以只當備援，不當主路。
+  gh_alt:
+    component: http_request
+    method: GET
+    url: "https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag@main/CHANGELOG.md"
+    headers:
+      Accept: "text/plain"
+    max_bytes: 1048576
+
+  # 3) 決定寄不寄、寄什麼
+  plan:
+    component: code
+    code: |
+      var TAG = '__TAG_ID__';
+      var FROM = '__FROM__';
+      var WINDOW_H = __FIRST_WINDOW_HOURS__;
+      var MARK = 'arcrun-release-mail|tag=' + TAG + '|';
+      var raw = function (v) { if (typeof v === 'string' && /^\s*\{\{[\w.]+\}\}\s*$/.test(v)) return undefined; return v; };
+      var parse = function (v) { v = raw(v); if (typeof v === 'string') { try { return JSON.parse(v); } catch (e) { return null; } } return v && typeof v === 'object' ? v : null; };
+      var nowIn = raw(input.now);
+      var now = typeof nowIn === 'string' && nowIn ? new Date(nowIn) : new Date();
+      var tpeDay = function (d) { return new Date(d.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10); };
+      var today = tpeDay(now);
+      var skip = function (reason, extra) { var o = { success: true, route: 'skip', reason: reason }; if (extra) for (var k in extra) o[k] = extra[k]; return o; };
+      var fail = function (reason, error) { return { success: true, route: 'fail', reason: reason, error: String(error || '').slice(0, 300) }; };
+
+      // ── Kit：這個標籤上次寄到哪、今天寄過沒 ──
+      var kit = parse(input.kit_body);
+      var list = kit && Array.isArray(kit.broadcasts) ? kit.broadcasts : null;
+      if (!list) return fail('kit_list_failed', 'Kit 讀信件清單失敗：' + (raw(input.kit_err) || '沒有 broadcasts 欄位'));
+      var marks = [];
+      for (var i = 0; i < list.length; i++) {
+        var b = list[i] || {};
+        var d = String(b.description || '');
+        if (d.indexOf(MARK) !== 0) continue;
+        var st = String(b.status || '');
+        if (st === 'aborted') continue;
+        var m = /\|last=([0-9.]+)\|day=(\d{4}-\d{2}-\d{2})/.exec(d);
+        if (!m) continue;
+        var created = new Date(String(b.created_at || ''));
+        // 沒寄出的草稿：30 分鐘內＝別的觸發正在搶位（視同已寄）；更舊的是失敗殘留，不算
+        if (st === 'draft' && !(now.getTime() - created.getTime() < 30 * 60 * 1000)) continue;
+        marks.push({ ver: m[1], day: m[2], at: created.getTime() });
+      }
+      var more = !!(kit.pagination && kit.pagination.has_next_page);
+      if (!marks.length && more) return fail('kit_state_unknown', 'Kit 信件清單超過一頁而第一頁找不到記號，無法確定寄過沒有，不寄');
+      marks.sort(function (a, b) { return b.at - a.at; });
+      var last = marks.length ? marks[0] : null;
+      for (var j = 0; j < marks.length; j++) if (marks[j].day === today) return skip('already_sent_today', { day: today });
+
+      // ── GitHub：對外版本 ──
+      var gh = parse(input.gh_body);
+      var source = 'github';
+      if (!Array.isArray(gh)) {
+        // 備援：從 CHANGELOG.md 切成 [{tag_name, published_at, body}]（只取最上面 30 個版本）
+        var cl = raw(input.alt_body);
+        var parts = typeof cl === 'string' ? cl.split(/^## (?=\d+\.\d+\.\d+（\d{4}-\d{2}-\d{2}）)/m).slice(1, 31) : [];
+        gh = [];
+        for (var pi = 0; pi < parts.length; pi++) {
+          var hm = /^(\d+\.\d+\.\d+)（(\d{4}-\d{2}-\d{2})）\s*\n([\s\S]*)$/.exec(parts[pi]);
+          if (hm) gh.push({ tag_name: hm[1], published_at: hm[2] + 'T12:00:00+08:00', draft: false, prerelease: false, body: hm[3] });
+        }
+        if (!gh.length) return fail('github_failed', 'GitHub releases 與備援 CHANGELOG 都讀不到：' + (raw(input.gh_err) || '') + '／' + (raw(input.alt_err) || ''));
+        source = 'changelog';
+      }
+      var vnum = function (v) { return String(v).split('.').map(function (x) { return parseInt(x, 10) || 0; }); };
+      var cmp = function (a, b) { var x = vnum(a), y = vnum(b); for (var k = 0; k < 3; k++) { if (x[k] !== y[k]) return x[k] - y[k]; } return 0; };
+      var rels = [];
+      for (var r = 0; r < gh.length; r++) {
+        var g = gh[r] || {};
+        if (g.draft === true || g.prerelease === true) continue;
+        if (!/^\d+\.\d+\.\d+$/.test(String(g.tag_name || ''))) continue;
+        rels.push({ ver: String(g.tag_name), at: new Date(String(g.published_at || '')), body: String(g.body || '') });
+      }
+      var fresh;
+      if (last) fresh = rels.filter(function (x) { return cmp(x.ver, last.ver) > 0; });
+      else {
+        var sinceIn = raw(input.since);
+        var since = typeof sinceIn === 'string' && sinceIn ? new Date(sinceIn) : new Date(now.getTime() - WINDOW_H * 3600 * 1000);
+        fresh = rels.filter(function (x) { return x.at.getTime() >= since.getTime(); });
+      }
+      if (!fresh.length) return skip('no_new_version', { last: last ? last.ver : '' });
+      fresh.sort(function (a, b) { return cmp(a.ver, b.ver); });
+
+      // ── 組信：拿掉內部票號與「版本對應」段 ──
+      var esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+      var inline = function (s) { return esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>'); };
+      var REF = '[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+#\\d+';
+      var clean = function (s) {
+        s = s.replace(new RegExp('\\s*[（(][^（()）]*' + REF + '[^（()）]*[)）]', 'g'), '');
+        s = s.replace(new RegExp(REF, 'g'), '');
+        s = s.replace(/RAG-\d{8}-\d+-[0-9a-f]+/g, '');
+        return s.replace(/[ \t]+$/g, '').replace(/[、，,]\s*$/g, '');
+      };
+      var day = function (d) { var t = new Date(d.getTime() + 8 * 3600 * 1000); return (t.getUTCMonth() + 1) + ' 月 ' + t.getUTCDate() + ' 日'; };
+      var section = function (rel) {
+        var head = rel.body.split(/\n#{2,}\s*版本對應/)[0];
+        var lines = head.split('\n');
+        var blocks = [], cur = null;
+        for (var n = 0; n < lines.length; n++) {
+          var ln = clean(lines[n]);
+          if (!ln.trim()) continue;
+          var top = /^-\s+\*\*(.+?)\*\*(.*)$/.exec(ln);
+          var sub = /^\s+-\s+(.*)$/.exec(ln);
+          if (top) { cur = { label: top[1], rest: top[2].replace(/^[：:]\s*/, ''), bullets: [], text: [] }; blocks.push(cur); }
+          else if (sub && cur) { cur.bullets.push(sub[1]); }
+          else if (cur) { cur.text.push(ln.trim()); }
+          else { cur = { label: '', rest: ln.trim(), bullets: [], text: [] }; blocks.push(cur); }
+        }
+        var html = '<h3>Arcrun ' + esc(rel.ver) + '（' + day(rel.at) + '）</h3>';
+        var any = false;
+        for (var q = 0; q < blocks.length; q++) {
+          var bk = blocks[q];
+          var bl = bk.bullets.filter(function (x) { return x.trim() !== '無' && x.trim() !== '無。'; });
+          var emptyRest = !bk.rest.trim() || /^無。?$/.test(bk.rest.trim());
+          if (emptyRest && !bl.length && !bk.text.length && !/[：:]/.test(bk.label)) continue;   // 「順帶修好：無」整段拿掉；「這版完成：X」標題本身就是內容
+          any = true;
+          html += '<p>' + (bk.label ? '<strong>' + inline(bk.label) + '</strong>' + (bk.rest.trim() ? '：' : '') : '') + (emptyRest ? '' : inline(bk.rest)) + '</p>';
+          for (var t = 0; t < bk.text.length; t++) html += '<p>' + inline(bk.text[t]) + '</p>';
+          if (bl.length) html += '<ul>' + bl.map(function (x) { return '<li>' + inline(x) + '</li>'; }).join('') + '</ul>';
+        }
+        if (!any) html += '<p>這版是內部調整，沒有使用上的變化。</p>';
+        return html;
+      };
+      var firstV = fresh[0].ver, lastV = fresh[fresh.length - 1].ver;
+      var subject = fresh.length === 1 ? 'Arcrun 更新：' + lastV : 'Arcrun 更新：' + firstV + ' 到 ' + lastV + '（共 ' + fresh.length + ' 版）';
+      var preview = fresh.length === 1 ? '這一版有什麼新東西' : '這幾天出了 ' + fresh.length + ' 個版本，合併成一封給你';
+      var content = '<p>你好，這是 Arcrun 最近的更新：</p>' + fresh.map(section).join('') +
+        '<p>更新方式：Arcrun 會在你的 Portal 提示更新，按「立即更新」就好。</p>' +
+        '<hr><p>你收到這封信，是因為你安裝了 Arcrun 並驗證過信箱。<br>一天最多一封，沒有新版本就不寄。不想再收到：<a href="' + '{' + '{ unsubscribe_url }' + '}">退訂</a></p>';
+      var req = { subject: subject, preview_text: preview, content: content, public: false,
+        description: MARK + 'last=' + lastV + '|day=' + today,
+        subscriber_filter: [{ all: [{ type: 'tag', ids: [parseInt(TAG, 10)] }] }] };
+      if (FROM) req.email_address = FROM;
+      return { success: true, route: 'send', body: JSON.stringify(req), subject: subject, versions: fresh.map(function (x) { return x.ver; }).join(','), last_ver: lastV, day: today, now_iso: now.toISOString(), source: source };
+    input:
+      kit_body: "{{kit_list.data.body}}"
+      kit_err: "{{kit_list.error}}"
+      gh_body: "{{gh_list.data.body}}"
+      gh_err: "{{gh_list.error}}"
+      alt_body: "{{gh_alt.data.body}}"
+      alt_err: "{{gh_alt.error}}"
+    limits:
+      timeout_ms: 5000
+      max_output_bytes: 262144
+
+  gate_send:
+    component: if_control
+    condition: "route == send"
+    input:
+      route: "{{plan.data.route}}"
+
+  # 4) 建草稿（還沒寄）。收件條件只有渲染指定的那個標籤。
+  claim:
+    component: http_request
+    method: POST
+    url: "https://api.kit.com/v4/broadcasts"
+    headers:
+      Accept: "application/json"
+      Content-Type: "application/json"
+      X-Kit-Api-Key: "{{credential.kit_api_key}}"
+    body: "{{plan.data.body}}"
+
+  claim_check:
+    component: http_request
+    method: GET
+    url: "https://api.kit.com/v4/broadcasts?per_page=100"
+    headers:
+      Accept: "application/json"
+      X-Kit-Api-Key: "{{credential.kit_api_key}}"
+    max_bytes: 1048576
+
+  # 5) 搶位檢查＋收件條件檢查
+  judge:
+    component: code
+    code: |
+      var TAG = '__TAG_ID__';
+      var FROM = '__FROM__';
+      var MARK = 'arcrun-release-mail|tag=' + TAG + '|';
+      var raw = function (v) { if (typeof v === 'string' && /^\s*\{\{[\w.]+\}\}\s*$/.test(v)) return undefined; return v; };
+      var parse = function (v) { v = raw(v); if (typeof v === 'string') { try { return JSON.parse(v); } catch (e) { return null; } } return v && typeof v === 'object' ? v : null; };
+      var cb = parse(input.claim_body);
+      var mine = cb && cb.broadcast ? cb.broadcast : null;
+      if (!mine || !mine.id) return { success: true, route: 'fail', reason: 'claim_failed', error: 'Kit 建草稿失敗：' + String(raw(input.claim_err) || '回應沒有 broadcast').slice(0, 200) };
+      var myId = String(mine.id);
+      // 收件條件必須「只有」這個標籤（回應有回傳 subscriber_filter；對不上或沒回傳 ⇒ 不寄、刪草稿）
+      var f = JSON.stringify(mine.subscriber_filter || null);
+      var expect = JSON.stringify([{ all: [{ type: 'tag', ids: [parseInt(TAG, 10)] }] }]);
+      if (f !== expect) return { success: true, route: 'drop', reason: 'filter_mismatch', broadcast_id: myId, error: '草稿的收件條件不是預期的單一標籤，已刪草稿、不寄' };
+      var day = String(raw(input.day) || '');
+      var lk = parse(input.list_body);
+      var list = lk && Array.isArray(lk.broadcasts) ? lk.broadcasts : null;
+      if (!list) return { success: true, route: 'drop', reason: 'recheck_failed', broadcast_id: myId, error: '搶位檢查讀不到清單，已刪草稿、不寄' };
+      var rivals = [];
+      for (var i = 0; i < list.length; i++) {
+        var b = list[i] || {};
+        var d = String(b.description || '');
+        if (d.indexOf(MARK) !== 0 || String(b.status) === 'aborted') continue;
+        if (d.indexOf('|day=' + day) < 0) continue;
+        rivals.push({ id: Number(b.id), at: new Date(String(b.created_at || '')).getTime() });
+      }
+      rivals.sort(function (a, b) { return a.at - b.at || a.id - b.id; });
+      if (!rivals.length || String(rivals[0].id) !== myId) return { success: true, route: 'drop', reason: 'lost_claim', broadcast_id: myId };
+      var nowIn = raw(input.now_iso);
+      var base = typeof nowIn === 'string' && nowIn ? new Date(nowIn) : new Date();
+      var sendAt = new Date(Math.max(base.getTime(), Date.now()) + 120000).toISOString().slice(0, 19) + 'Z';
+      // 🔴 Kit 的 PUT 只帶 send_at 會把寄件人重設成帳號預設（2026-12-17 實測）⇒ 排程時把寄件人一起帶上；收件條件實測不受影響，但也一併帶，不靠運氣
+      var upd = { send_at: sendAt, subscriber_filter: [{ all: [{ type: 'tag', ids: [parseInt(TAG, 10)] }] }] };
+      if (FROM) upd.email_address = FROM;
+      return { success: true, route: 'go', broadcast_id: myId, send_at: sendAt, sched_body: JSON.stringify(upd) };
+    input:
+      claim_body: "{{claim.data.body}}"
+      claim_err: "{{claim.error}}"
+      list_body: "{{claim_check.data.body}}"
+      day: "{{plan.data.day}}"
+      now_iso: "{{plan.data.now_iso}}"
+    limits:
+      timeout_ms: 5000
+      max_output_bytes: 65536
+
+  gate_go:
+    component: if_control
+    condition: "route == go"
+    input:
+      route: "{{judge.data.route}}"
+
+  gate_drop:
+    component: if_control
+    condition: "route == drop"
+    input:
+      route: "{{judge.data.route}}"
+
+  # 6) 排程寄出（兩分鐘後）
+  schedule:
+    component: http_request
+    method: PUT
+    url: "https://api.kit.com/v4/broadcasts/{{judge.data.broadcast_id}}"
+    headers:
+      Accept: "application/json"
+      Content-Type: "application/json"
+      X-Kit-Api-Key: "{{credential.kit_api_key}}"
+    body: "{{judge.data.sched_body}}"
+
+  drop:
+    component: http_request
+    method: DELETE
+    url: "https://api.kit.com/v4/broadcasts/{{judge.data.broadcast_id}}"
+    headers:
+      Accept: "application/json"
+      X-Kit-Api-Key: "{{credential.kit_api_key}}"
+
+  done_sent:
+    component: code
+    code: |
+      var raw = function (v) { if (typeof v === 'string' && /^\s*\{\{[\w.]+\}\}\s*$/.test(v)) return undefined; return v; };
+      var body = raw(input.body);
+      if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = null; } }
+      var b = body && typeof body === 'object' ? body.broadcast : null;
+      var FROM = '__FROM__';
+      var TAG = '__TAG_ID__';
+      var filterOk = !!b && JSON.stringify(b.subscriber_filter || null) === JSON.stringify([{ all: [{ type: 'tag', ids: [parseInt(TAG, 10)] }] }]);
+      var fromOk = !!b && (!FROM || b.email_address === FROM);
+      if (b && b.id && b.send_at && (!filterOk || !fromOk)) {
+        return { success: true, ok: false, action: 'scheduled_but_wrong', reason: !filterOk ? 'filter_changed_after_schedule' : 'sender_changed_after_schedule', broadcast_id: String(b.id), error: '排程後的信寄件人或收件條件不是預期的，請人工到 Kit 檢查／中止這封' };
+      }
+      if (b && b.id && b.send_at && (String(b.status) === 'scheduled' || String(b.status) === 'sending' || String(b.status) === 'completed')) {
+        return { success: true, ok: true, action: 'scheduled', reason: 'sent', versions: String(raw(input.versions) || ''), broadcast_id: String(b.id), send_at: String(b.send_at) };
+      }
+      return { success: true, ok: false, action: 'schedule_failed', reason: 'kit_schedule_failed', broadcast_id: String(raw(input.broadcast_id) || ''), error: 'Kit 排程寄出失敗：' + String(raw(input.err) || '回應不是 scheduled').slice(0, 200) };
+    input:
+      body: "{{schedule.data.body}}"
+      err: "{{schedule.error}}"
+      versions: "{{plan.data.versions}}"
+      broadcast_id: "{{judge.data.broadcast_id}}"
+    limits:
+      timeout_ms: 2000
+      max_output_bytes: 65536
+
+  done_skip:
+    component: code
+    code: |
+      var raw = function (v) { if (typeof v === 'string' && /^\s*\{\{[\w.]+\}\}\s*$/.test(v)) return undefined; return v; };
+      var pr = raw(input.plan_route);
+      if (pr === 'fail') return { success: true, ok: false, action: 'failed', reason: raw(input.plan_reason) || 'fail', error: raw(input.plan_error) || '' };
+      if (pr === 'skip') return { success: true, ok: true, action: 'skipped', reason: raw(input.plan_reason) || 'skip' };
+      var jr = raw(input.judge_route);
+      if (jr === 'fail') return { success: true, ok: false, action: 'failed', reason: raw(input.judge_reason) || 'fail', error: raw(input.judge_error) || '' };
+      if (jr === 'drop') {
+        var lost = raw(input.judge_reason) === 'lost_claim';
+        return { success: true, ok: lost, action: lost ? 'skipped' : 'dropped', reason: raw(input.judge_reason) || 'drop', error: lost ? '' : (raw(input.judge_error) || '') };
+      }
+      return { success: true, ok: false, action: 'failed', reason: 'unknown', error: '走到不該走到的出口' };
+    input:
+      plan_route: "{{plan.data.route}}"
+      plan_reason: "{{plan.data.reason}}"
+      plan_error: "{{plan.data.error}}"
+      judge_route: "{{judge.data.route}}"
+      judge_reason: "{{judge.data.reason}}"
+      judge_error: "{{judge.data.error}}"
+    limits:
+      timeout_ms: 2000
+      max_output_bytes: 65536

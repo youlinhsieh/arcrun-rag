@@ -288,7 +288,7 @@ function codeEmailText(code, env, installUrl = `${installBase(env)}/`) {
     "",
     `接著到安裝頁 ${installUrl}，填入你的 Email 和這組辨識碼，就會開始安裝。`,
     "",
-    "這封信只用來寄辨識碼給你，不會用你的 email 做別的事。",
+    "這封信用來寄辨識碼給你。驗證通過後，我們會用這個 email 寄 Arcrun RAG 的新版通知，每封通知信都能一鍵退訂；除此之外不會拿去做別的事。",
     "",
     "Arcrun RAG 封測中",
   ].join("\n");
@@ -303,7 +303,7 @@ function codeEmailHtml(code, env, installUrl = `${installBase(env)}/`) {
 <p style="margin:0 0 12px;">這是你的 Arcrun RAG 辨識碼：</p>
 <p style="margin:0 0 16px;font-family:'Courier New',monospace;font-size:28px;font-weight:700;letter-spacing:.14em;">${code}</p>
 <p style="margin:0 0 12px;">接著到安裝頁 <a href="${installUrl}">${installUrl}</a>，填入你的 Email 和這組辨識碼，就會開始安裝。</p>
-<p style="margin:0 0 12px;color:#555;">這封信只用來寄辨識碼給你，不會用你的 email 做別的事。</p>
+<p style="margin:0 0 12px;color:#555;">這封信用來寄辨識碼給你。驗證通過後，我們會用這個 email 寄 Arcrun RAG 的新版通知，每封通知信都能一鍵退訂；除此之外不會拿去做別的事。</p>
 <p style="margin:0;color:#555;">Arcrun RAG 封測中</p>
 </body></html>`;
 }
@@ -423,8 +423,30 @@ function mailInstallUrl(env, payload) {
   return /^[a-z][a-z0-9_]{0,63}$/.test(app) ? `${base}/${app}` : `${base}/`;
 }
 
+/**
+ * inkstone/ISEP#356：測試站只准寄給明列的測試信箱。
+ * 來由：staging landing 是公開網址，任何人（或任何測試）送一個 email 就會從 arcrun.dev 寄出真信；
+ * 12-17 測試已經誤打正式 Kit 退訂真讀者一次（inkstone/arcrun-rag#360 第 11 則），寄信是同一種洞。
+ * MAIL_TO_ALLOW（逗號分隔）有值才生效：只寄給清單上的信箱，`a@b.c` 也涵蓋 `a+任何字@b.c`；
+ * `@網域` 整個網域放行。prod 不設＝不限制（正式站本來就要寄給所有報名者）。
+ */
+export function mailRecipientAllowed(env, email) {
+  const raw = String((env && env.MAIL_TO_ALLOW) || "").trim();
+  if (!raw) return true;
+  const addr = String(email || "").trim().toLowerCase();
+  const at = addr.lastIndexOf("@");
+  if (at < 1) return false;
+  const local = addr.slice(0, at).split("+")[0];
+  const domain = addr.slice(at + 1);
+  return raw.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).some((rule) =>
+    rule.startsWith("@") ? domain === rule.slice(1) : rule === `${local}@${domain}`
+  );
+}
+const STAGE_RECIPIENT_MSG = "這是測試站，只寄給測試信箱。";
+
 /** 寄辨識碼信（僅在 EMAIL_ENABLED=true 且綁好 send_email binding SEND_EMAIL 時實際執行） */
 async function sendCodeEmail(env, email, code, installUrl) {
+  if (!mailRecipientAllowed(env, email)) throw new Error("stage_recipient_not_allowed");
   // Cloudflare Email Service：需要 wrangler.toml 的 send_email binding（名為 SEND_EMAIL）
   // 以及帳號上已 onboard 的寄件網域（arcrun.dev，DKIM/return-path 自動配）。
   const { EmailMessage } = await import("cloudflare:email");
@@ -528,6 +550,7 @@ function resetEmailHtml(link, host) {
 }
 
 async function sendResetEmail(env, email, link, host) {
+  if (!mailRecipientAllowed(env, email)) throw new Error("stage_recipient_not_allowed");
   const { EmailMessage } = await import("cloudflare:email");
   const from = env.EMAIL_FROM || "noreply@arcrun.dev";
   const subject = "修改你的 Arcrun 密碼";
@@ -606,6 +629,9 @@ async function handleSendPasswordReset(env, request) {
     // 不假綠：沒開寄信就明講，不要回 ok:true 讓對方以為信在路上
     return json({ ok: false, error: "這台 landing 沒有啟用寄信（EMAIL_ENABLED != true）。", code: "email_disabled" }, 503);
   }
+  if (!mailRecipientAllowed(env, email)) {
+    return json({ ok: false, code: "stage_recipient_not_allowed", error: STAGE_RECIPIENT_MSG }, 403);
+  }
   try {
     await sendResetEmail(env, email, link, host);
   } catch (e) {
@@ -614,7 +640,50 @@ async function handleSendPasswordReset(env, request) {
   return json({ ok: true });
 }
 
-async function handleRequestCode(env, request) {
+/**
+ * inkstone/arcrun-rag#360：把「裝了 Arcrun 的人」同步到 Kit（電子報平台），才能寄新版通知（release mail）。
+ * leo 2026-12-17：「release mail 也要有，不然裝了 AR 以後就斷鏈了，要跟用戶持續保持聯繫。」
+ * ⇒ 名單＝所有驗過信箱（activated）的人，不再有「訂閱產品更新」勾選；退訂靠每封信的一鍵退訂（Kit 管）。
+ * 邏輯全在 Arcrun 工作流 kit_subscriber_sync（要不要加、Kit 已退訂的人怎麼辦）；這裡只在
+ * 「email 已驗證」之後把 {email, subscribe:true, tag_id, key} 交給它。
+ * 🔴 只有 activated（辨識碼驗證過＝信箱是本人的）才同步——沒驗證的 email 不進電子報名單。
+ * 🔴 測試網域（example.com 等）不送，避免測試資料進正式名單。
+ * 🔴 設定三個都在才動作（KIT_SYNC_URL、KIT_SYNC_TAG_ID 是 vars；KIT_SYNC_KEY 是 Workers secret，只寫名字）；
+ *    少任何一個＝整件事關閉，不影響報名。失敗只記 log，不影響報名回應（waitUntil，用戶看不到也不等它）。
+ */
+export function kitSyncConfigured(env) {
+  return !!(env && env.KIT_SYNC_URL && env.KIT_SYNC_TAG_ID && env.KIT_SYNC_KEY);
+}
+const KIT_TEST_DOMAINS = /@(example\.(com|org|net)|[^@]+\.(test|invalid|example|localhost))$/i;
+export async function syncKit(env, email, subscribe) {
+  if (!kitSyncConfigured(env)) return { skipped: true };
+  if (!email || KIT_TEST_DOMAINS.test(email)) return { skipped: true };
+  try {
+    const res = await fetch(String(env.KIT_SYNC_URL), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, subscribe: subscribe === true, tag_id: String(env.KIT_SYNC_TAG_ID), key: String(env.KIT_SYNC_KEY) }),
+    });
+    let body = null;
+    try { body = await res.json(); } catch { /* 非 JSON */ }
+    const out = body && body.data && body.data.data ? body.data.data : body && body.data ? body.data : body;
+    const ok = res.ok && out && out.ok === true;
+    if (!ok) console.error("kit sync failed:", res.status, out && (out.reason || out.error) ? String(out.reason || out.error).slice(0, 120) : "");
+    return { ok, status: res.status };
+  } catch (err) {
+    console.error("kit sync error:", err && err.message ? err.message : err);
+    return { ok: false };
+  }
+}
+/** 排進 waitUntil（沒有 ctx 的呼叫端，例如單元測試，就直接等它）。 */
+function queueKitSync(env, ctx, email, subscribe) {
+  if (!kitSyncConfigured(env)) return;
+  const p = syncKit(env, email, subscribe);
+  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
+  return p;
+}
+
+async function handleRequestCode(env, request, ctx) {
   if (await rateLimited(env, request)) {
     return json({ ok: false, error: "請求太頻繁，請一分鐘後再試。" }, 429);
   }
@@ -625,7 +694,7 @@ async function handleRequestCode(env, request) {
     return json({ ok: false, error: "請用 JSON 格式送出。" }, 400);
   }
   const email = normalizeEmail(payload.email);
-  const subscribe = payload.subscribe === true;
+  // #360：不再有「訂閱產品更新」勾選（裝了就會收到新版通知，每封信可一鍵退訂）。payload.subscribe 舊頁面可能還會帶，一律忽略。
   if (!EMAIL_RE.test(email)) {
     return json({ ok: false, error: "email 格式看起來不太對，請再檢查一下。" }, 400);
   }
@@ -633,22 +702,22 @@ async function handleRequestCode(env, request) {
   const emailKey = `email:${email}`;
   const existing = await env.SIGNUPS.get(emailKey, "json");
   const isNew = !(existing && existing.code);
-  // 以現有記錄為底維持冪等（同 email → 同碼），只更新 subscribe 意願
+  // 以現有記錄為底維持冪等（同 email → 同碼）
   const record = isNew
     ? {
         code: generateCode(),
-        subscribe,
+        subscribe: true,
         created_at: new Date().toISOString(),
         activated: false,
         last_sent_at: null,
       }
-    : { ...existing, subscribe };
+    : existing;
   if (isNew) {
     // 反向索引（碼→email）只在首次建碼時寫
     await env.SIGNUPS.put(`code:${record.code}`, email);
   }
-  // 記錄若為新建或意願有變，先落庫（後續分支只覆寫 last_sent_at）
-  const stateChanged = isNew || existing.subscribe !== subscribe;
+  // 記錄若為新建，先落庫（後續分支只覆寫 last_sent_at）
+  const stateChanged = isNew;
 
   // 絕不在回應中直接吐 code（防略過 email 驗證）
   if (env.EMAIL_ENABLED !== "true") {
@@ -666,6 +735,10 @@ async function handleRequestCode(env, request) {
     return json({ ok: true, message: "辨識碼剛剛已寄出，請查收信箱。如果沒收到，看一下促銷內容或垃圾信匣。" });
   }
 
+  if (!mailRecipientAllowed(env, email)) {
+    if (stateChanged) await env.SIGNUPS.put(emailKey, JSON.stringify(record));
+    return json({ ok: false, email_sent: false, code: "stage_recipient_not_allowed", error: STAGE_RECIPIENT_MSG }, 403);
+  }
   // §3 Bug A：寄信失敗時誠實回報，不再假裝 ok:true（避免用戶空等）
   try {
     await sendCodeEmail(env, email, record.code, mailInstallUrl(env, payload));
@@ -693,7 +766,7 @@ async function handleRequestCode(env, request) {
   });
 }
 
-async function handleVerifyCode(env, request) {
+async function handleVerifyCode(env, request, ctx) {
   if (await rateLimited(env, request)) {
     return json({ ok: false, error: "請求太頻繁，請一分鐘後再試。" }, 429);
   }
@@ -720,12 +793,14 @@ async function handleVerifyCode(env, request) {
         activated_at: new Date().toISOString(),
       })
     );
+    // #360：信箱剛驗證通過 ⇒ 進 Kit（新版通知名單；Kit 端已退訂的人工作流不會加回）
+    queueKitSync(env, ctx, email, true);
   }
   return json({ ok: true });
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
 
@@ -771,12 +846,12 @@ export default {
 
     if (pathname === "/api/request-code") {
       if (request.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
-      return handleRequestCode(env, request);
+      return handleRequestCode(env, request, ctx);
     }
 
     if (pathname === "/api/verify-code") {
       if (request.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
-      return handleVerifyCode(env, request);
+      return handleVerifyCode(env, request, ctx);
     }
 
     // D62：幫用戶自己的實例代寄「修改密碼」連結（我們只是郵差，見 handleSendPasswordReset）
@@ -1099,13 +1174,9 @@ body{margin-top:0 !important}
         <div class="num">1</div>
         <div class="body">
           <h3>填 Email，領取「辨識碼」</h3>
-          <p>留 email 不是要你的個資，是為了把辨識碼發給你：從安裝完成到你輸入帳密之間，這組辨識碼幫你保護你的帳號。</p>
+          <p>留 email 不是要你的個資，是為了把辨識碼發給你：從安裝完成到你輸入帳密之間，這組辨識碼幫你保護你的帳號。驗證信箱後，我們也會用它寄 Arcrun RAG 的新版通知，每封信都能一鍵退訂。</p>
           <form class="code-form" id="code-form">
             <input type="email" id="email" name="email" required placeholder="you@example.com" autocomplete="email" aria-label="Email">
-            <div class="check-row">
-              <input type="checkbox" id="subscribe" name="subscribe">
-              <label for="subscribe">訂閱產品更新（可不勾，不勾也完全不影響）</label>
-            </div>
             <div class="check-row">
               <input type="checkbox" id="agree-license" name="agree" required>
               <label for="agree-license">我已閱讀並同意<a href="/license" target="_blank" rel="noopener">授權條款</a></label>
@@ -1228,7 +1299,6 @@ body{margin-top:0 !important}
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           email: document.getElementById("email").value,
-          subscribe: document.getElementById("subscribe").checked,
         }),
       });
       var data = await res.json();
@@ -1332,7 +1402,7 @@ const PRIVACY_HTML = `<!doctype html>
   <p class="toc"><a href="#desktop">Arcrun RAG 桌面程式</a><a href="#google-oauth">Google／YouTube 授權（Google OAuth「arcrun」）</a><a href="/terms">服務條款 Terms</a></p>
   <div id="desktop"></div>
   <h1>Arcrun RAG 隱私政策</h1>
-  <p class="updated">最後更新：2026-07-31</p>
+  <p class="updated">最後更新：2026-12-17</p>
 
   <div class="lead"><b>簡單講：你的檔案不會傳給我們。</b><br>
   Arcrun RAG 把資料存進<b>你自己的</b> Cloudflare 帳號，中間沒有經過我們的伺服器。</div>
@@ -1342,6 +1412,9 @@ const PRIVACY_HTML = `<!doctype html>
 
   <h2>我們不會蒐集你的個人資料</h2>
   <p>這個程式不需要註冊我們的帳號，不會回傳使用紀錄，不做行為分析，沒有廣告，也沒有任何第三方追蹤工具。</p>
+
+  <h2>你留的 Email 用在哪裡</h2>
+  <p>你在 rag.arcrun.dev 領辨識碼時留的 Email，用來做兩件事：寄辨識碼給你，以及（驗證信箱後）寄 Arcrun RAG 的新版通知，讓你知道有新功能。每封通知信都有一鍵退訂連結，退訂後就不會再寄。除此之外，我們不會把你的 Email 用在別的用途，也不會提供給第三方行銷。通知信透過電子報服務 Kit 寄送。</p>
 
   <h2>網路連線用在哪裡</h2>
   <ul>
