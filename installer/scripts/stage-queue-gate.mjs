@@ -79,7 +79,7 @@ export async function fetchLiveCommit(cypherUrl, fetchImpl = fetch) {
  * @param {string} [p.discard]   STAGE_QUEUE_DISCARD_LIVE：明講要丟掉的那一顆（sha 前綴，≥7）
  * @returns {Promise<{ok:boolean,status:string,message:string,live?:string,carried?:object,discarded?:object}>}
  */
-export async function checkStageQueue({ repo, currentSha, mainRef = 'origin/main', liveHealthUrl, fetchImpl = fetch, discard = '', gateName = 'stage', liveName = 'youlin', discardEnv = 'STAGE_QUEUE_DISCARD_LIVE' }) {
+export async function checkStageQueue({ repo, currentSha, mainRef = 'origin/main', liveHealthUrl, fetchImpl = fetch, discard = '', gateName = 'stage', liveName = 'youlin', discardEnv = 'STAGE_QUEUE_DISCARD_LIVE', allowBranchOnMain = false }) {
   const cur7 = currentSha.slice(0, 7);
   const mainFull = tryGit(repo, ['rev-parse', '--verify', '-q', `${mainRef}^{commit}`]);
   if (!mainFull) {
@@ -88,14 +88,20 @@ export async function checkStageQueue({ repo, currentSha, mainRef = 'origin/main
   const main7 = mainFull.slice(0, 7);
 
   // ① 這次的來源在 main 上
-  if (!isAncestor(repo, currentSha, mainFull)) {
+  //   allowBranchOnMain（只給 stage，inkstone/arcrun-rag#471 第 5 點「沒驗完的不准進 main」）：
+  //   來源也可以是「疊在 main 最新一顆上面的分支」——先上 stage 驗，驗過才併 main。
+  //   它上了 stage 之後，別人要出 stage 會被 ② 擋（線上那顆不在 main），直到它併 main 或被明講丟掉
+  //   ⇒ stage 同時只驗一件，一件驗完就併 main、下一件接著上，不必湊批。
+  const branchOnMain = allowBranchOnMain && isAncestor(repo, mainFull, currentSha);
+  if (!isAncestor(repo, currentSha, mainFull) && !branchOnMain) {
     const extra = commitsIn(repo, `${mainFull}..${currentSha}`);
     return {
       ok: false, status: 'not-on-main',
       message:
         `${gateName} 佇列閘：這次的 Arcrun 來源 ${cur7} 不在 ${mainRef}（${main7}）上——${gateName} 只收 main。\n` +
         `     它比 main 多 ${extra.length} 筆沒併 main 的 commit：\n${listing(extra)}\n` +
-        `     → 先把這條線併 main（總管決定），再用 main 的後代出貨；若 ${mainRef} 是舊的，先 fetch。`,
+        `     → 先把這條線併 main（總管決定），再用 main 的後代出貨；若 ${mainRef} 是舊的，先 fetch。` +
+        (allowBranchOnMain ? `\n     → 想先上 ${gateName} 驗再併 main：把 ${mainRef}（${main7}）合進這條分支，讓它疊在 main 最新一顆上面。` : ''),
     };
   }
 

@@ -160,3 +160,25 @@ test('🔴 prod：出車前別班先換了 prod ⇒ 這班不再是後代 ⇒ �
   assert.equal(r.ok, false);
   assert.match(r.message, /PROD_QUEUE_DISCARD_LIVE=|不包含 leo21c 線上/);
 });
+
+test('#471 第 5 點：stage 允許「疊在 main 最新一顆上面的分支」先上來驗（驗過才併 main）', async () => {
+  const f = fixture();
+  git(f.dir, ['checkout', '-q', '-b', 'verify', f.m3]);
+  const v1 = commit(f.dir, 'new item #200');
+  git(f.dir, ['checkout', '-q', 'main']);
+  const r = await run(f, v1, f.m3, { allowBranchOnMain: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.status, 'descendant');
+  // 不開這個選項（prod）＝照舊只收 main
+  const r2 = await run(f, v1, f.m3, { ...prodOpts });
+  assert.equal(r2.ok, false);
+  assert.equal(r2.status, 'not-on-main');
+  // 分支沒疊在 main 最新一顆上（從舊的 m1 岔出）⇒ 仍擋，並教他先合 main
+  const r3 = await run(f, f.s1, f.m3, { allowBranchOnMain: true });
+  assert.equal(r3.ok, false);
+  assert.match(r3.message, /合進這條分支/);
+  // 它上了 stage 之後，別人從 main 出 ⇒ 被擋（線上那顆不在 main），stage 一次只驗一件
+  const r4 = await run(f, f.m3, v1, { allowBranchOnMain: true });
+  assert.equal(r4.ok, false);
+  assert.equal(r4.status, 'live-not-on-main');
+});

@@ -1359,6 +1359,7 @@ const STEPS = [
       mainRef: T.stageQueue.mainRef || 'origin/main',
       liveHealthUrl: process.env.STAGE_QUEUE_LIVE_URL || T.stageQueue.liveHealthUrl,
       discard: process.env.STAGE_QUEUE_DISCARD_LIVE || '',
+      allowBranchOnMain: T.stageQueue.allowBranchOnMain === true,
     });
     if (!q.ok) throw new Error(q.message);
     ctx.stageQueue = { status: q.status, live: q.live || null, carried: q.carried || null, discarded: q.discarded || null };
@@ -1412,8 +1413,23 @@ const STEPS = [
   {
     let previousSource = null;
     try { previousSource = JSON.parse(readFileSync(join(ctx.bundlesDir, 'manifest.json'), 'utf8')).source || null; } catch { /* 第一版 */ }
-    const reg = checkSourceNotOlder({ repo: ctx.arcrunRepo, previousSource, currentSha: ctx.arcrunHeadSha });
-    if (!reg.ok) throw new Error(reg.message);
+    //   #472：stage 才能正式放行「這班刻意不帶上一班的幾筆」（STAGE_SOURCE_REGRESSION_DISCARD＋_REASON），prod 一律不開。
+    const reg = checkSourceNotOlder({
+      repo: ctx.arcrunRepo, previousSource, currentSha: ctx.arcrunHeadSha,
+      discard: process.env.STAGE_SOURCE_REGRESSION_DISCARD || '',
+      reason: process.env.STAGE_SOURCE_REGRESSION_REASON || '',
+      allowDiscard: !!T.stageQueue,
+    });
+    if (!reg.ok) {
+      throw new Error(reg.message + (T.stageQueue && reg.status === 'rollback'
+        ? `\n     → stage 若是刻意單獨出班（inkstone/arcrun-rag#472）：STAGE_SOURCE_REGRESSION_DISCARD=<上一版來源前 7 碼> STAGE_SOURCE_REGRESSION_REASON=<說明理由的票留言>（會寫進出貨報告，不是靜默蓋掉）`
+        : ''));
+    }
+    if (reg.discarded) {
+      ctx.stageQueue = ctx.stageQueue || {};
+      ctx.stageQueue.sourceRegressionDiscard = reg.discarded;
+      if (!ctx.stageQueue.discarded) ctx.stageQueue.discarded = reg.discarded;
+    }
     lines.push(reg.message);
   }
 
@@ -3674,7 +3690,7 @@ const STEPS = [
   try {
     r = await recordStageShipment({
       repo: ctx.arcrunRepo, headSha: ctx.arcrunHeadSha, version: ctx.release, by, sessionUrl,
-      note: `arcrun-rag 出貨線 --target ${TARGET_NAME}｜來源 Arcrun@${String(ctx.arcrunHeadSha || '').slice(0, 7)}${q.status ? `｜佇列閘 ${q.status}` : ''}`,
+      note: `arcrun-rag 出貨線 --target ${TARGET_NAME}｜來源 Arcrun@${String(ctx.arcrunHeadSha || '').slice(0, 7)}${q.status ? `｜佇列閘 ${q.status}` : ''}${q.sourceRegressionDiscard ? `｜退版放行：丟 ${String(q.sourceRegressionDiscard.sha).slice(0, 7)}，理由 ${q.sourceRegressionDiscard.reason}` : ''}`,
       discarded: q.discarded || null,
       fetchImpl: forge.fetchImpl, token: ticketToken('ahub'),
       workdir: join(homedir(), '.arcrun-ship', 'stage-record'),

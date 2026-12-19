@@ -142,6 +142,8 @@
           "liveHealthUrl 與 shared/instance-coordinates/instances.json 的 youlin.cypher_executor_url 同一個（那份在 Arcrun repo，這裡不 import；改了要一起改）。"
         ],
         "mainRef": "origin/main",
+        "allowBranchOnMain": true,
+        "_allowBranchOnMain": "inkstone/arcrun-rag#471 第 5 點（leo 2026-12-18 經 Duet：沒驗完的不准進 main，stage 就是下一班 prod）：來源可以是疊在 main 最新一顆上面的分支——先上 stage 驗，驗過才併 main；它在 stage 上時別人出 stage 會被擋，直到它併 main 或明講丟掉。",
         "liveHealthUrl": "https://arcrun-cypher-executor.arcrun-yuga3bse.workers.dev"
       },
       "pin": {

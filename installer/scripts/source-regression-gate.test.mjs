@@ -79,3 +79,56 @@ test('上一版那顆在 repo 找不到 ⇒ 放行但明講無法比對', () => 
   assert.equal(r.status, 'unknown');
   assert.match(r.message, /無法比對/);
 });
+
+// ── #472：stage 正式放行退版 ──
+test('#472 沒帶放行 ⇒ 與原本一樣擋（rollback）', () => {
+  const { dir, shas } = repoWith(4);
+  const r = checkSourceNotOlder({ repo: dir, previousSource: `Arcrun@${shas[3].slice(0, 12)}`, currentSha: shas[0], allowDiscard: true });
+  assert.equal(r.status, 'rollback');
+  assert.equal(r.ok, false);
+});
+
+test('#472 放行指的不是上一版來源 ⇒ 擋', () => {
+  const { dir, shas } = repoWith(4);
+  const r = checkSourceNotOlder({ repo: dir, previousSource: `Arcrun@${shas[3].slice(0, 12)}`, currentSha: shas[0], allowDiscard: true, discard: shas[2].slice(0, 7), reason: 'inkstone/Arcrun#670 第 3 則' });
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 'discard-mismatch');
+});
+
+test('#472 放行沒寫理由出處 ⇒ 擋', () => {
+  const { dir, shas } = repoWith(4);
+  const r = checkSourceNotOlder({ repo: dir, previousSource: `Arcrun@${shas[3].slice(0, 12)}`, currentSha: shas[0], allowDiscard: true, discard: shas[3].slice(0, 7), reason: '' });
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 'discard-no-reason');
+});
+
+test('#472 prod（allowDiscard 沒開）帶放行也擋', () => {
+  const { dir, shas } = repoWith(4);
+  const r = checkSourceNotOlder({ repo: dir, previousSource: `Arcrun@${shas[3].slice(0, 12)}`, currentSha: shas[0], discard: shas[3].slice(0, 7), reason: 'inkstone/Arcrun#670 第 3 則' });
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 'discard-not-allowed');
+});
+
+test('#472 sha 前綴不足 7 碼 ⇒ 擋', () => {
+  const { dir, shas } = repoWith(4);
+  const r = checkSourceNotOlder({ repo: dir, previousSource: `Arcrun@${shas[3].slice(0, 12)}`, currentSha: shas[0], allowDiscard: true, discard: shas[3].slice(0, 5), reason: 'inkstone/Arcrun#670 第 3 則' });
+  assert.equal(r.status, 'discard-mismatch');
+});
+
+test('#472 放行正確 ⇒ 過，列出被退下的 commit 數與理由出處', () => {
+  const { dir, shas } = repoWith(4);
+  const r = checkSourceNotOlder({ repo: dir, previousSource: `Arcrun@${shas[3].slice(0, 12)}`, currentSha: shas[0], allowDiscard: true, discard: shas[3].slice(0, 7), reason: 'inkstone/Arcrun#670 第 3 則' });
+  assert.equal(r.ok, true);
+  assert.equal(r.status, 'discarded');
+  assert.equal(r.discarded.commits.length, 3);
+  assert.equal(r.discarded.reason, 'inkstone/Arcrun#670 第 3 則');
+  assert.match(r.message, /3 筆/);
+  assert.match(r.message, /inkstone\/Arcrun#670/);
+});
+
+test('#472 沒退版時帶放行不影響（descendant 照過、不標 discarded）', () => {
+  const { dir, shas } = repoWith(3);
+  const r = checkSourceNotOlder({ repo: dir, previousSource: `Arcrun@${shas[0].slice(0, 12)}`, currentSha: shas[2], allowDiscard: true, discard: shas[0].slice(0, 7), reason: 'inkstone/Arcrun#670 第 3 則' });
+  assert.equal(r.status, 'descendant');
+  assert.equal(r.discarded, undefined);
+});

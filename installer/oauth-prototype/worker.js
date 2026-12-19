@@ -300,8 +300,8 @@ const STALL_MS = 300000; // 5 分鐘
 // 對 @<commit> 則**永久不變、永不供舊**。⇒ 推 bundle 的收尾步驟＝
 //   ① cd bundles repo && git rev-parse HEAD ② 換掉下面這行 ③ 部署本 worker（見 install-flow-map §3.5）
 // **漏做 ②③ ＝ 用戶永遠拿舊版**，比 @main 更明確地壞 ⇒ 好處是「壞法可預測、驗一次就知道」。
-const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@5f614ca1c31e690520f5443011d6869ec6948f3a';
-const BUNDLE_BUILT = '2026-12-17'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
+const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@5d2ca195d6b459e16548a6dd63de92fd4c5d7b39';
+const BUNDLE_BUILT = '2026-12-18'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
 function bundleBase(env) {
   return (env && env.BUNDLE_BASE ? String(env.BUNDLE_BASE) : DEFAULT_BUNDLE_BASE).replace(/\/+$/, '');
 }
@@ -2750,26 +2750,65 @@ function durableObjectSpecs(entry) {
  * `liveBindings`＝這顆 worker 線上的 bindings 陣列（讀不到請傳 null ⇒ 不知道線上有什麼，一律不動 DO，回 note）。
  * 回 { bindings[], migrations|null, added[], note|null }。
  */
-function planDurableObjects(entry, liveBindings) {
+function planDurableObjects(entry, liveBindings, existingClasses) {
   const specs = durableObjectSpecs(entry);
-  if (!specs.length) return { bindings: [], migrations: null, added: [], note: null };
+  if (!specs.length) return { bindings: [], migrations: null, added: [], rebound: [], note: null };
+  // inkstone/arcrun-rag#473：帳號上已經有這個 class（namespace 還在），只是 binding 被洗掉 ⇒ 只補 binding、不帶 migration
+  //（同 tag／同 class 的 migration 會被 CF 拒收）。existingClasses＝這顆 worker 在帳號上已有的 DO class 名集合；
+  // null／未給＝問不到，當沒有。
+  const have = existingClasses instanceof Set ? existingClasses : null;
   if (!Array.isArray(liveBindings)) {
-    return { bindings: [], migrations: null, added: [], note: '讀不到這顆現在綁著什麼，沒動 Durable Object（寫入緩衝這次沒裝，行為與舊版相同）' };
+    // 讀不到線上 bindings：PUT 是整份取代，這時不列 DO 就會把已綁的拿掉。class 確定在帳號上 ⇒ 照 manifest 原樣續綁（不帶 migration）。
+    const known = specs.filter((sp) => have && have.has(sp.class_name));
+    if (known.length) {
+      return {
+        bindings: known.map((sp) => ({ type: 'durable_object_namespace', name: sp.binding, class_name: sp.class_name })),
+        migrations: null, added: [], rebound: known.map((sp) => sp.binding),
+        note: '讀不到這顆現在綁著什麼，但帳號上已有寫入緩衝的 class，照 manifest 續綁（不帶 migration）',
+      };
+    }
+    return { bindings: [], migrations: null, added: [], rebound: [], note: '讀不到這顆現在綁著什麼，沒動 Durable Object（寫入緩衝這次沒裝，行為與舊版相同）' };
   }
   const live = new Set(liveBindings.filter((b) => b && b.type === 'durable_object_namespace').map((b) => b.name));
   const bindings = [];
   const added = [];
+  const rebound = [];
   for (const sp of specs) {
     bindings.push({ type: 'durable_object_namespace', name: sp.binding, class_name: sp.class_name });
-    if (!live.has(sp.binding)) added.push(sp.binding);
+    if (live.has(sp.binding)) continue;
+    if (have && have.has(sp.class_name)) rebound.push(sp.binding); // class 在、binding 不在：只補 binding
+    else added.push(sp.binding);
   }
-  if (!added.length) return { bindings, migrations: null, added, note: null };
+  if (!added.length) return { bindings, migrations: null, added, rebound, note: rebound.length ? '寫入緩衝的 binding 被拿掉了，這次補回（class 還在帳號上，不帶 migration）' : null };
   const mg = entry.requires && entry.requires.do_migrations;
-  const classes = mg && Array.isArray(mg.new_sqlite_classes) ? mg.new_sqlite_classes.filter((c) => typeof c === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(c)) : [];
+  const classes = mg && Array.isArray(mg.new_sqlite_classes) ? mg.new_sqlite_classes.filter((c) => typeof c === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(c) && !(have && have.has(c))) : [];
   if (!mg || typeof mg.tag !== 'string' || !mg.tag || !classes.length) {
-    return { bindings: bindings.filter((b) => live.has(b.name)), migrations: null, added: [], note: 'manifest 要 Durable Object 卻沒給 migration，沒新增（寫入緩衝這次沒裝）' };
+    return { bindings: bindings.filter((b) => live.has(b.name) || rebound.includes(b.name)), migrations: null, added: [], rebound, note: 'manifest 要 Durable Object 卻沒給 migration，沒新增（寫入緩衝這次沒裝）' };
   }
-  return { bindings, migrations: { new_tag: mg.tag, new_sqlite_classes: classes }, added, note: null };
+  return { bindings, migrations: { new_tag: mg.tag, new_sqlite_classes: classes }, added, rebound, note: null };
+}
+
+/**
+ * inkstone/arcrun-rag#473：這顆 worker 在帳號上已經有哪些 Durable Object class（namespace 還在，不管有沒有綁）。
+ * 問不到（權限、網路、CF 回怪格式）回 null ⇒ 呼叫端當「不知道」，不拿它當證據。
+ */
+async function listExistingDoClasses(token, accountId, scriptName) {
+  try {
+    const rows = await cfFetch(token, `/accounts/${accountId}/workers/durable_objects/namespaces`);
+    if (!Array.isArray(rows)) return null;
+    return new Set(rows.filter((r) => r && r.script === scriptName && typeof r.class === 'string').map((r) => r.class));
+  } catch (_) { return null; }
+}
+
+/**
+ * inkstone/arcrun-rag#473：CF 拒收 Durable Object 是不是因為「方案限制」（免費方案不能建／要付費方案）。
+ * 只有這種拒收才可以寫「裝不上 DO」的標記；migration 衝突、class 找不到、網路抖動都不是方案問題，
+ * 寫了標記＝同一版 bundle 之後永遠跳過，還對用戶說錯話。判斷只讀結構化的 code／cfMessage 原文，不讀譯文 message。
+ */
+export function isDoPlanLimitError(e) {
+  if (!e) return false;
+  if (e.code === 10073 || e.code === 10097) return true;
+  return /paid plan|free plan|workers paid|upgrade|unavailable|not (?:available|enabled)/i.test(String(e.cfMessage || ''));
 }
 
 /** 白名單（必要依賴）＋ manifest 宣告（選配依賴）合起來的 spec；兩邊都沒有＝null。 */
@@ -4142,7 +4181,7 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
 
   // inkstone/Arcrun#670 第二輪：Durable Object（KBDB 寫入緩衝）。線上已有 ⇒ 原樣續綁；沒有 ⇒ 連同 migration 一起送上。
   // 讀不到線上現況（非 404）不擋安裝：這次不動 DO，照實回報 durableObjectNote。
-  let doPlan = { bindings: [], migrations: null, added: [], note: null };
+  let doPlan = { bindings: [], migrations: null, added: [], rebound: [], note: null };
   if (durableObjectSpecs(entry).length) {
     let liveBs = null;
     try {
@@ -4152,13 +4191,22 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
       if (e instanceof InstallError && e.status === 404) liveBs = []; // 還沒裝：沒有任何 binding
     }
     doPlan = planDurableObjects(entry, liveBs);
+    // inkstone/arcrun-rag#473：線上少了 binding（或根本讀不到）時，問帳號 class 還在不在——在就只補 binding、不帶 migration。
+    if (doPlan.added.length || !Array.isArray(liveBs)) {
+      const existing = await listExistingDoClasses(token, accountId, entry.name);
+      if (existing) doPlan = planDurableObjects(entry, liveBs, existing);
+    }
     // 備好未啟用版本（versions 上傳）不接受 migration：已存在的 binding 續綁，要新增的留給直接部署那一輪
     if (inject.versionOnly && doPlan.migrations) {
       doPlan = { ...doPlan, bindings: doPlan.bindings.filter((b) => !doPlan.added.includes(b.name)), migrations: null, added: [], note: '背景備版不能建 Durable Object，留給直接部署' };
     }
     bindings.push(...doPlan.bindings);
   }
+  // inkstone/arcrun-rag#473：背景備版時 binding 是「這一版自己的」。這一版沒列到 DO（讀不到、class 也問不到）⇒ 切換那一刻線上的 DO 會消失，
+  // 所以沒列的時候要宣告保留既有的 DO binding；有列的就不再宣告（同名重複 CF 會拒）。
+  const keepDo = !!inject.versionOnly && durableObjectSpecs(entry).length > 0 && !doPlan.bindings.length;
   let durableObjectSkipped = false;
+  let durableObjectUnsupported = false; // 只有 CF 因方案限制拒收才為 true（才准寫「裝不上 DO」標記）
 
   // 3. multipart PUT /scripts
   const placementD1 = resolvedFor('d1', (entry.requires?.d1?.[0]?.binding) || 'DB') || resources.d1Id;
@@ -4175,7 +4223,7 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
       //   新版就**不帶**使用者另外寫進去的 secret（ARCRUN_AUTH_STORE＝Portal 的帳號與密碼雜湊、ARCRUN_UPDATE_TOKEN…）。
       //   切換那一刻 cypher 身上 10 把 secret 變 0，Portal 全部登入 401。PUT /scripts（直接部署）不會這樣，
       //   所以這個洞只出現在「背景準備→切換」這條新路。versionOnly 一律保留既有的 secret 類 binding。
-      ...(inject.versionOnly ? { keep_bindings: ['secret_text', 'secret_key'] } : {}),
+      ...(inject.versionOnly ? { keep_bindings: keepDo ? ['secret_text', 'secret_key', 'durable_object_namespace'] : ['secret_text', 'secret_key'] } : {}),
       compatibility_date: entry.compat_date || COMPAT_DATE,
       compatibility_flags: entry.compat_flags || [],
       bindings: bs,
@@ -4206,7 +4254,7 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
     }
     const versionId = up && (up.id || (up.result && up.result.id)) || null;
     if (!versionId) throw new InstallError(`${entry.name} 的新版上傳了，但沒拿到版本編號`, { detail: 'versions upload returned no id' });
-    return { name: entry.name, versionId, usedFallback, routeWarning: null, carriedVars, artifactsBindingSkipped, durableObjectSkipped, durableObjectNote: doPlan.note,
+    return { name: entry.name, versionId, usedFallback, routeWarning: null, carriedVars, artifactsBindingSkipped, durableObjectSkipped, durableObjectUnsupported, durableObjectNote: doPlan.note,
       artifactsNamespace: artifactsPick ? artifactsPick.namespace : null,
       artifactsWarning: artifactsPick ? (artifactsPick.warning || null) : null };
   }
@@ -4214,28 +4262,34 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
   const putScript = (bs) => cfFetch(token, `/accounts/${accountId}/workers/scripts/${entry.name}`, { method: 'PUT', body: buildForm(bs) });
   // 這次新增的 DO binding（線上原本沒有的）；退一步時只拿掉它們，線上已有的 DO binding 一定要續列，否則整份取代會把它拿掉。
   const newDoNames = new Set(doPlan.added);
-  const withoutNewDo = (bs) => bs.filter((b) => !(b.type === 'durable_object_namespace' && newDoNames.has(b.name)));
+  const rebindNames = new Set(doPlan.rebound || []); // 只補 binding 的（class 已在帳號上）；失敗時同樣可以退一步拿掉，但絕不算「方案不支援」
+  const dropNames = new Set([...newDoNames, ...rebindNames]);
+  const withoutNewDo = (bs) => bs.filter((b) => !(b.type === 'durable_object_namespace' && dropNames.has(b.name)));
   let putErr = null;
   try {
     await putScript(bindings);
   } catch (e) {
-    if (!artifactsReq && !newDoNames.size) throw e;
+    if (!artifactsReq && !newDoNames.size && !rebindNames.size) throw e;
     putErr = e;
   }
   if (putErr) {
     // 只為「帶了 Artifacts／新 Durable Object 才失敗」退一步：先拿掉新 DO（裝不上時明講、不擋整個更新），再拿掉 Artifacts；
     // 還失敗就是別的原因，照實丟。
     let bs = bindings;
-    if (newDoNames.size) {
+    if (dropNames.size) {
       dropDo = true;
+      const firstErr = putErr;
       bs = withoutNewDo(bs);
-      try { await putScript(bs); putErr = null; durableObjectSkipped = true; } catch (e) { putErr = e; }
+      try {
+        await putScript(bs); putErr = null; durableObjectSkipped = true;
+        durableObjectUnsupported = newDoNames.size > 0 && isDoPlanLimitError(firstErr);
+      } catch (e) { putErr = e; }
     }
     if (putErr && artifactsReq) {
       bs = bs.filter((b) => b.type !== 'artifacts');
       await putScript(bs);
       artifactsBindingSkipped = true;
-      if (newDoNames.size) durableObjectSkipped = true;
+      if (dropNames.size) durableObjectSkipped = true;
     } else if (putErr) {
       throw putErr;
     }
@@ -4258,8 +4312,13 @@ async function deployBundledWorker(env, token, accountId, entry, resources, inje
   }
 
   return { name: entry.name, url: 'https://' + entry.name + '.' + inject.subdomain + '.workers.dev', usedFallback, routeWarning, carriedVars, artifactsBindingSkipped, durableObjectSkipped,
-    durableObjectNote: durableObjectSkipped ? '這個帳號裝不上 Durable Object，KBDB 寫入緩衝沒啟用（忙時仍回 503），其餘更新照常完成' : doPlan.note,
-    durableObjectAdded: durableObjectSkipped ? [] : doPlan.added,
+    durableObjectUnsupported,
+    durableObjectNote: durableObjectSkipped
+      ? (durableObjectUnsupported
+        ? '這個帳號裝不上 Durable Object，KBDB 寫入緩衝沒啟用（忙時仍回 503），其餘更新照常完成'
+        : 'Cloudflare 這次沒收下寫入緩衝的綁定（不是方案限制），其餘更新照常完成；下次更新會再試')
+      : doPlan.note,
+    durableObjectAdded: durableObjectSkipped ? [] : [...doPlan.added, ...(doPlan.rebound || [])],
     artifactsNamespace: artifactsPick ? artifactsPick.namespace : null,
     artifactsWarning: artifactsPick ? (artifactsPick.warning || null) : null };
 }
@@ -5429,7 +5488,7 @@ async function runInstallSteps(env, sid, progress, force) {
           if (!Array.isArray(progress.result.durableObjectNotes)) progress.result.durableObjectNotes = [];
           progress.result.durableObjectNotes.push(`${r.name}：${r.durableObjectNote}`);
         }
-        if (r.durableObjectSkipped) await markDoUnsupported(env, accountId, r.name);
+        if (r.durableObjectUnsupported) await markDoUnsupported(env, accountId, r.name);
         if (r.usedFallback) progress.result.bundleFallbackUsed = true;
         // inkstone/Arcrun#190：對外路由沒開起來＝這顆零件別人打不到。不擋安裝，但**必須看得見**
         //（舊寫法是空 catch，用戶會拿到一台「安裝成功」但零件互相打不通的實例）。

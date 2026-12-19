@@ -29,6 +29,7 @@ import worker, {
   selfBindingNames,
   durableObjectSpecs,
   planDurableObjects,
+  isDoPlanLimitError,
   workersMissingRequiredDo,
   // inkstone/arcrun-rag#212：cron trigger（script API 不吃 wrangler.toml 的 [triggers]）
   CRON_TRIGGERS,
@@ -6392,7 +6393,7 @@ const doEntry = {
 };
 
 /** liveBindings：settings 回的現況（undefined＝404 沒裝；'err'＝500）；rejectDo：帶新 DO 的 PUT 一律被拒 */
-function installDoFetch({ liveBindings, rejectDo = false } = {}) {
+function installDoFetch({ liveBindings, rejectDo = false, existingClasses, rejectBody } = {}) {
   const puts = [];
   installFetch(async (url, init) => {
     const method = (init.method || 'GET').toUpperCase();
@@ -6401,10 +6402,14 @@ function installDoFetch({ liveBindings, rejectDo = false } = {}) {
       if (liveBindings === 'err') return new Response('boom', { status: 500 });
       return cfOk({ bindings: liveBindings });
     }
+    if (method === 'GET' && /\/workers\/durable_objects\/namespaces$/.test(url)) {
+      if (existingClasses === undefined) return new Response('nope', { status: 500 });
+      return cfOk(existingClasses.map((c) => ({ id: 'ns-' + c, script: 'arcrun-rag-cypher', class: c })));
+    }
     if (method === 'PUT' && /\/workers\/scripts\/[^/]+$/.test(url)) {
       const meta = JSON.parse(await init.body.get('metadata').text());
       puts.push(meta);
-      if (rejectDo && meta.migrations) return new Response(JSON.stringify({ success: false, errors: [{ code: 10073, message: 'durable objects unavailable' }] }), { status: 400, headers: { 'content-type': 'application/json' } });
+      if (rejectDo && (meta.migrations || rejectDo === 'any')) return new Response(JSON.stringify({ success: false, errors: [rejectBody || { code: 10073, message: 'durable objects unavailable' }] }), { status: 400, headers: { 'content-type': 'application/json' } });
       return cfOk({});
     }
     if (method === 'POST' && url.endsWith('/subdomain')) return cfOk({});
@@ -6467,6 +6472,97 @@ test('#670 DO：讀不到線上現況（500）⇒ 這次不動 DO、不擋更新
     assert.equal(puts[0].migrations, undefined);
     assert.ok(r.durableObjectNote);
   } finally { restoreFetch(); }
+});
+
+test('#473 DO：class 在帳號上、binding 被洗掉 ⇒ 只補 binding、不帶 migration', async () => {
+  const puts = installDoFetch({ liveBindings: [{ type: 'plain_text', name: 'X', text: '1' }], existingClasses: ['WriteBuffer'] });
+  try {
+    const r = await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', doEntry, baseResources, baseInject);
+    assert.equal(puts.length, 1);
+    assert.deepEqual(doBindingsOf(puts[0]), [{ type: 'durable_object_namespace', name: 'WRITE_BUFFER', class_name: 'WriteBuffer' }]);
+    assert.equal(puts[0].migrations, undefined, 'class 在就不能帶 migration（CF 會拒）');
+    assert.deepEqual(r.durableObjectAdded, ['WRITE_BUFFER']);
+    assert.equal(r.durableObjectSkipped, false);
+  } finally { restoreFetch(); }
+});
+
+test('#473 DO：settings 讀不到（500）但 class 在帳號上 ⇒ 照 manifest 續綁，不把 DO 洗掉', async () => {
+  const puts = installDoFetch({ liveBindings: 'err', existingClasses: ['WriteBuffer'] });
+  try {
+    const r = await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', doEntry, baseResources, baseInject);
+    assert.equal(puts.length, 1);
+    assert.equal(doBindingsOf(puts[0]).length, 1);
+    assert.equal(puts[0].migrations, undefined);
+    assert.equal(r.durableObjectSkipped, false);
+  } finally { restoreFetch(); }
+});
+
+test('#473 DO：背景備版（versionOnly）settings 讀不到 ⇒ 版本帶上 DO；真的沒列時宣告 keep durable_object_namespace', async () => {
+  // 讀不到 settings、class 問得到 ⇒ 直接列 binding（不重複宣告 keep）
+  const calls = [];
+  const orig = installDoFetch({ liveBindings: 'err', existingClasses: ['WriteBuffer'] });
+  restoreFetch();
+  installFetch(async (url, init) => {
+    const method = (init.method || 'GET').toUpperCase();
+    if (method === 'POST' && /\/versions$/.test(url)) { calls.push(JSON.parse(await init.body.get('metadata').text())); return cfOk({ id: 'v1' }); }
+    if (/\/settings$/.test(url)) return new Response('boom', { status: 500 });
+    if (/\/durable_objects\/namespaces$/.test(url)) return cfOk([{ script: 'arcrun-rag-cypher', class: 'WriteBuffer' }]);
+    if (url.startsWith(BASE)) return new Response('export default {}', { status: 200 });
+    throw new Error('未預期的 URL：' + url);
+  });
+  try {
+    await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', doEntry, baseResources, { ...baseInject, versionOnly: true });
+    assert.equal(doBindingsOf(calls[0]).length, 1);
+    assert.deepEqual(calls[0].keep_bindings, ['secret_text', 'secret_key']);
+  } finally { restoreFetch(); }
+  // settings 與 class 都問不到 ⇒ 沒列 DO，改宣告 keep，切換時線上的 DO 不會消失
+  const calls2 = [];
+  installFetch(async (url, init) => {
+    const method = (init.method || 'GET').toUpperCase();
+    if (method === 'POST' && /\/versions$/.test(url)) { calls2.push(JSON.parse(await init.body.get('metadata').text())); return cfOk({ id: 'v2' }); }
+    if (/\/settings$/.test(url) || /\/durable_objects\/namespaces$/.test(url)) return new Response('boom', { status: 500 });
+    if (url.startsWith(BASE)) return new Response('export default {}', { status: 200 });
+    throw new Error('未預期的 URL：' + url);
+  });
+  try {
+    await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', doEntry, baseResources, { ...baseInject, versionOnly: true });
+    assert.equal(doBindingsOf(calls2[0]).length, 0);
+    assert.ok(calls2[0].keep_bindings.includes('durable_object_namespace'));
+  } finally { restoreFetch(); }
+  void orig;
+});
+
+test('#473 DO：被拒不是方案限制（migration 衝突）⇒ 更新照完成但不標「裝不上 DO」', async () => {
+  const puts = installDoFetch({ liveBindings: [], rejectDo: true, existingClasses: [], rejectBody: { code: 10074, message: 'Migration tag conflicts with existing tag' } });
+  try {
+    const r = await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', doEntry, baseResources, baseInject);
+    assert.equal(puts.length, 2);
+    assert.equal(r.durableObjectSkipped, true);
+    assert.equal(r.durableObjectUnsupported, false);
+    assert.doesNotMatch(r.durableObjectNote, /裝不上/);
+  } finally { restoreFetch(); }
+});
+
+test('#473 DO：被 CF 以方案限制拒收 ⇒ 才標 unsupported', async () => {
+  const puts = installDoFetch({ liveBindings: [], rejectDo: true, existingClasses: [], rejectBody: { code: 10097, message: 'Durable Objects require the Workers Paid plan' } });
+  try {
+    const r = await deployBundledWorker({ BUNDLE_BASE: BASE }, 'tok', 'acct-123', doEntry, baseResources, baseInject);
+    assert.equal(r.durableObjectUnsupported, true);
+    assert.equal(puts.length, 2);
+  } finally { restoreFetch(); }
+});
+
+test('#473 DO：isDoPlanLimitError／planDurableObjects(rebound) 純函式', () => {
+  assert.equal(isDoPlanLimitError({ code: 10073 }), true);
+  assert.equal(isDoPlanLimitError({ cfMessage: 'You must upgrade to the Workers Paid plan' }), true);
+  assert.equal(isDoPlanLimitError({ code: 10074, cfMessage: 'Migration tag conflicts' }), false);
+  assert.equal(isDoPlanLimitError(null), false);
+  const p = planDurableObjects(doEntry, [], new Set(['WriteBuffer']));
+  assert.deepEqual(p.rebound, ['WRITE_BUFFER']);
+  assert.deepEqual(p.added, []);
+  assert.equal(p.migrations, null);
+  assert.equal(planDurableObjects(doEntry, [], new Set()).migrations.new_tag, 'v1-write-buffer');
+  assert.deepEqual(planDurableObjects(doEntry, null, new Set(['WriteBuffer'])).bindings.map((b) => b.name), ['WRITE_BUFFER']);
 });
 
 test('#670 DO：manifest 沒有 durable_objects ⇒ 完全不讀 settings、不帶 DO（舊行為不變）', async () => {
