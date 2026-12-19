@@ -162,3 +162,61 @@ func TestStoreManaged_TrayNeverOffersUpdate(t *testing.T) {
 		t.Fatal("Store 版更新只由 Store 發，托盤不該出現「重新啟動以更新」")
 	}
 }
+
+// inkstone/arcrun-collector#3：正式版 exe 直裝版不再自己換檔，改引導去 Store（沿用「由商店更新」）。
+func asExeOnProd(t *testing.T, on bool) {
+	old := goToStoreFromExe
+	goToStoreFromExe = func() bool { return on }
+	t.Cleanup(func() { goToStoreFromExe = old })
+}
+
+func TestStoreBridge_ExeOnProdIsStoreManagedAndNeverDownloads(t *testing.T) {
+	asPackage(t, false)
+	asExeOnProd(t, true)
+	var hits int32
+	manifestServer(t, &hits)
+	if !updatesManagedByStore() {
+		t.Fatal("正式版 exe 應視同 Store 管理")
+	}
+	if info := (&App{}).CheckUpdate(); !info.StoreManaged || info.Available || atomic.LoadInt32(&hits) != 0 {
+		t.Fatalf("不該查 manifest、不該顯示有新版：%+v hits=%d", info, hits)
+	}
+	if _, err := downloadUpdate(&daemonRelease{Version: "9.9.9"}); err != errStoreManaged {
+		t.Fatalf("downloadUpdate 應拒絕，實際 %v", err)
+	}
+}
+
+func TestStoreBridge_CheckUpdateOpensStorePageOnceAndShowsStorePhase(t *testing.T) {
+	asPackage(t, false)
+	asExeOnProd(t, true)
+	var opened []string
+	setUpdateProgress(updateProgress{})
+	p := runUpdateFlow(updateFlowDeps{
+		check:    func() UpdateInfo { return UpdateInfo{StoreManaged: true} },
+		download: func() UpdateInfo { t.Fatal("不該下載"); return UpdateInfo{} },
+		apply:    func() error { t.Fatal("不該換檔"); return nil },
+		notify:   func() {},
+		openURL:  func(u string) { opened = append(opened, u) },
+	})
+	if p.Phase != updPhaseStore {
+		t.Fatalf("應顯示 store 階段：%+v", p)
+	}
+	if len(opened) != 1 || opened[0] != microsoftStoreURL {
+		t.Fatalf("應開 Store 頁一次：%v", opened)
+	}
+}
+
+func TestStoreBridge_MsixDoesNotOpenBrowser(t *testing.T) {
+	asPackage(t, true)
+	asExeOnProd(t, false)
+	setUpdateProgress(updateProgress{})
+	called := false
+	runUpdateFlow(updateFlowDeps{
+		check:   func() UpdateInfo { return UpdateInfo{StoreManaged: true} },
+		notify:  func() {},
+		openURL: func(string) { called = true },
+	})
+	if called {
+		t.Fatal("msix 版不該開瀏覽器")
+	}
+}

@@ -15,7 +15,12 @@ package main
 import (
 	"errors"
 	"strings"
+
+	"arcrun-rag/collector/channel"
 )
+
+// microsoftStoreURL：正式版 Windows 小幫手唯一的下載與更新來源（leo 2026-12-19，inkstone/arcrun-rag#475）。
+const microsoftStoreURL = "https://apps.microsoft.com/detail/9pd1jj81fq5p?hl=zh-TW&gl=TW"
 
 // errStoreManaged：msix 身分下任何自我更新入口一律回這個，白話給畫面用。
 var errStoreManaged = errors.New("這個版本由 Microsoft Store 更新")
@@ -26,7 +31,16 @@ var packageIdentity = detectPackageIdentity
 
 // updatesManagedByStore：自我更新是否該關掉。
 func updatesManagedByStore() bool {
-	return packageIdentity()
+	return packageIdentity() || goToStoreFromExe()
+}
+
+// goToStoreFromExe：正式版的「直接下載 exe」也不再自己換檔，改引導去 Microsoft Store
+// （inkstone/arcrun-collector#3；正式版 Windows 一律連 Store，exe 只留給測試）。
+// 測試版（stage）、Mac、msix 版不受影響；msix 版另由 packageIdentity 判準處理。
+// 這是給「已經裝了 exe 的舊用戶」的橋：沿用既有「由商店更新」字樣與版本號旁的位置，不新增任何畫面字句。
+// 測試可換掉它來模擬。
+var goToStoreFromExe = func() bool {
+	return isWindows() && !packageIdentity() && channel.Current().Name == "prod"
 }
 
 // pathInsidePackageStore 是第二道判準：執行檔路徑落在 WindowsApps 套件目錄底下。

@@ -5608,7 +5608,7 @@ test('263: /download/mac 與 /download/win 回應 cache-control 不得長快取'
     return new Response('BIN', { headers: { 'content-length': '3' } });
   };
   try {
-    for (const os of ['mac', 'win']) {
+    for (const os of ['mac']) {
       const env = { INSTALLER_KV: makeKV(), BUNDLE_BASE: 'https://bundles.test/raw/commit/abc1234' };
       const res = await worker.fetch(new Request(`https://x.test/download/${os}`), env, { waitUntil() {} });
       assert.equal(res.status, 200);

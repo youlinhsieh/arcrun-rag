@@ -52,6 +52,15 @@
 
 ---
 
+## 0.18.141（2026-12-19）
+
+- **這版完成：直接下載的 Windows 版不再自己換檔，按「檢查更新」會帶你到 Microsoft Store（inkstone/arcrun-collector#3）**
+  以前：用下載的 exe 裝的 Windows 小幫手，檢查更新時會自己下載新的 exe 換掉自己。
+  現在：改成打開 Microsoft Store 的 Arcrun 頁，更新交給 Store；版本號旁顯示「由商店更新」。Mac 版和測試版照舊。
+
+- **順帶修好**
+  無。
+
 ## 0.18.140（2026-12-18）
 
 > 正式版已在 Mac 另打（built 20261218-0845）並於 2026-12-18 08:46Z 補發到正式站（prod 零件包 13c5969，inkstone/InkStoneCo#335、inkstone/arcrun-rag#471）；stage 用的是另一顆 stage 通道的打包。

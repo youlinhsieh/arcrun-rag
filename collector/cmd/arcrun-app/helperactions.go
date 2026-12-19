@@ -251,6 +251,7 @@ func (a *App) updateFlowDeps() updateFlowDeps {
 		download: a.DownloadUpdate,
 		apply:    a.ApplyUpdate,
 		notify:   func() { a.pushStatus(true) },
+		openURL:  a.OpenURL,
 	}
 }
 

@@ -190,6 +190,7 @@ import { deliveryInvariantProblems, deliveryPlan, confirmDelivery, notConvergedE
 import { runGate as runResourceRuleGate } from './resource-rule-gate.mjs';
 // 版本印記閘（Arcrun#106 另一半）：凡烙版號的部署路徑，必須一起烙 commit。
 import { runGate as runVersionStampGate } from './version-stamp-gate.mjs';
+import { runGate as runNoPublicExeGate } from './no-public-exe-gate.mjs';
 import {
   LINES, linesFrom, assetsFor, publishesRelease, publishesToUsers, releaseVisibility, whyInternal,
 } from './release-lines.mjs';
@@ -1486,6 +1487,21 @@ const STEPS = [
       gate.sections.filter((s) => !s.ok).map((s) => `     ✗ ${s.name}\n${s.problems.map((p) => `       - ${p}`).join('\n')}`).join('\n'));
   }
   lines.push(`資源規則閘：${gate.sections.length} 項全過（鏡射指紋／沒人自己建 CF 資源／真的接上／三種情境測試）`);
+
+  // (b4.4) 正式版不給 exe 閘（arcrun-rag#475，leo 2026-12-19：「正式一律連微軟，exe 只留 stage 測試」）
+  //
+  // 只擋 prod：stage 要留 exe 給測試。看 /api/latest 的實際輸出（正式環境 win 只能是 Store 網址）
+  // ＋公開頁文字不得再教人下載 exe／繞警告。放 preflight 的理由同 (b4)。
+  // 檢查內容見 installer/scripts/no-public-exe-gate.mjs 檔頭。
+  if (TARGET_NAME === 'prod') {
+    const exeGate = await runNoPublicExeGate(REPO_ROOT);
+    if (!exeGate.ok) {
+      throw new Error(
+        '正式版不給 exe 閘不過（arcrun-rag#475）：\n' +
+        exeGate.sections.filter((s) => !s.ok).map((s) => `     ✗ ${s.name}\n${s.problems.map((p) => `       - ${p}`).join('\n')}`).join('\n'));
+    }
+    lines.push(`正式版不給 exe 閘：${exeGate.sections.length} 項全過（/api/latest 的 win 只給 Store／公開頁無 exe 教學）`);
+  }
 
   // (b4.5) 版本印記閘（Arcrun#106 另一半，2026-08-16）───────────────────────
   //
@@ -2990,9 +3006,15 @@ const STEPS = [
   } else {
     for (const os of ['mac', 'win']) {
       const meta = pinned.daemon && pinned.daemon[os];
-      if (!meta) continue;
+      // inkstone/arcrun-rag#475：正式版 win 對外只導商店（登錄簿 verify.winStoreUrl），釘點 exe 仍要在。
+      const storeUrl = os === 'win' ? T.verify.winStoreUrl : undefined;
+      if (!meta) {
+        if (storeUrl) fails.push('釘點 manifest 沒有 win 安裝檔——舊小幫手自更拿不到');
+        continue;
+      }
       const r = await checkDaemonDownload({
         os,
+        storeUrl,
         file: meta.file,
         declaredSha256: meta.sha256,
         daemonVersion: ctx.daemonVersion,
@@ -3388,7 +3410,9 @@ const STEPS = [
         `     🔴 而「先出貨、之後再補」正是 daemon 斷更四版的走法（#88）。`);
     }
     const alignedBody = assertTwoPartFor(line, changelogBody);
-    todo.push({ line, entry, slug, assets: assetsOf(line), changelogBody: alignedBody });
+    // 🔴 inkstone/arcrun-rag#475：prod 的對外版本頁不再掛 Windows exe（Windows 正式版只走 Microsoft Store）。
+    //   只動 host=github（prod）這一半；stage 的版本頁維持原樣（測試要用 exe）。
+    todo.push({ line, entry, slug, assets: assetsOf(line).filter((a) => !/\.exe$|win-unsigned/i.test(a.name)), changelogBody: alignedBody });
   }
   if (todo.every((t) => t.existing)) {
     return {

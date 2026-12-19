@@ -12,6 +12,10 @@
 > 🔴 **每一版都要有一段。** 出貨線有兩道閘會問這件事（`version` 站與 `release-check` 站），
 > 沒寫就當場中止——理由見 `installer/scripts/installer-line.mjs` 檔頭。
 
+## 1.0.143（2026-12-19）
+
+- 正式版的 Windows 下載一律改連 Microsoft Store，不再給 .exe 安裝檔；測試版維持原樣（inkstone/arcrun-rag#475）。
+
 ## 1.0.142（2026-12-18）
 
 - 按「立即更新」後，知識庫「忙時先收下再排隊」的功能不會再被關掉；之前被關掉的，這次更新會自動接回來（inkstone/arcrun-rag#473）。

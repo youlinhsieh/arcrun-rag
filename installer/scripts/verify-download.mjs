@@ -87,6 +87,8 @@ async function fetchSha(url, fetchImpl) {
  * @param {string} o.pinUrl         由登錄簿樣板 + 本機 bundle HEAD 算出來的釘點 base
  * @param {string} o.downloadEndpoint 使用者按的那個鈕：`{installerBase}/download/{os}`
  * @param {string} o.advertisedUrl  安裝器 /api/latest 對外宣告的 daemon.downloads[os]
+ * @param {string} [o.storeUrl]     有給＝這個平台對外只准導向商店（正式版 win，inkstone/arcrun-rag#475）：
+ *                                  下載鈕必須轉址到它、絕不給檔；釘點上的安裝檔仍逐位元核對（舊小幫手自更靠它）
  * @param {function} [o.fetchImpl]  注入用（測試）
  * @returns {{lines:string[], fails:string[], warns:string[], corroboration:string}}
  */
@@ -94,6 +96,7 @@ export async function checkDaemonDownload({
   os, file, declaredSha256, daemonVersion,
   pinUrl, downloadEndpoint, advertisedUrl,
   distBase,
+  storeUrl,
   fetchImpl = globalThis.fetch,
 }) {
   const lines = [];
@@ -105,6 +108,10 @@ export async function checkDaemonDownload({
   const expectUrl = distBase
     ? `${String(distBase).replace(/\/+$/, '')}/${String(file).replace(/^\/+/, '')}`
     : pinArtifactUrl(pinUrl, file);
+
+  if (storeUrl) {
+    return checkStoreOnly({ os, file, declaredSha256, daemonVersion, downloadEndpoint, advertisedUrl, storeUrl, expectUrl, fetchImpl });
+  }
 
   // ── ① 內容對：使用者真的按下去、真的收到的位元組 ────────────────────────
   const got = await fetchSha(downloadEndpoint, fetchImpl);
@@ -160,6 +167,65 @@ export async function checkDaemonDownload({
     lines.push(`      抓不到的是 ${expectUrl}`);
     lines.push(`      判定不受影響：①下載位元組＝釘點 manifest 宣告值、②下載來源＝本線釘點，兩條都是硬斷言且已各自成立`);
     warns.push(`${os} 釘點佐證無法取得（${why}）——判定改由①②承擔，未放寬任何一條`);
+  }
+
+  return { lines, fails, warns, corroboration };
+}
+
+/**
+ * 正式版只導商店的平台（inkstone/arcrun-rag#475，AHub inkstone/arcrun-collector#4）。
+ * 三條全是硬斷言：對外下載鈕轉址到商店（不跟隨轉址、任何給檔都算錯）、對外宣告的網址就是商店、
+ * 釘點上的安裝檔存在且 sha256＝manifest 宣告值。這裡下載鈕不再回位元組，
+ * 釘點實檔是唯一證據 ⇒ 抓不到不能放行（仍分清楚「無法取證」與「不一致」）。
+ */
+async function checkStoreOnly({ os, file, declaredSha256, daemonVersion, downloadEndpoint, advertisedUrl, storeUrl, expectUrl, fetchImpl }) {
+  const lines = [];
+  const fails = [];
+  const warns = [];
+
+  try {
+    const r = await fetchImpl(downloadEndpoint, { headers: { 'cache-control': 'no-cache' }, redirect: 'manual' });
+    const location = (r.headers && r.headers.get('location')) || '';
+    if ([301, 302, 303, 307, 308].includes(r.status) && location === storeUrl) {
+      lines.push(`/download/${os} → ${r.status} 導向商店 ✓ ${location}`);
+    } else {
+      lines.push(`/download/${os} → HTTP ${r.status}${location ? `｜location ${location}` : ''} ❌`);
+      fails.push(
+        `${os} 下載鈕沒有導向商店（HTTP ${r.status}${location ? `，轉到 ${location}` : ''}；應轉址到 ${storeUrl}）` +
+        (r.status === 200 ? '——正式版不准對外給安裝檔' : ''));
+    }
+  } catch (e) {
+    lines.push(`/download/${os} → 連不上 ❌`);
+    fails.push(`${os} 下載鈕連不上（${String((e && e.message) || e)}）——使用者裝不了`);
+  }
+
+  if (advertisedUrl !== storeUrl) {
+    fails.push(`${os} 安裝器對外宣告的下載網址是 ${advertisedUrl || '(空)'}，應為商店 ${storeUrl}`);
+  } else {
+    lines.push(`   安裝器宣告來源＝商店 ✓`);
+  }
+
+  if (daemonVersion && !String(file).includes(daemonVersion)) {
+    fails.push(`${os} 釘點安裝檔名沒帶 ${daemonVersion}（${file}）`);
+  }
+  const pin = await fetchSha(expectUrl, fetchImpl);
+  let corroboration;
+  if (!declaredSha256) {
+    corroboration = 'unavailable';
+    fails.push(`${os} 釘點 manifest 沒有宣告 sha256，無法核對舊小幫手自更拿到的檔`);
+  } else if (!pin.ok) {
+    corroboration = 'unavailable';
+    const why = pin.error ? `連不上（${pin.error}）` : `HTTP ${pin.status}`;
+    lines.push(`   釘點安裝檔：⚠️ 無法取證（${why}） ${expectUrl}`);
+    fails.push(`${os} 釘點安裝檔抓不到（${why}），無法核對舊小幫手自更拿到的檔 ⇒ 不放行`);
+  } else if (pin.sha256 !== declaredSha256) {
+    corroboration = 'mismatch';
+    lines.push(`   釘點安裝檔 sha ${short(pin.sha256)} ❌`);
+    fails.push(
+      `${os} 釘點安裝檔與 manifest 宣告的 sha256 不符（釘點 ${short(pin.sha256)}／宣告 ${short(declaredSha256)}）`);
+  } else {
+    corroboration = 'ok';
+    lines.push(`   釘點安裝檔 sha ${short(pin.sha256)} ✓ 與 manifest 宣告逐位元相符（舊小幫手自更用） ${expectUrl}`);
   }
 
   return { lines, fails, warns, corroboration };

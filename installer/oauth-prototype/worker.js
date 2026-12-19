@@ -300,8 +300,8 @@ const STALL_MS = 300000; // 5 分鐘
 // 對 @<commit> 則**永久不變、永不供舊**。⇒ 推 bundle 的收尾步驟＝
 //   ① cd bundles repo && git rev-parse HEAD ② 換掉下面這行 ③ 部署本 worker（見 install-flow-map §3.5）
 // **漏做 ②③ ＝ 用戶永遠拿舊版**，比 @main 更明確地壞 ⇒ 好處是「壞法可預測、驗一次就知道」。
-const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@5d2ca195d6b459e16548a6dd63de92fd4c5d7b39';
-const BUNDLE_BUILT = '2026-12-18'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
+const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@8d1ccd923edc8a9a14c7bf383a30bf477aa9166e';
+const BUNDLE_BUILT = '2026-12-19'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
 function bundleBase(env) {
   return (env && env.BUNDLE_BASE ? String(env.BUNDLE_BASE) : DEFAULT_BUNDLE_BASE).replace(/\/+$/, '');
 }
@@ -7274,6 +7274,17 @@ async function writeInstallLog(env, sid, progress) {
  * 這裡只吐公開資訊（版本號／釘點／建置日），無敏感資料，故 `*` 即可。
  */
 /**
+ * 正式版（prod）Windows 一律連 Microsoft Store，不對外給 exe（leo 2026-12-19，inkstone/arcrun-rag#475）。
+ * exe 只留 stage 測試（stage ＝ 有 DIST R2 的那種環境，distOn）。
+ * 官網、Portal 更新卡、support 都讀 /api/latest 的 daemon.downloads.win，只改這一個出口。
+ * 商品 ID 9PD1JJ81FQ5P（arcrun-rag#454）。
+ */
+export const MS_STORE_WIN_URL = 'https://apps.microsoft.com/detail/9pd1jj81fq5p?hl=zh-TW&gl=TW';
+export function publicDaemon(env, daemon) {
+  if (!daemon || distOn(env)) return daemon;
+  return { ...daemon, downloads: { ...(daemon.downloads || {}), win: MS_STORE_WIN_URL } };
+}
+/**
  * handleDownload — 從**我們自己的網域**把安裝檔送出去。
  *
  * 🔴 為什麼要有這條（leo 2026-08-06 封測回報：「Windows 用戶說 exe 檔直接無法下載」）
@@ -7291,6 +7302,9 @@ async function writeInstallLog(env, sid, progress) {
  *   · 失敗時給**人話**，不是裸 500——這條路一旦壞掉，使用者是完全裝不了的
  */
 async function handleDownload(env, os) {
+  if (os === 'win' && !distOn(env)) {
+    return new Response(null, { status: 302, headers: { location: MS_STORE_WIN_URL, 'cache-control': 'no-cache, must-revalidate' } });
+  }
   const daemon = await daemonOf(env);
   const url = daemon && daemon.downloads && daemon.downloads[os];
   // inkstone/arcrun-rag#266：stage 的檔案就在自己的 R2，直接串出去，不繞一圈 fetch 自己的公開網址。
@@ -7726,7 +7740,7 @@ async function handleLatest(request, env) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 
   const release = await releaseOf(env);
-  const daemon = await daemonOf(env);
+  const daemon = publicDaemon(env, await daemonOf(env));
   return new Response(JSON.stringify({
     release,                              // 例 "1.4.2" ← 用戶看到、拿來比對的就是這個
     pin: bundleCommitOf(env),             // 釘點短碼（除錯用，用戶不必看懂）

@@ -17,7 +17,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { checkDaemonDownload, pinArtifactUrl } from './verify-download.mjs';
+import { MS_STORE_WIN_URL } from '../oauth-prototype/worker.js';
 
 // ── 假資料：照 1.4.29 prod 的真實形狀（釘點是 jsDelivr @sha40，下載宿主是 raw.githubusercontent）
 const SHA40 = '9135a3fa8f6398cc9be9d42a7e948678528c21d0';
@@ -153,4 +155,54 @@ test('檔名沒帶版本號 ⇒ 抓到（防「只重打了另一個平台」）
     fetchImpl: fakeFetch({ 'https://install.arcrun.dev/download/win': GOOD, [RAW]: GOOD }),
   });
   assert.ok(r.fails.some((f) => f.includes('下載檔名沒帶 v0.18.26')), r.fails.join('\n'));
+});
+
+// ── inkstone/arcrun-rag#475：正式版 win 只導 Microsoft Store，釘點 exe 仍逐位元核對 ──
+const STORE = MS_STORE_WIN_URL;
+const EP = 'https://install.arcrun.dev/download/win';
+const storeArgs = { ...baseArgs, storeUrl: STORE, advertisedUrl: STORE };
+/** 下載鈕回轉址（或別的），釘點回指定位元組。 */
+const storeFetch = ({ status = 302, location = STORE, pin = GOOD } = {}) => async (url, opts) => {
+  if (String(url) === EP) {
+    assert.equal(opts.redirect, 'manual', '不能跟隨轉址，否則分不出是轉商店還是給檔');
+    return { ok: status === 200, status, headers: { get: (k) => (k === 'location' ? location : '') } };
+  }
+  return fakeFetch({ [RAW]: pin })(url);
+};
+
+test('475 prod：轉址到商店＋釘點 exe sha 相符 ⇒ 全過', async () => {
+  const r = await checkDaemonDownload({ ...storeArgs, fetchImpl: storeFetch() });
+  assert.deepEqual(r.fails, []);
+  assert.equal(r.corroboration, 'ok');
+});
+
+test('475 prod 反向：下載鈕給 exe（200）⇒ 紅', async () => {
+  const r = await checkDaemonDownload({ ...storeArgs, fetchImpl: storeFetch({ status: 200, location: '' }) });
+  assert.ok(r.fails.some((f) => f.includes('不准對外給安裝檔')), r.fails.join('\n'));
+});
+
+test('475 prod 反向：轉址到別的網址（含轉到 exe）⇒ 紅', async () => {
+  for (const location of ['https://apps.microsoft.com/detail/other', RAW]) {
+    const r = await checkDaemonDownload({ ...storeArgs, fetchImpl: storeFetch({ location }) });
+    assert.ok(r.fails.some((f) => f.includes('沒有導向商店')), r.fails.join('\n'));
+  }
+});
+
+test('475 prod 反向：/api/latest 仍宣告 exe 網址 ⇒ 紅', async () => {
+  const r = await checkDaemonDownload({ ...storeArgs, advertisedUrl: RAW, fetchImpl: storeFetch() });
+  assert.ok(r.fails.some((f) => f.includes('對外宣告的下載網址')), r.fails.join('\n'));
+});
+
+test('475 prod 反向：釘點 exe sha 不符／抓不到 ⇒ 紅', async () => {
+  const bad = await checkDaemonDownload({ ...storeArgs, fetchImpl: storeFetch({ pin: BAD }) });
+  assert.equal(bad.corroboration, 'mismatch');
+  assert.ok(bad.fails.some((f) => f.includes('sha256 不符')), bad.fails.join('\n'));
+  const gone = await checkDaemonDownload({ ...storeArgs, fetchImpl: storeFetch({ pin: { status: 404 } }) });
+  assert.ok(gone.fails.some((f) => f.includes('抓不到')), gone.fails.join('\n'));
+});
+
+test('475 登錄簿：只有 prod 宣告 winStoreUrl，且與安裝器導向的同一個', () => {
+  const { targets } = JSON.parse(readFileSync(new URL('../ship.targets.json', import.meta.url), 'utf8'));
+  assert.equal(targets.prod.verify.winStoreUrl, MS_STORE_WIN_URL);
+  assert.equal(targets.stage.verify.winStoreUrl, undefined);
 });

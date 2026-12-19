@@ -53,7 +53,8 @@ type updateFlowDeps struct {
 	check    func() UpdateInfo
 	download func() UpdateInfo
 	apply    func() error
-	notify   func() // 進度變了：重送 Portal 快照、更新選單
+	notify   func()           // 進度變了：重送 Portal 快照、更新選單
+	openURL  func(url string) // 開系統瀏覽器；exe 直裝版按「檢查更新」時帶用戶去 Store 頁（可為 nil）
 }
 
 // runUpdateFlow：查 → 有新版就下載 → 換版重開。回傳最後的進度。
@@ -91,6 +92,9 @@ func runUpdateFlow(d updateFlowDeps) updateProgress {
 	info := d.check()
 	switch {
 	case info.StoreManaged:
+		if goToStoreFromExe() && d.openURL != nil {
+			d.openURL(microsoftStoreURL)
+		}
 		return finish(updateProgress{Phase: updPhaseStore})
 	case info.Err != "":
 		return finish(updateProgress{Phase: updPhaseError, Err: info.Err})

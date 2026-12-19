@@ -40,6 +40,22 @@
 > 缺任何一段、或第一段沒有意圖票號，prod 出貨當場中止；**測試版（stage）不受此限**。
 > 舊版本的段落不用回頭改。
 
+## 1.4.475（2026-12-19）
+
+- **這版完成：用下載的 exe 裝的 Windows 小幫手不再自己換檔，按「檢查更新」會帶你到 Microsoft Store（inkstone/arcrun-collector#4）**
+  以前檢查更新時會自己下載新的 exe 換掉自己。現在改成打開 Microsoft Store 的 Arcrun 頁，更新交給 Store；版本號旁顯示「由商店更新」。Mac 版和測試版照舊。（桌面小幫手 0.18.141）
+
+- **順帶修好**
+  - 正式版的 Windows 下載入口（官網、Portal 更新卡、安裝說明）一律連到 Microsoft Store（inkstone/arcrun-rag#475）
+
+## 1.4.474（2026-12-19）
+
+- 正式版的 Windows 下載入口（官網、Portal 更新卡、安裝說明）一律連到 Microsoft Store，不再給 .exe 安裝檔；測試版維持原樣（inkstone/arcrun-rag#475）。
+
+## 1.4.473（2026-12-19）
+
+- 正式版的 Windows 下載入口（官網、Portal 更新卡、安裝說明）一律連到 Microsoft Store，不再給 .exe 安裝檔；測試版維持原樣（inkstone/arcrun-rag#475）。
+
 ## 1.4.472（2026-12-19）
 
 - **這版完成：知識庫忙的時候，留言、開票、簽核都先收下再排隊，不會丟、不會重複、不會被蓋掉（inkstone/Arcrun#735）**

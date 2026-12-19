@@ -2279,7 +2279,24 @@
    "fingerprint": "af21874a2c5424b03ba44d0f15bd6c91969c3ab087106c4ffd43018c9575d245",
    "built": "2026-12-19",
    "shipped": {
-    "stage": "2026-12-19T01:16:52.421Z"
+    "stage": "2026-12-19T01:16:52.421Z",
+    "prod": "2026-12-19T06:22:35.633Z"
+   }
+  },
+  "1.4.474": {
+   "commit": "208b98d3c67dc51f2a767f701eed14a6997aa025",
+   "fingerprint": "d7bbf5b58631be6649b80d4402c5f8d4784ea6f7c405bb7b524f6535594d7eed",
+   "built": "2026-12-19",
+   "shipped": {
+    "stage": "2026-12-19T09:16:24.085Z"
+   }
+  },
+  "1.4.475": {
+   "commit": "208b98d3c67dc51f2a767f701eed14a6997aa025",
+   "fingerprint": "214e3324e339f45d964cdec63a25fec130dd6de7b24267b0862cbb7472dd8374",
+   "built": "2026-12-19",
+   "shipped": {
+    "stage": "2026-12-19T10:16:23.153Z"
    }
   }
  }

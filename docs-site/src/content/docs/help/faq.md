@@ -48,10 +48,9 @@ description: 封測期最常撞到的狀況與解法。
 正常，我們還沒買 Apple 簽章。
 **按住 Control 點 App → 選「打開」**。詳見[安裝（Mac）](../../start/install-mac/)。
 
-## Windows 被 SmartScreen 擋下
+## Windows 要從哪裡安裝
 
-正常，同樣是簽章問題。
-**「其他資訊」→「仍要執行」**。詳見[安裝（Windows）](../../start/install-windows/)。
+到 Microsoft Store 搜尋 **Arcrun**（發行者 Uncle6）安裝。詳見[安裝（Windows）](../../start/install-windows/)。
 
 ## 我的資料會被你們看到嗎
 

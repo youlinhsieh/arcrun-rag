@@ -527,7 +527,8 @@
         "accountNote": "uncle6；install.arcrun.dev 就是這顆 worker"
       },
       "verify": {
-        "installerBase": "https://install.arcrun.dev"
+        "installerBase": "https://install.arcrun.dev",
+        "winStoreUrl": "https://apps.microsoft.com/detail/9pd1jj81fq5p?hl=zh-TW&gl=TW"
       },
       "_verify_fullChain_removed": [
         "2026-08-12 拿掉 `fullChain`（Leo/arcrun-rag#79）。它唯一的用途是 ship.mjs 的",

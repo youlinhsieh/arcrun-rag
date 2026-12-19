@@ -1228,16 +1228,10 @@ body{margin-top:0 !important}
             <span style="color:rgba(23,24,26,.35);margin:0 .5rem">·</span>
             <a href="__DOCS_BASE__/" style="color:#241804;font-weight:600">完整說明文件</a>
           </p>
-          <!-- 關 8 止血：Chrome 會擋下未簽章的新程式（信譽不足），Windows 用戶常卡在這裡拿不到檔案。
-               Store 上架前這段是唯一解；上架後也還要留（不是每個人都從 Store 裝）。 -->
+          <!-- arcrun-rag#475：正式版 Windows 一律走 Microsoft Store（商店版由微軟簽章），不再教人繞過瀏覽器警告。 -->
           <div class="blocked-help">
-            <strong>Windows 用戶：如果瀏覽器說「無法安全地下載」</strong>
-            <p>這是因為我們的程式還很新、下載次數不夠多，<b>不是因為檔案有問題</b>。Windows 對所有還沒累積知名度的新程式都會這樣。兩步就能繼續：</p>
-            <ol>
-              <li>下載列（或右上角下載圖示）那一列的右邊，點 <b>⋮</b> → 選 <b>保留</b>（英文是 Keep）</li>
-              <li>打開檔案時如果再跳出藍色視窗，點 <b>詳細資訊</b> → <b>仍要執行</b></li>
-            </ol>
-            <p class="soft">我們正在上架 Microsoft Store，之後就能直接從商店安裝、不會再有這個警告。</p>
+            <strong>Windows 用戶：從 Microsoft Store 安裝</strong>
+            <p>在 Microsoft Store 搜尋 <b>Arcrun</b>（發行者 Uncle6），按「安裝」；完成後按「開啟」。</p>
           </div>
         </div>
       </div>
@@ -1602,12 +1596,8 @@ const SUPPORT_HTML = `<!doctype html>
   <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a><br>
   <span style="font-size:13.5px;color:rgba(34,28,20,.6)">封測期間如果來信沒收到回覆，請直接用你原本聯絡我們的管道（當初拿到封測邀請的那條線）。</span></div>
 
-  <h2>下載時被瀏覽器擋住？</h2>
-  <p>如果 Chrome 或 Edge 說「無法安全地下載」，這是因為我們的程式還很新、下載次數不夠多，<b>不是因為檔案有問題</b>。</p>
-  <ul>
-    <li>下載列那一行的右邊，點 <b>⋮</b> → 選 <b>保留</b>（英文是 Keep）</li>
-    <li>打開檔案時如果再跳出藍色視窗，點 <b>詳細資訊</b> → <b>仍要執行</b></li>
-  </ul>
+  <h2>Windows 要從哪裡安裝？</h2>
+  <p>在 Microsoft Store 搜尋 <b>Arcrun</b>（發行者 Uncle6），按「安裝」；完成後按「開啟」。</p>
 
   <h2>需要準備什麼</h2>
   <ul>

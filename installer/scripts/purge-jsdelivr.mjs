@@ -15,7 +15,6 @@ const GH = 'youlinhsieh/arcrun-rag-bundles';
 const PURGE_PATHS = [
   'manifest.json',
   'daemon/ArcrunRAG-mac-unsigned.zip',
-  'daemon/ArcrunRAG-win-unsigned.zip',
 ];
 
 export async function purgeJsdelivrMain({ expectRelease, expectDaemon, tries = 4, log = console.log } = {}) {

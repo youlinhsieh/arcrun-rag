@@ -144,7 +144,7 @@ bootstrap 建第一個 admin（只能跑一次，已有 admin 會回 409）→ `
 裝桌面同步器：
 
 - Mac：<https://install.arcrun.dev/download/mac>
-- Windows：<https://install.arcrun.dev/download/win>
+- Windows：<https://install.arcrun.dev/download/win>（正式版會導向 Microsoft Store，不給 exe；exe 只在 stage 測試）
 - 或自己從原始碼編：`collector/cmd/arcrun-app/build-{dmg,mac,msix,win}.sh`
 
 第一次開啟輸入**你的實例網址＋Portal 帳密**、指定要監看的資料夾即可上工
