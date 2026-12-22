@@ -10,6 +10,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"path/filepath"
 )
 
 const helperProtoV = 1
@@ -108,13 +109,26 @@ type helperSkipped struct {
 }
 
 // helperUpdate＝小幫手有新版、重新啟動就套用。
-// Phase／Latest／Err：使用者按「檢查更新」之後的進度（#424 第 10 則）；
+// Latest：最新版本號，知道就一直帶（arcrun-collector#4）。
+// Phase／Err：使用者按「檢查更新」之後的進度（#424 第 10 則）；
 // phase＝checking|downloading|latest|applying|error|store，沒在跑就不帶。
 type helperUpdate struct {
 	Ready  bool   `json:"ready"`
 	Phase  string `json:"phase,omitempty"`
 	Latest string `json:"latest,omitempty"`
 	Err    string `json:"err,omitempty"`
+}
+
+// helperOldCopy＝舊的下載版 exe 還在（只有商店版會回）；Portal 跳可按 × 的提示泡泡（arcrun-collector#4）。
+type helperOldCopy struct {
+	Path string `json:"path"`
+}
+
+// helperRecent＝最近送上的一份檔（#428）。
+type helperRecent struct {
+	Name    string `json:"name"`
+	At      int64  `json:"at"`
+	TookSec int    `json:"took_sec,omitempty"`
 }
 
 type helperMeter struct {
@@ -136,6 +150,7 @@ type helperAccount struct {
 	// #418 第 13 則：舊畫面的其餘指標。
 	Files    *helperFiles   `json:"files,omitempty"`
 	SentHour *int           `json:"sent_hour,omitempty"` // 近一小時送上幾份
+	Recent   []helperRecent `json:"recent,omitempty"`    // #428：最近送上的檔（新的在前），面板「最近」欄不用展開資料夾樹也看得到
 	Problem  *helperProblem `json:"problem,omitempty"`
 	Cloud    *helperCloud   `json:"cloud,omitempty"`
 	Retry    *helperRetry   `json:"retry,omitempty"`
@@ -161,6 +176,7 @@ type helperInfo struct {
 	Skipped       *helperSkipped `json:"skipped,omitempty"`
 	Update        *helperUpdate  `json:"update,omitempty"`
 	Notify        *helperNotify  `json:"notify,omitempty"` // #436
+	OldCopy       *helperOldCopy `json:"old_copy,omitempty"`
 }
 
 // helperUpdateReady 讓測試換掉「有沒有新版備妥」的來源。
@@ -184,7 +200,7 @@ type helperStatusMsg struct {
 var helperCaps = []string{"pick-folder", "open-folder", "retry", "connect-account", "local-app",
 	"open-logs", "open-errors", "report-stall", "remove-folder", "restart-update", "folder-tree",
 	"include-node", "exclude-node", "report-file", "check-update", "account-login",
-	"refresh-usage", "remove-account", "connect-login", "pause", "resume", "export-diagnostics", "report-errors", "open-url"} // #430（export-diagnostics＝求救頁既有「匯出診斷檔」標題，#430 第 18 則）
+	"refresh-usage", "remove-account", "connect-login", "pause", "resume", "export-diagnostics", "report-errors", "open-url", "dismiss-old-copy", "action-done"} // #430（action-done＝要按原生框的動作做完一定回 helper-result；export-diagnostics＝求救頁既有「匯出診斷檔」標題，#430 第 18 則）
 
 // folderID 由資料夾路徑得到穩定 id（id 只在本機對回路徑）。
 func folderID(path string) string {
@@ -223,11 +239,23 @@ func buildHelperStatus(st UIState) helperStatusMsg {
 	if helperUpdateReady() {
 		msg.Helper.Update = &helperUpdate{Ready: true}
 	}
+	if l := knownLatest(); l != "" {
+		if msg.Helper.Update == nil {
+			msg.Helper.Update = &helperUpdate{}
+		}
+		msg.Helper.Update.Latest = l
+	}
 	if p := currentUpdateProgress(); p.Phase != "" {
 		if msg.Helper.Update == nil {
 			msg.Helper.Update = &helperUpdate{}
 		}
-		msg.Helper.Update.Phase, msg.Helper.Update.Latest, msg.Helper.Update.Err = p.Phase, p.Latest, p.Err
+		msg.Helper.Update.Phase, msg.Helper.Update.Err = p.Phase, p.Err
+		if p.Latest != "" {
+			msg.Helper.Update.Latest = p.Latest
+		}
+	}
+	if path, _ := currentOldCopy(); path != "" {
+		msg.Helper.OldCopy = &helperOldCopy{Path: path}
 	}
 	for _, a := range st.Accounts {
 		ha := helperAccount{
@@ -295,6 +323,9 @@ func addLegacyMetrics(ha *helperAccount, a UIAccount, st UIState, nAcc int) {
 		}
 	}
 	ha.SentHour = a.SentHour
+	for _, r := range a.Recent {
+		ha.Recent = append(ha.Recent, helperRecent{Name: filepath.Base(r.Path), At: r.At, TookSec: r.TookSec})
+	}
 	if a.State != "" {
 		ha.Problem = &helperProblem{State: a.State, Why: a.Why, N: a.N, Reported: a.Reported}
 	}

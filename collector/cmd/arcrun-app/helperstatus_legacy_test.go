@@ -13,6 +13,7 @@ func TestHelperStatusCarriesLegacyMetrics(t *testing.T) {
 	old := helperUpdateReady
 	helperUpdateReady = func() bool { return true }
 	defer func() { helperUpdateReady = old }()
+	stubStoreVersion(t, "0") // 清掉別的測試留下的最新版號
 
 	sent := 7
 	st := UIState{

@@ -54,7 +54,7 @@ type updateFlowDeps struct {
 	download func() UpdateInfo
 	apply    func() error
 	notify   func()           // 進度變了：重送 Portal 快照、更新選單
-	openURL  func(url string) // 開系統瀏覽器；exe 直裝版按「檢查更新」時帶用戶去 Store 頁（可為 nil）
+	openURL  func(url string) // 開系統瀏覽器；Windows 按「更新」時帶用戶去 Store 頁（可為 nil）
 }
 
 // runUpdateFlow：查 → 有新版就下載 → 換版重開。回傳最後的進度。
@@ -92,7 +92,8 @@ func runUpdateFlow(d updateFlowDeps) updateProgress {
 	info := d.check()
 	switch {
 	case info.StoreManaged:
-		if goToStoreFromExe() && d.openURL != nil {
+		// inkstone/arcrun-collector#4：Windows 按更新一律帶去 Store（msix 版也是，不再只寫一句話）。
+		if d.openURL != nil {
 			d.openURL(microsoftStoreURL)
 		}
 		return finish(updateProgress{Phase: updPhaseStore})
@@ -128,7 +129,7 @@ func updateResultText(p updateProgress) string {
 	case updPhaseError:
 		return "更新失敗：" + p.Err
 	case updPhaseStore:
-		return "這份是 Microsoft Store 版，更新由 Store 自動處理"
+		return "已開啟 Microsoft Store"
 	case updPhaseApplying:
 		return "新版 " + p.Latest + " 已備妥，正在重新啟動"
 	}

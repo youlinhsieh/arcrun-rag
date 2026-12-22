@@ -15,8 +15,8 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-func (a *App) openLogs() error                                        { return a.OpenLogFolder() }
-func (a *App) applyUpdate() error                                     { return a.ApplyUpdate() }
+func (a *App) openLogs() error                                       { return a.OpenLogFolder() }
+func (a *App) applyUpdate() error                                    { return a.ApplyUpdate() }
 func (a *App) folderTree(path string) (*collector.FolderTree, error) { return a.GetFolderTree(path) }
 
 // #418 第 19 則：資料夾樹的「收進來／取消」與出錯檔「回報」——背後就是舊畫面那三支。
@@ -29,8 +29,10 @@ func (a *App) setNodeInclude(root, rel string, include bool) error {
 func (a *App) forcedIncludes(root string) []string {
 	return collector.LoadForceIncludeStore(forceIncludeStorePath()).For(root)
 }
-func (a *App) reportFile(accIdx int, root, rel string) error { return a.ReportFileProblem(accIdx, root, rel) }
-func (a *App) reportedFiles(accIdx int) []string            { return a.ReportedFiles(accIdx) }
+func (a *App) reportFile(accIdx int, root, rel string) error {
+	return a.ReportFileProblem(accIdx, root, rel)
+}
+func (a *App) reportedFiles(accIdx int) []string { return a.ReportedFiles(accIdx) }
 
 // reveal 在 Finder／檔案總管裡選取這個檔（舊畫面「!N 帶到出錯的位置」）。
 func (a *App) reveal(path string) error {
@@ -77,36 +79,39 @@ func (a *App) askYesNo(title, msg, yes, no string) (bool, error) {
 }
 
 // yesNoLegend／dialogSaidYes 拆出來給測試（Windows 只回 Yes／No）。
-func yesNoLegend(yes, no string) string { return "是＝" + yes + "　否＝" + no }
-func dialogSaidYes(ans, yes string) bool  { return ans == yes || ans == "Yes" }
+func yesNoLegend(yes, no string) string  { return "是＝" + yes + "　否＝" + no }
+func dialogSaidYes(ans, yes string) bool { return ans == yes || ans == "Yes" }
 
 // confirmRemoveFolder：Portal 的「移除」按鈕只是請求；真正的同意在小幫手自己的原生對話框。
 // 依序問（每題都是「是／否」，預設停在否——刪雲端資料不可逆，預設值往什麼都不動倒）：
 //  1. 移除這個資料夾？
 //  2. 雲端也一起收回？（purge 非 nil＝Portal 已經問過，不再問）
 //  3. 本機有 Arcrun 產生的殘檔才問：一起清掉？先列出要刪幾個、多大、前幾個是什麼（舊畫面「移除前的預覽」）
-func (a *App) confirmRemoveFolder(accIdx int, path string, purge *bool) error {
+func (a *App) confirmRemoveFolder(accIdx int, path string, purge *bool) (bool, error) { // bool＝真的移除了（按取消＝false）
 	if a.ctx == nil {
-		return fmt.Errorf("視窗還沒準備好")
+		return false, fmt.Errorf("視窗還沒準備好")
 	}
 	a.ShowWindow()
 	ok, err := a.askYesNo("移除資料夾", path+"\n\n這台電腦不再同步這個資料夾。", "移除", rmBtnCancel)
 	if err != nil || !ok {
-		return err
+		return false, err
 	}
 	takedown := false
 	if purge != nil {
 		takedown = *purge
 	} else if takedown, err = a.askYesNo("移除資料夾", "雲端知識庫裡這個資料夾的內容也一起收回？", rmBtnTakedown, rmBtnUnwatch); err != nil {
-		return err
+		return false, err
 	}
 	cleanup := false
 	if plan, perr := a.PlanFolderCleanup(accIdx, path); perr == nil && plan != nil && len(plan.Remove) > 0 {
 		if cleanup, err = a.askYesNo("清掉本機殘檔", cleanupPlanText(plan), "一起清掉", "留著"); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return a.RemoveFolder(accIdx, path, takedown, cleanup)
+	if err := a.RemoveFolder(accIdx, path, takedown, cleanup); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // cleanupPlanText：移除前的預覽，白話列出會刪什麼、留什麼（最多列 8 筆，其餘講數字）。
@@ -139,20 +144,23 @@ func humanBytes(n int64) string {
 
 // confirmStall：Portal 停工卡的「同意通報」只是請求。先給看會寄出什麼（舊畫面「看內容」），
 // 再問通報或不通報（舊畫面「不通報」：同一原因 7 天內不再問）。ReportStall 規定要先看過預覽才寄得出去（#330）。
-func (a *App) confirmStall(fingerprint string) error {
+func (a *App) confirmStall(fingerprint string) (bool, error) { // bool＝真的寄出了（選不通報＝false）
 	shown, err := a.StallPreview(fingerprint)
 	if err != nil {
-		return err
+		return false, err
 	}
 	a.ShowWindow()
 	ok, err := a.askYesNo("通報這個問題", "會寄出下面這些內容：\n\n"+shown, "通報", "不通報")
 	if err != nil {
-		return err
+		return false, err
 	}
 	if ok {
-		return a.ReportStall(fingerprint)
+		if err := a.ReportStall(fingerprint); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
-	return a.DeclineStall(fingerprint)
+	return false, a.DeclineStall(fingerprint)
 }
 
 // confirmErrors：Portal 問題卡的「同意通報」（動作 report-errors，#446）。
@@ -161,17 +169,17 @@ func (a *App) confirmStall(fingerprint string) error {
 //   - 有小幫手修不了的停工組：列出全部組別，同意＝每一組走既有的 StallPreview→ReportStall（同一個事件鍵，不開重複的票）
 //   - 沒有停工組：列這個知識庫的出錯摘要，同意＝既有的 ReportProblem
 //   - 已經回報過：不再問、不再寄
-func (a *App) confirmErrors(accIdx int) error {
+func (a *App) confirmErrors(accIdx int) (bool, error) { // bool＝真的寄出了
 	cfg, err := loadCfg()
 	if err != nil || accIdx < 0 || accIdx >= len(cfg.Accounts) {
-		return fmt.Errorf("讀不到設定")
+		return false, fmt.Errorf("讀不到設定")
 	}
 	host := shortHost(cfg.Accounts[accIdx].CypherURL)
 	if scopeReported(loadStallReports(), helpStore(), host, "", time.Now()) {
-		return nil
+		return false, nil
 	}
 	if a.ctx == nil {
-		return fmt.Errorf("視窗還沒準備好")
+		return false, fmt.Errorf("視窗還沒準備好")
 	}
 	groups := askedStallsForHost(cfg, host)
 	var shown string
@@ -181,7 +189,7 @@ func (a *App) confirmErrors(accIdx int) error {
 		var parts []string
 		for _, g := range groups {
 			if _, err := a.StallPreview(g.Fingerprint); err != nil { // 登記「看過了」，ReportStall 才寄得出去
-				return err
+				return false, err
 			}
 			parts = append(parts, stallReportText(g))
 		}
@@ -190,13 +198,16 @@ func (a *App) confirmErrors(accIdx int) error {
 	a.ShowWindow()
 	ok, err := a.askYesNo("通報這個問題", "會寄出下面這些內容：\n\n"+shown, "通報", "不通報")
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(groups) == 0 {
 		if !ok {
-			return nil
+			return false, nil
 		}
-		return a.ReportProblem(accIdx, "")
+		if err := a.ReportProblem(accIdx, ""); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	var first error
 	for _, g := range groups {
@@ -208,14 +219,15 @@ func (a *App) confirmErrors(accIdx int) error {
 			first = err
 		}
 	}
-	return first
+	return ok && first == nil, first
 }
 
 // ── #430：舊原生面板有、改成 Portal 後少掉的動作（背後都是舊畫面呼叫的同一支方法）──
 
-func (a *App) refreshUsage(accIdx int)             { a.RefreshUsage(accIdx) }
+func (a *App) refreshUsage(accIdx int)            { a.RefreshUsage(accIdx) }
 func (a *App) exportDiagnostics() (string, error) { return a.ExportDiagnostics() }
-func (a *App) openURL(u string)                    { a.OpenURL(u) } // #463
+func (a *App) openURL(u string)                   { a.OpenURL(u) } // #463
+func (a *App) dismiss(key string) error           { return a.Dismiss(key) }
 
 func (a *App) connectLogin(url, email, password string) error {
 	return a.Connect(url, email, password)

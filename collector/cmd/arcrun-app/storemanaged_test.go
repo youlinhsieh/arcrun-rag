@@ -21,6 +21,23 @@ func asPackage(t *testing.T, on bool) {
 	t.Setenv("USERPROFILE", t.TempDir())
 }
 
+// stubStoreVersion 讓 Store 目錄查詢不出網路。
+func stubStoreVersion(t *testing.T, v string) {
+	t.Helper()
+	old := fetchStoreVersion
+	fetchStoreVersion = func() (string, error) { return v, nil }
+	latestMu.Lock()
+	prev := latestVer
+	latestVer = ""
+	latestMu.Unlock()
+	t.Cleanup(func() {
+		fetchStoreVersion = old
+		latestMu.Lock()
+		latestVer = prev
+		latestMu.Unlock()
+	})
+}
+
 // countingTransport 取代 http.DefaultTransport：不出網路，只數有幾個請求、並回一份假 manifest。
 type countingTransport struct{ hits *int32 }
 
@@ -48,12 +65,14 @@ func TestStoreManaged_CheckUpdateDoesNotAskTheNetworkAndShowsNoNewVersion(t *tes
 	asPackage(t, true)
 	var hits int32
 	manifestServer(t, &hits)
+	stubStoreVersion(t, "0.18.1")
 
 	info := (&App{}).CheckUpdate()
 	if !info.StoreManaged {
 		t.Fatalf("msix 身分下 StoreManaged 應為 true：%+v", info)
 	}
-	if info.Available || info.Staged || info.Latest != "" {
+	// #4：最新版＝Store 上的版本（不是 manifest 的 9.9.9），要讀得到數字。
+	if info.Available || info.Staged || info.Latest != "0.18.1" {
 		t.Fatalf("msix 身分下不該顯示有新版：%+v", info)
 	}
 	if got := atomic.LoadInt32(&hits); got != 0 {
@@ -165,6 +184,7 @@ func TestStoreManaged_TrayNeverOffersUpdate(t *testing.T) {
 
 // inkstone/arcrun-collector#3：正式版 exe 直裝版不再自己換檔，改引導去 Store（沿用「由商店更新」）。
 func asExeOnProd(t *testing.T, on bool) {
+	stubStoreVersion(t, "0.18.126")
 	old := goToStoreFromExe
 	goToStoreFromExe = func() bool { return on }
 	t.Cleanup(func() { goToStoreFromExe = old })
@@ -178,8 +198,8 @@ func TestStoreBridge_ExeOnProdIsStoreManagedAndNeverDownloads(t *testing.T) {
 	if !updatesManagedByStore() {
 		t.Fatal("正式版 exe 應視同 Store 管理")
 	}
-	if info := (&App{}).CheckUpdate(); !info.StoreManaged || info.Available || atomic.LoadInt32(&hits) != 0 {
-		t.Fatalf("不該查 manifest、不該顯示有新版：%+v hits=%d", info, hits)
+	if info := (&App{}).CheckUpdate(); !info.StoreManaged || info.Latest != "0.18.126" || atomic.LoadInt32(&hits) != 0 {
+		t.Fatalf("不該查 manifest、最新版要取 Store 的：%+v hits=%d", info, hits)
 	}
 	if _, err := downloadUpdate(&daemonRelease{Version: "9.9.9"}); err != errStoreManaged {
 		t.Fatalf("downloadUpdate 應拒絕，實際 %v", err)
@@ -206,17 +226,18 @@ func TestStoreBridge_CheckUpdateOpensStorePageOnceAndShowsStorePhase(t *testing.
 	}
 }
 
-func TestStoreBridge_MsixDoesNotOpenBrowser(t *testing.T) {
+// inkstone/arcrun-collector#4（leo 12-19）：Windows 按更新一律帶去 Store，msix 版也是。
+func TestStoreBridge_MsixOpensStorePage(t *testing.T) {
 	asPackage(t, true)
 	asExeOnProd(t, false)
 	setUpdateProgress(updateProgress{})
-	called := false
+	var opened []string
 	runUpdateFlow(updateFlowDeps{
 		check:   func() UpdateInfo { return UpdateInfo{StoreManaged: true} },
 		notify:  func() {},
-		openURL: func(string) { called = true },
+		openURL: func(u string) { opened = append(opened, u) },
 	})
-	if called {
-		t.Fatal("msix 版不該開瀏覽器")
+	if len(opened) != 1 || opened[0] != microsoftStoreURL {
+		t.Fatalf("msix 版按更新應開 Store 頁一次：%v", opened)
 	}
 }

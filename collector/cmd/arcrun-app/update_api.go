@@ -24,8 +24,8 @@ type UpdateInfo struct {
 	Notes     string `json:"notes,omitempty"`
 	Staged    bool   `json:"staged"`        // 已下載備妥、等重啟套用
 	Err       string `json:"err,omitempty"` // 誠實回報，不假裝成功
-	// StoreManaged：這份是 Microsoft Store（msix）版，更新只由 Store 發（#352）。
-	// 此時不查最新版、Available 恆為 false、也沒有下載／套用。
+	// StoreManaged：這份的更新由 Microsoft Store 發（msix 版，或正式版下載版 exe）。
+	// Latest＝Store 上提供的版本；沒有下載／套用。
 	StoreManaged bool `json:"storeManaged,omitempty"`
 }
 
@@ -33,6 +33,11 @@ func (a *App) CheckUpdate() UpdateInfo {
 	info := UpdateInfo{Current: version}
 	if updatesManagedByStore() {
 		info.StoreManaged = true
+		if v, err := fetchStoreVersion(); err == nil {
+			setKnownLatest(v)
+		}
+		info.Latest = knownLatest()
+		info.Available = info.Latest != "" && newerThanCurrent(info.Latest)
 		return info
 	}
 	rel, err := fetchLatestRelease()
@@ -40,6 +45,7 @@ func (a *App) CheckUpdate() UpdateInfo {
 		info.Err = "暫時連不上更新伺服器：" + err.Error()
 		return info
 	}
+	setKnownLatest(rel.Version)
 	info.Latest = rel.Version
 	info.Notes = rel.Notes
 	info.Available = newerThanCurrent(rel.Version)

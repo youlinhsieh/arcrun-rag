@@ -49,23 +49,24 @@ type bridgeHost interface {
 	send(msg any)                 // 小幫手→Portal
 	// v1.1（#418 第 17 則）
 	openLogs() error
-	reveal(path string) error                                    // 在 Finder／檔案總管裡選取這個檔
-	confirmRemoveFolder(accIdx int, path string, purge *bool) error // 原生確認框後才移除
+	reveal(path string) error                                               // 在 Finder／檔案總管裡選取這個檔
+	confirmRemoveFolder(accIdx int, path string, purge *bool) (bool, error) // 原生確認框後才移除；bool＝真的移除了
 	applyUpdate() error
-	checkUpdate() // #424：查→下載→換版（結果走下一份快照的 helper.update.phase）
+	dismiss(key string) error // arcrun-collector#4：舊 exe 泡泡的 ×
+	checkUpdate()             // #424：查→下載→換版（結果走下一份快照的 helper.update.phase）
 	folderTree(path string) (*collector.FolderTree, error)
 	// #418 第 19 則（Arcrun#619 第 23 則）：資料夾樹的「收進來／取消」與出錯檔「回報」
 	setNodeInclude(root, rel string, include bool) error // 寫逃生口清單並立刻觸發一次同步
-	forcedIncludes(root string) []string                  // 這個監看根目前手動收進來的層
-	reportFile(accIdx int, root, rel string) error        // 使用者按「回報」＝同意寄出
-	reportedFiles(accIdx int) []string                    // 這個帳號已回報過的出錯檔（root|rel）
+	forcedIncludes(root string) []string                 // 這個監看根目前手動收進來的層
+	reportFile(accIdx int, root, rel string) error       // 使用者按「回報」＝同意寄出
+	reportedFiles(accIdx int) []string                   // 這個帳號已回報過的出錯檔（root|rel）
 	// #430：舊原生面板有、改成 Portal 後少掉的動作。只接到既有入口後面，Portal 不多長按鈕
 	// （規格：InkStoneCo system-dev/design/20261210-小幫手功能清單與落點/spec.md）。
-	confirmErrors(accIdx int) error                   // #446：問題卡「同意通報」＝全部出錯收在一個框給看、同意就一次寄
-	confirmStall(fingerprint string) error            // 「同意通報」後：原生框先給看內容，再選通報／不通報
-	refreshUsage(accIdx int)                          // 重新問雲端用量（accIdx<0＝全部）
-	confirmRemoveAccount(accIdx int) (bool, error)    // 原生確認框後停掉這個帳號的同步；false＝取消
-	connectLogin(url, email, password string) error   // Portal 已驗過的帳密交給小幫手背景連線
+	confirmErrors(accIdx int) (bool, error)         // bool＝真的寄出了； #446：問題卡「同意通報」＝全部出錯收在一個框給看、同意就一次寄
+	confirmStall(fingerprint string) (bool, error)  // bool＝真的寄出了； 「同意通報」後：原生框先給看內容，再選通報／不通報
+	refreshUsage(accIdx int)                        // 重新問雲端用量（accIdx<0＝全部）
+	confirmRemoveAccount(accIdx int) (bool, error)  // 原生確認框後停掉這個帳號的同步；false＝取消
+	connectLogin(url, email, password string) error // Portal 已驗過的帳密交給小幫手背景連線
 	// #435：設計稿上傳面板的「暫停／繼續」
 	pauseSync() error
 	resumeSync() error
@@ -102,6 +103,19 @@ type helperResultMsg struct {
 
 func sendResult(h bridgeHost, action string, ok bool, msg string) {
 	h.send(helperResultMsg{Type: "arcrun:helper-result", V: helperProtoV, Action: action, OK: ok, Msg: msg})
+}
+
+// doneResult：要按原生框的動作（移除資料夾、通報）跑完一定回一次結果（#430，leo 12-22：按下去以後一直轉、不知道成功沒）。
+// 失敗講原因；做了講一句；按取消／選不做回空字串（Portal 收掉「處理中」、不跳字）。
+func doneResult(h bridgeHost, action string, done bool, err error, okMsg, failMsg string) {
+	switch {
+	case err != nil:
+		sendResult(h, action, false, errLine(err, failMsg))
+	case done:
+		sendResult(h, action, true, okMsg)
+	default:
+		sendResult(h, action, true, "")
+	}
 }
 
 // errLine：錯誤原因給畫面一行（最多 60 字）。
@@ -213,6 +227,11 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 		if helperUpdateReady() {
 			_ = h.applyUpdate()
 		}
+	case "dismiss-old-copy":
+		// 關閉鍵在本機算，不收網頁送來的。
+		if _, key := currentOldCopy(); key != "" {
+			_ = h.dismiss(key)
+		}
 	case "check-update":
 		go h.checkUpdate()
 	case "open-errors":
@@ -269,8 +288,9 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 		if p := watchedPath(cfg, idx, m.FolderID); p != "" {
 			purge := m.PurgeCloud
 			go func() {
-				_ = h.confirmRemoveFolder(idx, p, purge)
+				done, err := h.confirmRemoveFolder(idx, p, purge)
 				h.send(buildHelperStatus(h.status()))
+				doneResult(h, m.Action, done, err, "已移除", "沒移除")
 			}()
 		}
 	case "report-stall":
@@ -279,6 +299,7 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 			return
 		}
 		go func() {
+			done, first := false, error(nil)
 			for _, s := range h.status().Stalls {
 				if s.Account != name || (s.State != "" && s.State != stallAsk) {
 					continue
@@ -286,17 +307,23 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 				if m.Stall != "" && s.Label != m.Stall {
 					continue
 				}
-				_ = h.confirmStall(s.Fingerprint) // #430：先給看內容，再選通報／不通報（直接 ReportStall 會因沒看過預覽被拒）
+				d, err := h.confirmStall(s.Fingerprint) // #430：先給看內容，再選通報／不通報（直接 ReportStall 會因沒看過預覽被拒）
+				done = done || d
+				if err != nil && first == nil {
+					first = err
+				}
 			}
 			h.send(buildHelperStatus(h.status()))
+			doneResult(h, m.Action, done, first, "已通報", "沒通報出去")
 		}()
 	case "report-errors":
 		if idx < 0 {
 			return
 		}
 		go func() {
-			_ = h.confirmErrors(idx)
+			done, err := h.confirmErrors(idx)
 			h.send(buildHelperStatus(h.status()))
+			doneResult(h, m.Action, done, err, "已通報", "沒通報出去")
 		}()
 	case "pause", "resume":
 		act := m.Action
@@ -563,8 +590,9 @@ func newBridgeSecret() string {
 }
 
 // Post 接兩種訊息（JSON 字串）：
-//   ① Portal 經 window.__arcrunHelper.post 送來的 {s:暗號, m:訊息}——暗號不對丟掉。
-//   ② 本機連線畫面的 loader:* 訊息（沒有暗號；只有視窗停在本機畫面時才處理，見 shell.go）。
+//
+//	① Portal 經 window.__arcrunHelper.post 送來的 {s:暗號, m:訊息}——暗號不對丟掉。
+//	② 本機連線畫面的 loader:* 訊息（沒有暗號；只有視窗停在本機畫面時才處理，見 shell.go）。
 func (b *HelperBridge) Post(raw string) {
 	if b == nil || b.app == nil {
 		return

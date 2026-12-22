@@ -1,8 +1,8 @@
-出貨報告　release 1.4.475／小幫手 0.18.141／安裝器 1.0.143　共 29 站（上次（1.4.474／小幫手 0.18.140／安裝器 1.0.143）29 站　無增減）
-來源（stage）＝Arcrun@09237ad35360　｜　來源（prod）＝（未出）
-機器（stage）＝9f06f3113188　｜　機器（prod）＝（未出）
+出貨報告　release 1.4.477／小幫手 0.18.142／安裝器 1.0.143　共 29 站（上次（1.4.476／小幫手 0.18.142／安裝器 1.0.143）29 站　無增減）
+來源（stage）＝Arcrun@9deee1ba9f01　｜　來源（prod）＝（未出）
+機器（stage）＝b603c18c637e　｜　機器（prod）＝（未出）
 
-🧾 stage 佇列：上一顆（線上當時）＝09237ad35360；這版多帶 1 筆，票：#475 inkstone/Arcrun#743
+🧾 stage 佇列：上一顆（線上當時）＝9deee1ba9f01；這版多帶 1 筆，票：inkstone/Arcrun#716
 
 | 件次 | 項目 | stage | prod |
 | --- | --- | --- | --- |
@@ -39,13 +39,13 @@
 真的做事的站：stage 20／29 站（與上次相同）　｜　prod （未出）
 
 ⬜ 跳過的站（9 筆）——**這一欄要自己看過**：「登錄簿宣告本目標沒這東西」與「已經是這一版、沒事可做」是正常，其他都要當成漏做：
-   · stage｜daemon-sync：bundle 已委任 0.18.141；內容是否真的到位由下一站 daemon-check 逐檔查證
-   · stage｜notes：已是最新：直接下載的 Windows 版不再自己換檔，按「檢查更新」會帶你到 Microsoft Store
+   · stage｜daemon-sync：bundle 已委任 0.18.142；內容是否真的到位由下一站 daemon-check 逐檔查證
+   · stage｜notes：已是最新：小幫手的「版本與更新」兩個平台都有按得動的「更新」鈕，最新版本看得到數字
    · stage｜visa-gate：stage 沒宣告 visaGate（不是 prod）：測試版不查簽證
    · stage｜readme：README 已是最新（零件清單與版本都沒變）
    · stage｜commit：工作區乾淨——這一版的產物已經在版控裡了
-   · stage｜pin：釘子沒動（built 2026-12-19）；安裝器原始碼指紋 03185c491a31（烙在 version.mjs，不寫這裡）
-   · stage｜deploy：線上已是 1.4.475／pin 8968eef／安裝器原始碼 03185c491a31 未變，且釘子沒動 ⇒ 不重複部署
+   · stage｜pin：釘子沒動（built 2026-12-21）；安裝器原始碼指紋 03185c491a31（烙在 version.mjs，不寫這裡）
+   · stage｜deploy：線上已是 1.4.477／pin ff579e1／安裝器原始碼 03185c491a31 未變，且釘子沒動 ⇒ 不重複部署
    · stage｜release-record：⏭ 內部版本物件｜安裝器 1.0.143 已存在：https://arcrun-cypher-executor.leo21c.workers.dev/inkstone/arcrun-rag/releases/tag/installer-1.0.143
    · stage｜prod-record：不是 prod 目標：不寫 prod 現況
 

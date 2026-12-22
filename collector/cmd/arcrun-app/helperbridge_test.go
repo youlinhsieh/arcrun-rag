@@ -24,20 +24,21 @@ type fakeHost struct {
 	state    UIState
 	done     chan struct{}
 	// v1.1
-	logs     int
-	revealed []string
-	reported []string
+	logs        int
+	revealed    []string
+	reported    []string
 	errorsAsked []int
-	removed  []string
-	purges   []*bool
-	applied  int
-	checks   int
-	trees    map[string]*collector.FolderTree
+	removed     []string
+	purges      []*bool
+	applied     int
+	checks      int
+	dismissed   []string
+	trees       map[string]*collector.FolderTree
 	// #418 第 19 則
-	includes  []string // "+root|rel" / "-root|rel"
-	forced    map[string][]string
-	repFiles  []string // root|rel（已回報）
-	reportErr error
+	includes   []string // "+root|rel" / "-root|rel"
+	forced     map[string][]string
+	repFiles   []string // root|rel（已回報）
+	reportErr  error
 	openedURLs []string // #463
 	// #430
 	usageAsked  []int
@@ -95,17 +96,17 @@ func (f *fakeHost) reveal(p string) error {
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeHost) confirmErrors(i int) error {
+func (f *fakeHost) confirmErrors(i int) (bool, error) {
 	f.mu.Lock()
 	f.errorsAsked = append(f.errorsAsked, i)
 	f.mu.Unlock()
-	return nil
+	return true, nil
 }
-func (f *fakeHost) confirmStall(fp string) error {
+func (f *fakeHost) confirmStall(fp string) (bool, error) {
 	f.mu.Lock()
 	f.reported = append(f.reported, fp)
 	f.mu.Unlock()
-	return nil
+	return true, nil
 }
 func (f *fakeHost) pauseSync() error  { f.mu.Lock(); f.pauses++; f.mu.Unlock(); return nil }
 func (f *fakeHost) resumeSync() error { f.mu.Lock(); f.resumes++; f.mu.Unlock(); return nil }
@@ -115,8 +116,16 @@ func (f *fakeHost) exportDiagnostics() (string, error) {
 	f.diagN++
 	return f.diagPath, f.diagErr
 }
-func (f *fakeHost) openURL(u string) { f.mu.Lock(); f.openedURLs = append(f.openedURLs, u); f.mu.Unlock() }
-func (f *fakeHost) refreshUsage(i int) { f.mu.Lock(); f.usageAsked = append(f.usageAsked, i); f.mu.Unlock() }
+func (f *fakeHost) openURL(u string) {
+	f.mu.Lock()
+	f.openedURLs = append(f.openedURLs, u)
+	f.mu.Unlock()
+}
+func (f *fakeHost) refreshUsage(i int) {
+	f.mu.Lock()
+	f.usageAsked = append(f.usageAsked, i)
+	f.mu.Unlock()
+}
 func (f *fakeHost) confirmRemoveAccount(i int) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -132,14 +141,20 @@ func (f *fakeHost) connectLogin(url, email, pw string) error {
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeHost) confirmRemoveFolder(i int, p string, purge *bool) error {
+func (f *fakeHost) confirmRemoveFolder(i int, p string, purge *bool) (bool, error) {
 	f.mu.Lock()
 	f.removed = append(f.removed, p)
 	f.purges = append(f.purges, purge)
 	f.mu.Unlock()
-	return nil
+	return true, nil
 }
 func (f *fakeHost) checkUpdate() { f.mu.Lock(); f.checks++; f.mu.Unlock() }
+func (f *fakeHost) dismiss(k string) error {
+	f.mu.Lock()
+	f.dismissed = append(f.dismissed, k)
+	f.mu.Unlock()
+	return (&App{}).Dismiss(k)
+}
 func (f *fakeHost) applyUpdate() error { f.mu.Lock(); f.applied++; f.mu.Unlock(); return nil }
 func (f *fakeHost) folderTree(p string) (*collector.FolderTree, error) {
 	if f.trees == nil {

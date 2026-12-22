@@ -410,6 +410,8 @@ type UIAccount struct {
 	// SentHour＝近一小時這個帳號送上雲端的份數（來自 manifest 的送出時間，#240 c18413）：
 	// 看得出各帳號各自在前進、也量得出「變快了沒」。nil＝還沒算過。
 	SentHour *int `json:"sentHour,omitempty"`
+	// Recent＝最近送上的檔（新的在前，最多 5 份；#428）。
+	Recent []collector.RecentSent `json:"recent,omitempty"`
 	// 這個帳號整體的狀態（同 UIFolder.State）。
 	State    string `json:"state,omitempty"`
 	Why      string `json:"why,omitempty"`
@@ -932,6 +934,7 @@ func (a *App) GetState() UIState {
 		}
 		ui.Progress = accountProgress(sync, acc.WatchFolders)
 		ui.SentHour = sentLastHour(cfg, acc)
+		ui.Recent = recentSent(cfg, acc) // #428
 		ui.Trouble = accountTrouble(sync.Failures, ui.Host)
 		ui.Status = accountStatus(sync, ui.Host, engineSyncing, time.Now())
 		// c18615：帳號與資料夾的狀態（在跑／完成／有解／無解）

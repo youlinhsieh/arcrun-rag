@@ -1,0 +1,4 @@
+{
+  "_": "每一班小幫手 Store 版的送審簽核單號；出正式版時 store-msix-gate.mjs 查它（inkstone/arcrun-collector#2）。",
+  "versions": {}
+}

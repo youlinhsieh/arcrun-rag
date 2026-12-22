@@ -68,10 +68,12 @@ func TestRemoveFolderOnlyWatchedAndConfirms(t *testing.T) {
 	}
 	handleHelperMessage(h, cfg, 0, act("remove-folder", `,"folder_id":"`+folderID("/Users/x/公司文件")+`"`))
 	waitSent(t, h)
+	waitSent(t, h) // 快照＋結果（#430 action-done）
 	if len(h.removed) != 1 || h.removed[0] != "/Users/x/公司文件" || h.purges[0] != nil {
 		t.Errorf("要走確認框移除該資料夾、沒帶 purge_cloud 就讓確認框自己問：%v %v", h.removed, h.purges)
 	}
 	handleHelperMessage(h, cfg, 0, act("remove-folder", `,"folder_id":"`+folderID("/Users/x/公司文件")+`","purge_cloud":true`))
+	waitSent(t, h)
 	waitSent(t, h)
 	if len(h.purges) != 2 || h.purges[1] == nil || !*h.purges[1] {
 		t.Errorf("purge_cloud 要帶到確認框：%v", h.purges)
@@ -91,11 +93,13 @@ func TestReportStallOnlyAskOfThisAccount(t *testing.T) {
 	}
 	handleHelperMessage(h, twoAccounts(), 0, act("report-stall", ""))
 	waitSent(t, h)
+	waitSent(t, h)
 	if strings.Join(h.reported, ",") != "A1,A3" {
 		t.Errorf("只對本帳號、待同意的停工跳通報框：%v", h.reported)
 	}
 	h.reported = nil
 	handleHelperMessage(h, twoAccounts(), 0, act("report-stall", `,"stall":"逾時2"`))
+	waitSent(t, h)
 	waitSent(t, h)
 	if strings.Join(h.reported, ",") != "A3" {
 		t.Errorf("帶 stall 只通報那一張：%v", h.reported)

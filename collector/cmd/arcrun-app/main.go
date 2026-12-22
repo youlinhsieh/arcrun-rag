@@ -74,6 +74,9 @@ func main() {
 	// 必須在這裡（新行程剛啟動、舊行程已結束）才刪得掉；Mac 上是 no-op。
 	cleanupOldExe()
 
+	// 商店版：舊的下載版 exe 若還在跑，先結束它，才搶得到單一實例鎖（oldcopy.go）。
+	takeOverFromOldExe()
+
 	app := NewApp()
 	// 第一道門：哪些網頁來源可以呼叫小幫手的橋（見 portalshell.go bindingOrigins）。
 	startCfg, _ := loadCfg()
@@ -141,6 +144,7 @@ func main() {
 			// 🔴 背景自動檢查更新（每 24 小時）：定義了卻從沒被呼叫，小幫手因此從不自己下載新版，
 			//    leo 的 Mac 在 0.18.117 上 prod 後停在 0.18.116 約 43 小時（inkstone/arcrun-collector#1）。
 			startUpdateWatcher()
+			startLatestWatcher() // 「最新版本」的數字（latest.go）
 			app.initNativeNotify() // #436：系統通知（Mac／Windows 通知中心），背景備妥、失敗不影響同步
 			app.startStatusLoop() // 托盤面板與 Portal 底部列的狀態，每 2 秒一次
 			// 🔴 托盤必須在**主執行緒**建立（NSStatusItem 會 new NSWindow）。

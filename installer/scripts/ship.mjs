@@ -164,6 +164,8 @@ import { recordStageShipment, probeStageRecordReady, stageRecordOutcome } from '
 import { runVisaGate, checkTwoPart, alignDoneIntent } from './visa-gate.mjs';
 import { checkDaemonDownload } from './verify-download.mjs';
 import { resolveDaemonDist, daemonDistRelFor } from './daemon-dist.mjs';
+// arcrun-collector#2：每次小幫手換版，exe 與 Store 版 msix 要同一版號。
+import { requireStoreMsix } from './store-msix-gate.mjs';
 import { dropStaleDaemonKeys } from './daemon-stale-keys.mjs';
 import { checkDocsLive } from './verify-docs.mjs';
 import { checkMailRelayLive } from './verify-mail-relay.mjs';
@@ -1814,6 +1816,8 @@ const STEPS = [
   }
   const distDir = resolved.dir;
   const fromOtherWorktree = resolved.worktree !== REPO_ROOT;
+  // 在搬任何檔案之前查：同版號的 Store 版沒打好（出正式版時還要有送審簽核單）就不出。
+  const store = requireStoreMsix({ repoRoot: REPO_ROOT, version: want, exeDir: distDir, requireSubmission: !!T.requireSignedVersion });
 
   mkdirSync(dstDir, { recursive: true });
   const before = m.daemon && m.daemon.version;
@@ -1841,6 +1845,7 @@ const STEPS = [
     `daemon ${before || '(無)'} → ${want}（來源 ${distDir}${fromOtherWorktree ? '　⚠️ 取自另一個 worktree，不是這次執行 ship.mjs 的這個' : ''}）`,
     `複製 ${copied.length} 個安裝檔並重算 sha256：${copied.join('、')}`,
     `built=${daemon.built}（由產物 mtime 推導）`,
+    `Store 版同版號：${store.msix}${store.signoff ? `；送審簽核 ${store.signoff}` : ''}`,
   ] };
 }},
 

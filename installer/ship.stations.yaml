@@ -195,7 +195,10 @@
             需要：簽章打包完**立刻把產物交到 Artifacts／R2**（例如 daemon 產物 repo 或 release 附件），
             Arcrun 才搬得動。🔴 這就是 chore/60 併不進來的同一個病——產物沒交貨就等於不存在。
     理由: 桌面小幫手是在 leo 這台編出來的（mac 要簽章、win 要打 exe），產物躺在本機硬碟上。
-    驗法: bundle/daemon/ 底下的檔＝本機 dist 最新已發佈那一版，逐位元相同
+    驗法: |
+      bundle/daemon/ 底下的檔＝本機 dist 最新已發佈那一版，逐位元相同。
+      換版時另查 exe 與 Store 版 msix 同一版號；出正式版要有送審簽核單號
+      （installer/scripts/store-msix-gate.mjs，inkstone/arcrun-collector#2）。
 
   - id: daemon-check
     名字: 查證這一版的 daemon 真的在成品裡（逐檔算 sha256，不是比版號字串）
