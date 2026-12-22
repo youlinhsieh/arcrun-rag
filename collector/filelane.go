@@ -65,6 +65,11 @@ type fileLane struct {
 	okStreak int
 	frozen   bool // #458：模型慢（一份超過 slowSyncSec）⇒ 固定一次一份，等到有一份快速回來才解
 	ramping  bool // 冷啟動中：每成功一份就加 1 路（遇到 pressure 就結束，之後改成連續成功才加）
+
+	// #487：按了「立即同步」之後（syncNowGen 與起跑時不同），排隊的檔直接放行，
+	// 但「同時叫模型」的份數另外計（modelInFlight），不超過 cur（至少 1）。
+	startGen      int64
+	modelInFlight int
 }
 
 // newFileLane：max＝上限；start＝起跑並行數（1＝冷啟動慢爬；其他＝沿用上一輪）。
@@ -78,7 +83,7 @@ func newFileLane(max, start int) *fileLane {
 	if start > max {
 		start = max
 	}
-	l := &fileLane{max: max, cur: start, ramping: start == 1 && max > 1}
+	l := &fileLane{max: max, cur: start, ramping: start == 1 && max > 1, startGen: syncNowGen.Load()}
 	l.cond = sync.NewCond(&l.mu)
 	return l
 }
@@ -86,11 +91,41 @@ func newFileLane(max, start int) *fileLane {
 // enter 等到目前允許的份數有空位才放行。
 func (l *fileLane) enter() {
 	l.mu.Lock()
-	for l.inFlight >= l.cur {
+	for l.inFlight >= l.cur && !l.syncNowPressed() {
 		l.cond.Wait()
 	}
 	l.inFlight++
 	l.mu.Unlock()
+}
+
+// syncNowPressed：這個閘起跑之後有人按過「立即同步」（#487）。呼叫時要握著 l.mu（只讀 startGen 與全域世代號）。
+func (l *fileLane) syncNowPressed() bool { return syncNowGen.Load() != l.startGen }
+
+// modelEnter／modelLeave：包住「叫模型」那一發（#487）。
+// 平常（沒人按立即同步）不等——名額已由 enter 管住，行為與舊制相同；
+// 按了立即同步之後，enter 不再擋，改由這裡保證同時叫模型的份數不超過 cur（至少 1），
+// 已經在等模型的那一發照舊不重送、不中斷，後面要叫模型的檔排在它後面。
+func (l *fileLane) modelEnter() {
+	l.mu.Lock()
+	for l.syncNowPressed() && l.modelInFlight >= l.maxModels() {
+		l.cond.Wait()
+	}
+	l.modelInFlight++
+	l.mu.Unlock()
+}
+
+func (l *fileLane) modelLeave() {
+	l.mu.Lock()
+	l.modelInFlight--
+	l.cond.Broadcast()
+	l.mu.Unlock()
+}
+
+func (l *fileLane) maxModels() int {
+	if l.cur < 1 {
+		return 1
+	}
+	return l.cur
 }
 
 func (l *fileLane) leave() {

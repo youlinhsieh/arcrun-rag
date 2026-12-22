@@ -473,11 +473,12 @@ func runFakeScenarios(cloud *fakeCloud, folderA, folderB string) {
 	if ls := grepLines(lg, "收到「立即同步」訊號"); len(ls) > 0 {
 		tSeen, _ = time.Parse(time.RFC3339, strings.Fields(ls[0])[0])
 	}
-	out("   訊號寫入 %s → app.log 記到收到 %s（小幫手單線處理，模型等待那一輪結束後才讀訊號，延遲 %d 秒）",
-		tSig.Format("15:04:05"), tSeen.Local().Format("15:04:05"), int(tSeen.Sub(tSig).Seconds()))
+	delay := int(tSeen.Sub(tSig).Seconds())
+	out("   訊號寫入 %s → app.log 記到收到 %s（延遲 %d 秒；目標 ≤ 5 秒；模型被叫 %d→%d 次）",
+		tSig.Format("15:04:05"), tSeen.Local().Format("15:04:05"), delay, before, cloud.extractCount())
 	_, sigGone := os.Stat(sig)
-	verdict("d", okStart && okSig && okEnd && sigGone != nil,
-		fmt.Sprintf("等待中寫入訊號 %s；app.log 記了收到訊號與處理結果；訊號檔已被刪", tSig.Format("15:04:05")))
+	verdict("d", okStart && okSig && okEnd && sigGone != nil && !tSeen.IsZero() && delay <= 5 && cloud.extractCount() == before+1,
+		fmt.Sprintf("等待中寫入訊號 %s；app.log 在 5 秒內記了收到訊號並處理；模型只被叫 1 次；訊號檔已被刪", tSig.Format("15:04:05")))
 
 	// ── (f 長) 慢模型長等待 ──
 	out("")

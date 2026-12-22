@@ -2217,6 +2217,8 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 	laneMax := cfg.effectiveFileConcurrency(dryRun)
 	laneHost := instanceHostOf(cfg.CypherURL)
 	lane := newFileLane(laneMax, laneStartFor(laneHost, laneMax, directNow()))
+	registerLane(lane) // #487：按了「立即同步」時叫醒排隊的檔
+	defer unregisterLane(lane)
 	perEvent := make([][]DirectResult, len(orderedEvents))
 
 	// #246 c18734：同內容併卡的索引（用到才建；在 stateMu 底下呼叫）。
@@ -2319,7 +2321,7 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 		//   現在也花了十幾分才萃完」——萃取沒變慢，慢的是重試）。
 		//   退避階梯 1m→5m→15m→1h→6h；連續失敗 8 次後暫停自動重試。
 		//   使用者改檔（hash 變）或按「立刻同步」時仍會重試，不會永久卡死。
-		if !m.ShouldRetry(ev.Path, now, cfg.ForceSync) {
+		if !m.ShouldRetry(ev.Path, now, cfg.ForceSync || lane.syncNowPressed()) {
 			res.Status = "skipped"
 			res.Error = retrySkipReason(m, ev.Path, now)
 			if e := m.Entries[ev.Path]; e != nil && e.LastFailAt > 0 {
@@ -2498,10 +2500,14 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 					slowTries = e.SlowTries
 				}
 				stateMu.Unlock() // 🔴 #297：等雲端（秒到分鐘級）時不握鎖，別份檔才能同時在途
+				lane.modelEnter() // #487：按了立即同步後，排隊的檔放行，但叫模型仍受上限管
 				extractStarted := time.Now()
 				evLog("檔 %s：送出萃取（先前慢過 %d 次）", ev.Path, slowTries)
+				extractsInFlight.Add(1)
 				cards, xerr = extractWithWorkersAIWait(cfg.CypherURL, cfg.APIKey, absRoot, ev.Path, cardOrigin,
 					ownFail, slowTries)
+				extractsInFlight.Add(-1)
+				lane.modelLeave()
 				extractTookSec = int(math.Ceil(time.Since(extractStarted).Seconds())) // 不足 1 秒記 1 秒（0＝沒有時間帳）
 				evLog("檔 %s：萃取回來，等了 %s，解析出 %d 張卡，結果：%s", ev.Path, evSec(time.Since(extractStarted)), len(cards), evErr(xerr))
 				stateMu.Lock()
@@ -2641,6 +2647,7 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				//   「刪原檔→下架」永遠 0 命中，跟 07-24 那枚 source_uri 的坑同一個形狀。
 				//   改成原稿頁名後，**雲端看到的頁名與改版前完全相同**（本次只動本機檔名）。
 				if cardIdx > 0 && !multiCard {
+					evLog("檔 %s：第 %d 張卡（%s）是概念卡，只存在本機 .wiki，這一版不送上知識庫", ev.Path, cardIdx+1, pageNameOf(cardRel))
 					continue // 概念卡先只落本機 .wiki（品質檢查照跑），上雲等第⑤環
 				}
 				if cardIdx == 0 && !multiCard && len(cards) > 1 {
@@ -3229,9 +3236,12 @@ func runDirect(args []string) int {
 	}
 	fmt.Fprintf(os.Stderr, "collector direct daemon 啟動：監看 %s → %s（每 %ds 掃一輪）\n",
 		strings.Join(cfg.Folders(), "、"), strings.Join(dests, "、"), cfg.PollSec)
+	signalPath := SyncNowSignalPath(cfg.Manifest)
+	// #487：首輪也要能被「立即同步」叫到，看門 goroutine 在首輪開跑前就啟動。
+	syncNowCh, stopWatch := startSyncNowWatcher(signalPath)
+	defer stopWatch()
 	runOne(false)
 
-	signalPath := SyncNowSignalPath(cfg.Manifest)
 	basePoll := time.Duration(cfg.PollSec) * time.Second
 	// 🔴 inkstone/arcrun-rag（閒置吃滿 CPU，leo 2026-11-17 實測 0.18.119 連跑 7 天 CPU 87%）：
 	//    每一輪＝每個帳號各自把每個看守資料夾整棵走一遍（逐檔 stat＋.gitignore 比對＋讀寫帳本 JSON），
@@ -3248,9 +3258,13 @@ func runDirect(args []string) int {
 	probe := &changeProbe{roots: cfg.Folders}
 	probe.Rebase(time.Now())
 	for {
-		time.Sleep(checkInterval)
-		if consumeSyncNowSignal(signalPath) {
-			evLog("收到「立即同步」訊號，現在開始處理（訊號檔已刪）")
+		pressed := false
+		select {
+		case <-syncNowCh:
+			pressed = true
+		case <-time.After(checkInterval):
+		}
+		if pressed {
 			probe.Rebase(time.Now())
 			runOne(true) // #256：按「立刻同步」＝這一輪忽略退避與次數上限（以前沒人把 ForceSync 設成 true）
 			lastRun = time.Now()
