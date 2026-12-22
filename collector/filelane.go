@@ -63,6 +63,7 @@ type fileLane struct {
 	cur      int
 	inFlight int
 	okStreak int
+	frozen   bool // #458：模型慢（一份超過 slowSyncSec）⇒ 固定一次一份，等到有一份快速回來才解
 	ramping  bool // 冷啟動中：每成功一份就加 1 路（遇到 pressure 就結束，之後改成連續成功才加）
 }
 
@@ -114,6 +115,10 @@ func (l *fileLane) pressure() {
 // good：一份檔成功送上去。連續 fileLaneRecoverAfter 份就加回 1 路（不超過上限）。
 func (l *fileLane) good() {
 	l.mu.Lock()
+	if l.frozen {
+		l.mu.Unlock()
+		return
+	}
 	if l.ramping {
 		if l.cur < l.max {
 			l.cur++
@@ -169,4 +174,34 @@ func rememberLane(host string, cur int, now time.Time) {
 	laneMemory.Lock()
 	laneMemory.m[host] = laneMem{cur: cur, at: now}
 	laneMemory.Unlock()
+}
+
+// slow：一份檔等了很久才回來（#458）。單張 GPU 的地端模型同時被叫 N 份，每份都等 N 倍久、
+// 總產量不變，後面的白白排隊 ⇒ 並行降成 1 並固定，直到有一份快速回來（fast）才放開。
+func (l *fileLane) slow() {
+	l.mu.Lock()
+	l.cur = 1
+	l.okStreak = 0
+	l.ramping = false
+	l.frozen = true
+	l.mu.Unlock()
+}
+
+// fast：一份檔很快就回來，模型跟得上 ⇒ 解開固定，照一般成功處理。
+func (l *fileLane) fast() {
+	l.mu.Lock()
+	wasFrozen := l.frozen
+	l.frozen = false
+	if wasFrozen {
+		l.ramping = true
+	}
+	l.mu.Unlock()
+	l.good()
+}
+
+// isFrozen（測試與記憶用）。
+func (l *fileLane) isFrozen() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.frozen
 }

@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -94,20 +95,33 @@ func startSupervisor() {
 	appLog("同步引擎已啟動：%s", bin)
 }
 
+// appLogMaxBytes＝app.log 輪替上限（與 collector/evlog.go 的 evLogMaxBytes 同值）。
+const appLogMaxBytes = 4 << 20
+
+var appLogMu sync.Mutex
+
 // appLog 把 App 層的關鍵事件寫進 ~/.arcrun-rag/app.log。
 // 沒有這個，「為什麼沒同步」就只能用猜的（leo 這次就卡在這）。
 func appLog(format string, args ...any) {
+	appLogMu.Lock()
+	defer appLogMu.Unlock()
 	// 🔴 inkstone/arcrun-rag#387：資料夾不存在就先建。以前這裡直接開檔，全新用戶第一次啟動時
 	//    ~/.arcrun-rag 還不存在 ⇒ OpenFile 失敗 ⇒ 靜默 return ⇒ **第一次啟動什麼紀錄都沒有**。
 	//    Microsoft Store 審核回報「一開就當掉、錯誤訊息 NA」時，我們就是因此查不到任何證據。
 	_ = os.MkdirAll(appDir(), 0o755)
-	f, err := os.OpenFile(filepath.Join(appDir(), "app.log"),
-		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	path := filepath.Join(appDir(), "app.log")
+	line := fmt.Sprintf("%s  %s\n", time.Now().Format(time.RFC3339), fmt.Sprintf(format, args...))
+	// inkstone/arcrun-rag#458：小幫手引擎也往這個檔寫（逐檔紀錄），所以要有上限——
+	// 超過就把現檔改名 app.log.old（覆蓋舊的）重開，最多兩代，不會寫爆硬碟。
+	if fi, serr := os.Stat(path); serr == nil && fi.Size()+int64(len(line)) > appLogMaxBytes {
+		_ = os.Rename(path, path+".old")
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return
 	}
 	defer f.Close()
-	fmt.Fprintf(f, "%s  %s\n", time.Now().Format(time.RFC3339), fmt.Sprintf(format, args...))
+	_, _ = f.WriteString(line)
 }
 
 // restartWatch 在設定變更後重起看守，讓新設定立刻生效。

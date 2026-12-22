@@ -1111,7 +1111,10 @@ func RunDirectOnce(cfg *DirectConfig, dryRun bool) ([]DirectResult, int, *Trigge
 		// 放在看守資料夾之後：正在用的資料夾優先，收回是善後。
 		for _, root := range accCfg.RetiringRoots() {
 			cfg.guard.enterFolder(accHost, root) // #200
+			evLog("收到刪庫／收回資料夾待辦 %s，現在開始處理（雲端撤除）", root)
+			retireStarted := time.Now()
 			r, e, remaining, done := retireRootOnce(accCfg, root, dryRun)
+			evLog("資料夾 %s 收回處理完：用了 %s，剩 %d 筆待撤，是否全部完成＝%v，%s", root, evSec(time.Since(retireStarted)), remaining, done, summarizeResults(r))
 			stampResults(r)
 			for i := range r {
 				r[i].Root = root
@@ -2025,6 +2028,8 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 
 	now := runNow.Unix()
 
+	logScanSummary(absRoot, cfg.libraryFor(absRoot), payload)
+
 	// 🔴 `inkstone/arcrun-rag#153` 第二輪：**樹算出來就立刻落地本機，排在所有雲端呼叫之前。**
 	//
 	// 為什麼非搬到這裡不可（2026-08-28 用 `ARCRUN_TRACE=1` 量出來的，不是推測）：
@@ -2227,7 +2232,12 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 		stateMu.Lock()
 		defer stateMu.Unlock()
 		var out []DirectResult
-		defer func() { perEvent[idx] = out }()
+		handleStarted := time.Now()
+		evLog("檔 %s：開始處理（%s，第 %d/%d 件，資料夾 %s）", ev.Path, ev.Type, idx+1, len(orderedEvents), filepath.Base(absRoot))
+		defer func() {
+			perEvent[idx] = out
+			logFileOutcome(ev.Path, out, time.Since(handleStarted))
+		}()
 
 		// renamed 在 direct 模式視同 added：內容未變但為求 kbdb 有這頁名的卡，重送一次萃取
 		//（頁名可能改變＝要新頁名的卡）。新路徑這邊的冪等由 kbdb 端承擔（同頁名覆蓋語意）；
@@ -2411,6 +2421,7 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				}
 			}
 			if found {
+				evLog("檔 %s：內容和 %s 一模一樣（雙胞胎）⇒ 不萃取、不送模型、不產卡，直接記為完成並指向它", ev.Path, canon.Path)
 				// 🔴 #209 c10693：雙胞胎只記帳，**不在這裡推本尊的卡**。
 				// 本尊的卡在雲端是整張刪掉重寫（出處變了＝卡雜湊變了），一次一整張卡的寫入列。
 				// 以前這裡每份雙胞胎各推一次：使用者新加三個資料夾、裡面有已傳完的檔的副本，
@@ -2488,9 +2499,11 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				}
 				stateMu.Unlock() // 🔴 #297：等雲端（秒到分鐘級）時不握鎖，別份檔才能同時在途
 				extractStarted := time.Now()
+				evLog("檔 %s：送出萃取（先前慢過 %d 次）", ev.Path, slowTries)
 				cards, xerr = extractWithWorkersAIWait(cfg.CypherURL, cfg.APIKey, absRoot, ev.Path, cardOrigin,
 					ownFail, slowTries)
 				extractTookSec = int(math.Ceil(time.Since(extractStarted).Seconds())) // 不足 1 秒記 1 秒（0＝沒有時間帳）
+				evLog("檔 %s：萃取回來，等了 %s，解析出 %d 張卡，結果：%s", ev.Path, evSec(time.Since(extractStarted)), len(cards), evErr(xerr))
 				stateMu.Lock()
 				xgate.release()
 				if xerr == nil {
@@ -2676,13 +2689,17 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 					if len(slices) > 1 && !sliceMemoDisabled {
 						memoKey = sliceMemoKey(cardBody, sl)
 						if m.SliceSent(ev.Path, memoKey, sl.Offset, now) {
+							evLog("檔 %s：第 %d/%d 段上一輪已送達，這輪略過", ev.Path, si+1, len(slices))
 							continue
 						}
 					}
 					stateMu.Unlock() // #297：同上，等雲端時不握鎖
+					sliceStarted := time.Now()
 					status, _, perr = cfg.postJSONAs(stepIngestCard.on(ev.Path), cfg.triggerURL(cfg.CardIngestWF), body,
 						ownFailPost)
 					stateMu.Lock()
+					evLog("檔 %s：第 %d 張卡（%s）第 %d/%d 段送上知識庫，等了 %s，HTTP %d，結果：%s",
+						ev.Path, cardIdx+1, pageName, si+1, len(slices), evSec(time.Since(sliceStarted)), status, evErr(perr))
 					if perr != nil {
 						// #293：哪一段失敗要看得到。第一段（offset 0）連 block 都在它身上，
 						// 它是不是那個「每次都超時」的段，只有帳本上寫出來才分辨得開。
@@ -2730,7 +2747,11 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				}
 			} else if ok {
 				res.Status = "ingested"
-				lane.good() // #297：連續成功 ⇒ 並行數慢慢爬回上限
+				if extractTookSec >= slowSyncSec {
+					lane.slow() // #458：這份等了很久才回 ⇒ 一次只送一份，不讓後面的在模型那排隊
+				} else {
+					lane.fast() // #297：連續成功 ⇒ 並行數慢慢爬回上限
+				}
 				// 記下是誰萃的（t73/leo 07-27）：換萃取器時才分辨得出哪些卡是舊的。
 				m.MarkIngestedBy(ev.Path, ev.SourceHash, now, cfg.Extractor)
 				if e := m.Entries[ev.Path]; e != nil && extractTookSec > 0 {
@@ -3136,6 +3157,8 @@ func runDirect(args []string) int {
 	// （留著空轉的回寫邏輯會讓未來的人以為 claude 路還活著＝錯誤的環境信號。）
 
 	lastRoundBusy := true
+	roundNo := 0
+	evLog("小幫手引擎啟動：看守 %s，每 %d 秒一輪，版本 %s", strings.Join(cfg.Folders(), "、"), cfg.PollSec, daemonVersion())
 	runOne := func(force bool) int {
 		// 🔴 t191（leo 08-04，issue #17）：「按『立刻同步』後**很快就回到「看守中」**，
 		//    看起來好像就做完了，這時使用者一看沒做完啊，就覺得是 bug」。
@@ -3154,7 +3177,11 @@ func runDirect(args []string) int {
 			Phase string `json:"phase"`
 		}{time.Now().Format(time.RFC3339), "start"})
 
+		roundNo++
+		roundStarted := time.Now()
+		evLog("第 %d 輪開始（%s；看守 %d 個資料夾）", roundNo, map[bool]string{true: "按了立即同步", false: "定時／偵測到變動"}[force], len(cfg.Folders()))
 		results, exit, _ := RunDirectOnce(roundConfig(cfg, force), *dryRun)
+		evLog("第 %d 輪結束，用了 %s，%s", roundNo, evSec(time.Since(roundStarted)), summarizeResults(results))
 		lastRoundBusy = roundDidWork(results)
 		printJSONLine(struct {
 			At      string         `json:"at"`
@@ -3223,6 +3250,7 @@ func runDirect(args []string) int {
 	for {
 		time.Sleep(checkInterval)
 		if consumeSyncNowSignal(signalPath) {
+			evLog("收到「立即同步」訊號，現在開始處理（訊號檔已刪）")
 			probe.Rebase(time.Now())
 			runOne(true) // #256：按「立刻同步」＝這一輪忽略退避與次數上限（以前沒人把 ForceSync 設成 true）
 			lastRun = time.Now()
@@ -3230,6 +3258,7 @@ func runDirect(args []string) int {
 			continue
 		}
 		if time.Since(lastRun) >= pollInterval || probe.Check(time.Now()) {
+			evLog("開一輪：%s", map[bool]string{true: "到了輪詢時間", false: "偵測到資料夾有變動"}[time.Since(lastRun) >= pollInterval])
 			probe.Rebase(time.Now())
 			runOne(false)
 			lastRun = time.Now()
@@ -3348,4 +3377,76 @@ func sliceTagged(err error, n, total int, sl cardSlice) error {
 		return err
 	}
 	return &sliceErr{err: err, n: n, total: total, offset: sl.Offset, scope: sl.Scope}
+}
+
+// logScanSummary 把「這一輪掃到什麼」寫進 app.log：事件數、哪些檔沒收與原因（含 .gitignore 剪掉的目錄）。
+// 與上一輪相同就不重複寫（閒置輪每 5～60 秒掃一次）。只記檔名與計數，不記內容。
+func logScanSummary(absRoot, library string, payload *TriggerPayload) {
+	if payload == nil {
+		return
+	}
+	var evs []string
+	byType := map[string]int{}
+	for _, ev := range payload.Events {
+		byType[ev.Type]++
+		if len(evs) < 40 {
+			evs = append(evs, ev.Type+":"+ev.Path)
+		}
+	}
+	var dirs []string
+	for i, d := range payload.AllExcludedDirs {
+		if i >= 40 {
+			break
+		}
+		dirs = append(dirs, d.Path+"（"+d.Reason+"）")
+	}
+	sig := fmt.Sprintf("%v|%v|%v|%v|%d|%d", evs, payload.ScanNotes, dirs, byType, payload.ScanNotesMore, payload.ExcludedByPlan)
+	if !evScanChanged(absRoot, sig) {
+		return
+	}
+	evLog("掃描 %s（庫 %s）：待處理 %d 件 %v；收檔策略擋掉 %d 個檔、剪掉 %d 個目錄；點名略過的檔 %d 個%s",
+		absRoot, library, len(payload.Events), byType, payload.ExcludedByPlan, payload.ExcludedDirCount,
+		len(payload.ScanNotes)+payload.ScanNotesMore, map[bool]string{true: "（下列只列前幾個）", false: ""}[payload.ScanNotesMore > 0])
+	if len(evs) > 0 {
+		evLog("掃描 %s：待處理的檔 %s", absRoot, strings.Join(evs, "；"))
+	}
+	if len(dirs) > 0 {
+		evLog("掃描 %s：整個目錄不收 %s", absRoot, strings.Join(dirs, "；"))
+	}
+	if len(payload.ScanNotes) > 0 {
+		evLog("掃描 %s：沒收的檔 %s", absRoot, strings.Join(payload.ScanNotes, "；"))
+	}
+}
+
+// logFileOutcome 記一份檔這次處理的結局：狀態、理由（雙胞胎／空結果／失敗各自寫明）、花了多久。
+func logFileOutcome(path string, out []DirectResult, took time.Duration) {
+	if len(out) == 0 {
+		evLog("檔 %s：這次處理沒有產生結果（%s）", path, evSec(took))
+		return
+	}
+	for _, r := range out {
+		why := r.Error
+		switch {
+		case r.Status == "ingested" && strings.HasPrefix(why, "內容和「"):
+			why = "雙胞胎：" + why + "（沒有另外萃取、沒有送模型、雲端不會多出這份的卡）"
+		case r.Status == "ingested" && why == "":
+			why = "已送上知識庫並記為完成"
+		}
+		evLog("檔 %s：結局 %s%s，HTTP %d，共 %s。%s", path, r.Status, map[bool]string{true: "（" + r.Type + "）", false: ""}[r.Type != ""], r.HTTPStatus, evSec(took), evOneLine(why, 280))
+	}
+}
+
+// summarizeResults 把一輪的結果數成一句（各狀態幾件）。
+func summarizeResults(results []DirectResult) string {
+	by := map[string]int{}
+	for _, r := range results {
+		switch r.Type {
+		case "added", "modified", "changed", "renamed", "removed", "folder_takedown":
+			by[r.Status]++ // 只數「檔」的結果；資料夾總覽等機械卡不混進來
+		}
+	}
+	if len(by) == 0 {
+		return "沒有檔案需要處理"
+	}
+	return fmt.Sprintf("各狀態件數 %v", by)
 }

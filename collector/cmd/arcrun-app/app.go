@@ -1156,6 +1156,7 @@ func (a *App) SyncNow() error {
 	if err := os.MkdirAll(appDir(), 0o755); err != nil {
 		return err
 	}
+	appLog("使用者按了「立即同步」，已寫下訊號檔（小幫手引擎下一秒內會收到並開一輪，收到時會再記一行）")
 	return os.WriteFile(syncNowSignal(), []byte{}, 0o644)
 }
 
@@ -1196,8 +1197,10 @@ func (a *App) AddFolder(accIdx int, path string) error {
 	cfg.Accounts[accIdx].WatchFolders = append(cfg.Accounts[accIdx].WatchFolders, path)
 	sort.Strings(cfg.Accounts[accIdx].WatchFolders)
 	if err := saveCfg(cfg); err != nil {
+		appLog("加資料夾 %s 失敗（寫設定檔）：%v", path, err)
 		return err
 	}
+	appLog("使用者加了資料夾 %s（帳號 %s），設定已存，現在重啟看守讓它生效", path, accountName(cfg.Accounts[accIdx]))
 	restartWatch() // 立刻生效，不必等下一輪
 	return nil
 }
@@ -1265,8 +1268,10 @@ func (a *App) RemoveFolder(accIdx int, path string, takedown, cleanupLocal bool)
 		}
 	}
 	if err := saveCfg(cfg); err != nil {
+		appLog("移除資料夾 %s 失敗（寫設定檔）：%v", path, err)
 		return err
 	}
+	appLog("使用者移除了資料夾 %s（帳號 %s；原本在看守＝%v；連雲端知識一起收回＝%v；清本機產物＝%v），現在重啟看守", path, accountName(cfg.Accounts[accIdx]), found, takedown, cleanupLocal)
 	restartWatch()
 	if cleanupLocal && found {
 		// 看守已經停掉了（restartWatch 讀的是剛存下去的設定），現在刪才不會被重建。

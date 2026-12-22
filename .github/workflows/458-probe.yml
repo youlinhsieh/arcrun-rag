@@ -1,0 +1,65 @@
+name: 458-probe
+# inkstone/arcrun-rag#458：0.18.144 只加紀錄版——在 GitHub Windows runner 上跑真的小幫手 exe，
+# 看 app.log 是否逐步記下：整理一份 PDF、略過 .gitignore、雙胞胎、慢模型等待中按立即同步、加庫／刪庫、短／長等待。
+# 全部自製假資料（本機假雲端＋假慢模型＋自組 PDF），不放客戶檔、不放真網址、不放金鑰。
+# 只在這條分支 push／手動觸發時跑；沒有排程、不碰其他 repo、不 fan-out。
+# 不上傳 exe（紅線）：這個 workflow 沒有任何 upload-artifact 步驟。
+# 選用模式 B（連 stage）：只有設了 repo secret STAGE_458_URL／STAGE_458_NAMESPACE／STAGE_458_KEY 才跑，沒設就在 log 寫明跳過；三個值一律 add-mask。
+on:
+  workflow_dispatch:
+    inputs:
+      short_sec:
+        description: '慢模型短等待秒數'
+        default: '20'
+      long_sec:
+        description: '慢模型長等待秒數'
+        default: '210'
+  push:
+    branches: [probe/458-applog]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      STAGE_458_URL: ${{ secrets.STAGE_458_URL }}
+      STAGE_458_NAMESPACE: ${{ secrets.STAGE_458_NAMESPACE }}
+      STAGE_458_KEY: ${{ secrets.STAGE_458_KEY }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Mask optional stage secrets
+        run: |
+          for v in "$STAGE_458_URL" "$STAGE_458_NAMESPACE" "$STAGE_458_KEY"; do
+            if [ -n "$v" ]; then echo "::add-mask::$v"; fi
+          done
+          if [ -z "$STAGE_458_URL" ] || [ -z "$STAGE_458_NAMESPACE" ] || [ -z "$STAGE_458_KEY" ]; then
+            echo "模式 B（連 stage）：沒有設 STAGE_458_* secrets ⇒ 本輪跳過"
+          else
+            echo "模式 B（連 stage）：secrets 都在 ⇒ 會跑（值已 mask）"
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: collector/go.mod
+          cache-dependency-path: collector/go.sum
+      - name: Collector vet and app.log unit tests
+        working-directory: collector
+        run: |
+          go vet ./...
+          go test -count=1 -run 'TestEvScrub|TestEvLog|TestDirectRound_WritesAppLogForEveryStep|TestSyncWait' .
+      - name: Build collector.exe
+        working-directory: collector
+        run: |
+          mkdir -p "$RUNNER_TEMP/p458"
+          go build -o "$RUNNER_TEMP/p458/collector.exe" ./cmd/collector
+          "$RUNNER_TEMP/p458/collector.exe" --version
+      - name: Run probe (fake cloud + fake slow model)
+        working-directory: ci/458-probe/driver
+        env:
+          SHORT: ${{ github.event.inputs.short_sec }}
+          LONG: ${{ github.event.inputs.long_sec }}
+        run: |
+          go run . -collector "$RUNNER_TEMP/p458/collector.exe" -work "$RUNNER_TEMP/p458/work" -short "${SHORT:-20}" -long "${LONG:-210}"

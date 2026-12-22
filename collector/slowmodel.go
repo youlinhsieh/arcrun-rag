@@ -1,6 +1,6 @@
 // slowmodel.go — 模型回得慢不是失敗（inkstone/arcrun-rag#458）。
 //
-// 來由：大前地端把萃取 AI 設成自己內網的 Lemonade（Gemma-4-31B）。小幫手請 AI 整理
+// 來由：某客戶地端把萃取 AI 設成自己內網的 Lemonade（Gemma-4-31B）。小幫手請 AI 整理
 // 一份文件時寫死只等 90 秒（workersAIHTTP），整份文件常常超過 90 秒 ⇒ 每一發都
 // 等到逾時、記成失敗、滿 8 次停工，畫面還講成「今天的 AI 額度用完了」。
 //
@@ -11,7 +11,8 @@
 //
 // 這支檔管小幫手這一半：
 //
-//	· 等待時間跟著慢的次數加長（每慢一次加倍，上限 maxSlowWait）——不是寫死。
+//	· （12-22 改）不再有「N 秒就放手、加倍重送」：每份只送一次、等到有答案，見 syncwait.go。
+//	  只有保險上限（syncWaitCap）到了才算「還沒回」，記 MarkSlow 並暫不重送（slowRetryHold）。
 //	· 慢＝「處理中」：不加失敗次數、不排退避、不停工、不進失敗清單（manifest.MarkSlow）。
 //	· 每一發都記下花了幾秒（ManifestEntry.LastTookSec），畫面與診斷檔講得出
 //	  數字：成功花了幾秒、或這次等了幾秒還沒回（畫面畫成 ✓ N 秒／轉圈＋N 秒，不寫句子）。
@@ -23,7 +24,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 )
 
 // slowModelMarker＝MarkSlow 寫進 LastError 的內部記號（不是給人看的字）。
@@ -44,25 +44,6 @@ func slowModelErr(waitedSec int) string {
 // isSlowModelText＝這段病歷是不是 MarkSlow 寫下的記號。
 func isSlowModelText(raw string) bool {
 	return strings.HasPrefix(raw, slowModelMarker)
-}
-
-// maxSlowWait＝一發萃取最多等多久。只用來擋「真的不回來」，不是表達「模型該多快」。
-var maxSlowWait = 30 * time.Minute
-
-// slowScaledTimeout＝這份檔已經慢過 slowTries 次，這一發要等多久：
-// 每慢一次加倍，上限 maxSlowWait。slowTries＝0 時原樣回 base（行為與改版前一字不變）。
-func slowScaledTimeout(base time.Duration, slowTries int) time.Duration {
-	if base <= 0 || slowTries <= 0 {
-		return base
-	}
-	d := base
-	for i := 0; i < slowTries; i++ {
-		d *= 2
-		if d >= maxSlowWait {
-			return maxSlowWait
-		}
-	}
-	return d
 }
 
 // FileTiming＝一份檔最近一次萃取的時間帳（#458 ④）。

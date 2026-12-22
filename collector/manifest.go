@@ -453,7 +453,8 @@ func (m *Manifest) MarkSlow(path string, at int64, waitedSec int) bool {
 	}
 	e.SlowTries++
 	e.LastFailAt = at
-	e.NextRetry = 0
+	// #458：保險上限到了、我們放手，前一發可能還佔著模型（引擎不會取消上游）⇒ 暫不重送，免得疊上去。
+	e.NextRetry = at + int64(slowRetryHold.Seconds())
 	e.LastTookSec = waitedSec
 	e.LastError = slowModelErr(waitedSec)
 	return true
@@ -513,7 +514,7 @@ func (m *Manifest) ShouldRetry(path string, now int64, force bool) bool {
 	}
 	// #458：上次是模型回得太慢 ⇒ 不是失敗，下一輪就接著整理（下一發會等得更久，見 MarkSlow）。
 	if isSlowModelText(e.LastError) {
-		return true
+		return now >= e.NextRetry
 	}
 	// #246 c18745：舊版「檔太大、沒收」的病歷——現行程式會分次讀＋書籤續讀，立刻重排一次
 	// （重撞會記成新的 LastError，不會無限重排）。
