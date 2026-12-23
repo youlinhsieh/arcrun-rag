@@ -173,8 +173,8 @@ func TestExtractResumable_第一段就撞額度時不寫書籤(t *testing.T) {
 // TestExtractResumable_下次呼叫從書籤接著讀_不重算已完成的段
 func TestExtractResumable_下次呼叫從書籤接著讀不重算已完成的段(t *testing.T) {
 	root := t.TempDir()
-	src := bigTableLikeText(200)
-	writeBigDoc(t, root, "手冊.md", 200)
+	src := bigTableLikeText(150)
+	writeBigDoc(t, root, "手冊.md", 150)
 
 	var hits int32
 	srv := httptest.NewServer(segmentConceptHandler(t, &hits, 2)) // 第一輪只做得完 2 段

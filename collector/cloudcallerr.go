@@ -32,6 +32,8 @@ func cloudCallErr(err error) error {
 	directHTTP.CloseIdleConnections()
 	workersAIHTTP.CloseIdleConnections()
 	imageReadHTTP.CloseIdleConnections()
+	directHTTPLocal.CloseIdleConnections()
+	imageReadHTTPLocal.CloseIdleConnections()
 	return fmt.Errorf("連線在中途被切斷（%w）", err)
 }
 

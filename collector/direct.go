@@ -36,6 +36,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // AccountConfig 單一帳號的連線設定（t104 多帳號同時看守）。
@@ -96,7 +97,7 @@ type DirectConfig struct {
 	ClaudeBin         string `json:"claude_bin,omitempty"`           // claude 執行檔（空＝PATH 找 claude）
 	CardIngestWF      string `json:"card_ingest_workflow,omitempty"` // 收卡 workflow（空＝rag_ingest_card）
 	// inkstone/arcrun-rag#296：敘述類原稿先切段進向量層、不先萃成卡（見 passages.go）。
-	// NarrativeRoute＝""或"passages"（新檔的敘述類走新路，預設，12-13 起）／"cards"（明確退回改版前：一律萃卡）。
+	// NarrativeRoute＝""或"cards"＝預設 LLM Wiki（每份都萃卡，原文段落也送）／"passages"＝問到才整理（只送原文段落，#487 第 84 則）。
 	// CriticalFolders＝被管理者宣告為關鍵的資料夾（絕對路徑或相對監看根），照舊預先編譯。
 	// PassageIngestWF＝收段落的 workflow 名（空＝rag_ingest_passages）。
 	NarrativeRoute  string   `json:"narrative_route,omitempty"`
@@ -569,7 +570,7 @@ func (c *DirectConfig) postJSONAs(step callStep, url string, body any, retry boo
 	}
 	req.Header.Set("Content-Type", "application/json")
 	SetCypherAuth(req, c.APIKey)
-	resp, err := directHTTP.Do(req)
+	resp, err := directHTTPFor(url).Do(req)
 	if err != nil {
 		// 公眾 Wi-Fi 的登入頁攔 HTTPS 時憑證對不上 ⇒ 講成人話（captiveportal.go），且不算雲端的錯。
 		if cp := captivePortalFromTransport(err); cp != nil {
@@ -1111,7 +1112,10 @@ func RunDirectOnce(cfg *DirectConfig, dryRun bool) ([]DirectResult, int, *Trigge
 		// 放在看守資料夾之後：正在用的資料夾優先，收回是善後。
 		for _, root := range accCfg.RetiringRoots() {
 			cfg.guard.enterFolder(accHost, root) // #200
+			evLog("收到刪庫／收回資料夾待辦 %s，現在開始處理（雲端撤除）", root)
+			retireStarted := time.Now()
 			r, e, remaining, done := retireRootOnce(accCfg, root, dryRun)
+			evLog("資料夾 %s 收回處理完：用了 %s，剩 %d 筆待撤，是否全部完成＝%v，%s", root, evSec(time.Since(retireStarted)), remaining, done, summarizeResults(r))
 			stampResults(r)
 			for i := range r {
 				r[i].Root = root
@@ -1854,6 +1858,16 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 	// ⇒ 補送走的是**既有的**萃取路，既有的單輪上限／失敗退避／額度冷卻全部照舊生效。
 	// 放在 Scan() 之後就得再等一輪才會動，且要另外發明一條送件路。見 cloud_audit.go。
 	auditErr := ""
+	// 🔴 0.18.147（#487）：0.18.144～146 只送了原文段落就記完成、沒有卡的檔，補萃一次（不用重放檔案）。
+	if !dryRun && cfg.Extractor != "" && !cfg.passagesOnly() {
+		if nu := m.UpgradePassageOnly(func(p string, e *ManifestEntry) bool {
+			ok, _ := cfg.passageRouteFor(absRoot, p, e)
+			return ok
+		}); nu > 0 {
+			saveManifest()
+			evLog("資料夾 %s：%d 份先前只有原文段落、沒有知識卡的檔，已排進佇列補萃卡", absRoot, nu)
+		}
+	}
 	// arcrun-rag#255：改版前被共用 source_uri 刪光關係的概念卡，內容沒變不會自己重送——升級後排回佇列一次。
 	if !dryRun {
 		if nq := requeueSharedSourceDocs(cfg, absRoot, m); nq > 0 {
@@ -1977,6 +1991,23 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 		saveManifest()
 	}
 
+	// 🔴 arcrun-rag#489：以前只上了文件卡的舊檔 ⇒ 把本機已有的概念卡補送上雲（零 AI、page_name upsert 不重複）。
+	if cr := repushConceptCards(cfg, absRoot, m, dryRun); cr != nil {
+		if cr.Repushed > 0 {
+			results = append(results, DirectResult{
+				Type: "resync", Path: absRoot, Status: "noticed",
+				Error: fmt.Sprintf("已替 %d 份先前整理好的文件補上 %d 張概念卡到雲端（不使用 AI、不改動卡片）", cr.Repushed, cr.Cards),
+			})
+		}
+		if cr.Err != "" {
+			results = append(results, DirectResult{
+				Type: "resync", Path: absRoot, Status: "noticed",
+				Error: "補送概念卡時有一份沒成功（不影響同步，稍後自動再試）：" + cr.Err,
+			})
+		}
+		saveManifest()
+	}
+
 	// 2026-08-07 task 3：Scan() 會把 removed 的路徑從 m.Entries 整批拿掉（rebuild 語意，
 	// 見 scan.go 步驟 7）——但那只是「偵測到不見了」，不代表下架 POST 已經成功。
 	// 沒有這份快照的話，本輪只要有任何一個 added/modified 事件先觸發了下面的
@@ -2024,6 +2055,8 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 	}
 
 	now := runNow.Unix()
+
+	logScanSummary(absRoot, cfg.libraryFor(absRoot), payload)
 
 	// 🔴 `inkstone/arcrun-rag#153` 第二輪：**樹算出來就立刻落地本機，排在所有雲端呼叫之前。**
 	//
@@ -2212,6 +2245,8 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 	laneMax := cfg.effectiveFileConcurrency(dryRun)
 	laneHost := instanceHostOf(cfg.CypherURL)
 	lane := newFileLane(laneMax, laneStartFor(laneHost, laneMax, directNow()))
+	registerLane(lane) // #487：按了「立即同步」時叫醒排隊的檔
+	defer unregisterLane(lane)
 	perEvent := make([][]DirectResult, len(orderedEvents))
 
 	// #246 c18734：同內容併卡的索引（用到才建；在 stateMu 底下呼叫）。
@@ -2227,7 +2262,12 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 		stateMu.Lock()
 		defer stateMu.Unlock()
 		var out []DirectResult
-		defer func() { perEvent[idx] = out }()
+		handleStarted := time.Now()
+		evLog("檔 %s：開始處理（%s，第 %d/%d 件，資料夾 %s）", ev.Path, ev.Type, idx+1, len(orderedEvents), filepath.Base(absRoot))
+		defer func() {
+			perEvent[idx] = out
+			logFileOutcome(ev.Path, out, time.Since(handleStarted))
+		}()
 
 		// renamed 在 direct 模式視同 added：內容未變但為求 kbdb 有這頁名的卡，重送一次萃取
 		//（頁名可能改變＝要新頁名的卡）。新路徑這邊的冪等由 kbdb 端承擔（同頁名覆蓋語意）；
@@ -2309,7 +2349,7 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 		//   現在也花了十幾分才萃完」——萃取沒變慢，慢的是重試）。
 		//   退避階梯 1m→5m→15m→1h→6h；連續失敗 8 次後暫停自動重試。
 		//   使用者改檔（hash 變）或按「立刻同步」時仍會重試，不會永久卡死。
-		if !m.ShouldRetry(ev.Path, now, cfg.ForceSync) {
+		if !m.ShouldRetry(ev.Path, now, cfg.ForceSync || lane.syncNowPressed()) {
 			res.Status = "skipped"
 			res.Error = retrySkipReason(m, ev.Path, now)
 			if e := m.Entries[ev.Path]; e != nil && e.LastFailAt > 0 {
@@ -2339,19 +2379,46 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 		if cfg.Extractor != "" {
 			if ok, _ := cfg.passageRouteFor(absRoot, ev.Path, m.Entries[ev.Path]); ok {
 				if handled := func() bool {
+					// 🔴 0.18.147（inkstone/arcrun-rag#487，leo 12-23「Mac 也不產生 Wiki，根本壞了」）：
+					// 原文段落送完**不再直接記完成**——接著走下面既有的萃卡路，卡片送完才蓋章。
+					// 段落上次已經送完（同一版原稿）⇒ 這輪只做萃卡，不重送段落。
+					prevImgUsed := -1
+					if e := m.Entries[ev.Path]; e != nil && e.PassagesSentHash != "" && e.PassagesSentHash == ev.SourceHash {
+						if !e.PassagesImagesPending() {
+							evLog("檔 %s：原文段落上次已送完（%d 段），這輪只做萃卡", ev.Path, e.PassagesSentCount)
+							return false
+						}
+						// 0.18.150（#487 第 98 則）：上次送段落時，含大圖的頁還有沒讀到的 ⇒ 這輪再讀、讀到更多就補送。
+						prevImgUsed = e.PassagesImageUsed
+						evLog("檔 %s：原文段落上次是用 %d/%d 頁圖片的文字切的，這輪再檢查有沒有讀到更多頁", ev.Path, e.PassagesImageUsed, e.PassagesImageTotal)
+					}
 					ownFail := m.HasOwnFailure(ev.Path)
 					prevCount := 0
-					if e := m.Entries[ev.Path]; e != nil && e.PassageMode {
-						prevCount = e.PassageCount
+					if e := m.Entries[ev.Path]; e != nil {
+						if e.PassageMode {
+							prevCount = e.PassageCount
+						}
+						if e.PassagesSentCount > prevCount {
+							prevCount = e.PassagesSentCount
+						}
 					}
 					stateMu.Unlock()
 					paceGate.Lock()
 					paceFor(cfg)
 					paceGate.Unlock()
-					n, kind, perr := cfg.ingestPassagesOf(stepIngestPassages.on(ev.Path), absRoot, ev.Path, content, ev.SourceHash, prevCount, ownFail)
+					evLog("檔 %s：走原文切段路（不萃知識卡），開始轉文字並送上知識庫", ev.Path)
+					passageStarted := time.Now()
+					n, kind, imgUsed, imgTotal, imgSkipped, perr := cfg.ingestPassagesOfImg(stepIngestPassages.on(ev.Path), absRoot, ev.Path, content, ev.SourceHash, prevCount, ownFail, prevImgUsed)
+					evLog("檔 %s：原文切段路結束，花 %s，切成 %d 段，圖頁 %d/%d，%s，結果：%s", ev.Path, evSec(time.Since(passageStarted)), n, imgUsed, imgTotal,
+						map[bool]string{true: "沒有讀到更多頁、不重送", false: "已送出"}[imgSkipped], evErr(perr))
 					stateMu.Lock()
 					if kind == docKindTable {
 						return false // 內文大半是表格：回到舊路，照舊預先編譯
+					}
+					if perr != nil && !cfg.passagesOnly() && kind != docKindTable && !isLocalNetworkErr(perr) && !isRouteBackoff(perr) {
+						// 預設模式（LLM Wiki）：段落送失敗不擋完成，照樣接著萃卡；段落由背景補送（backfillSourcePassages）。
+						evLog("檔 %s：原文段落沒送成（%s），不擋知識卡，之後背景補送", ev.Path, evErr(perr))
+						return false
 					}
 					if perr != nil {
 						if isQuotaExhausted(perr.Error()) || isStallError(perr) || strings.Contains(perr.Error(), "429") {
@@ -2375,14 +2442,27 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 						out = append(out, res)
 						return true
 					}
-					res.Status = "ingested"
+					if cfg.passagesOnly() {
+						// 「問到才整理」：段落送完就是完成，不萃卡。
+						lane.good()
+						res.Status = "ingested"
+						m.MarkPassagesIngested(ev.Path, ev.SourceHash, now, n)
+						qs.DailyCount++
+						saveManifest()
+						liveReport(res.Status)
+						out = append(out, res)
+						return true
+					}
+					// 段落送上去了，但還沒有卡 ⇒ **還不是完成**：只記「段落已送」，不蓋 IngestedHash 的章，
+					// 讓下面的萃卡路接著做；萃卡失敗時下一輪只重做萃卡（上面那道短路）。
 					lane.good()
-					m.MarkPassagesIngested(ev.Path, ev.SourceHash, now, n)
-					qs.DailyCount++
+					if !imgSkipped {
+						m.MarkPassagesSent(ev.Path, ev.SourceHash, n)
+						m.MarkPassagesImages(ev.Path, imgUsed, imgTotal)
+					}
 					saveManifest()
-					liveReport(res.Status)
-					out = append(out, res)
-					return true
+					evLog("檔 %s：原文段落已送上知識庫（%d 段），接著萃知識卡，卡送完才算完成", ev.Path, n)
+					return false
 				}(); handled {
 					return
 				}
@@ -2411,6 +2491,7 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				}
 			}
 			if found {
+				evLog("檔 %s：內容和 %s 一模一樣（雙胞胎）⇒ 不萃取、不送模型、不產卡，直接記為完成並指向它", ev.Path, canon.Path)
 				// 🔴 #209 c10693：雙胞胎只記帳，**不在這裡推本尊的卡**。
 				// 本尊的卡在雲端是整張刪掉重寫（出處變了＝卡雜湊變了），一次一整張卡的寫入列。
 				// 以前這裡每份雙胞胎各推一次：使用者新加三個資料夾、裡面有已傳完的檔的副本，
@@ -2418,6 +2499,7 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				// 現在先蓋章＋標記待補，這一輪所有資料夾處理完之後由 flushTwinOrigins
 				// 每張本尊的卡只推一次（而且省電／額度冷卻時不推）。
 				m.MarkIngestedBy(ev.Path, ev.SourceHash, now, cfg.Extractor)
+				m.SettlePassagesSent(ev.Path)
 				m.MarkNoCloudCard(ev.Path) // 它自己沒有卡上雲：雲端對帳不要為它重萃
 				if e := m.Entries[ev.Path]; e != nil {
 					e.TwinRoot, e.TwinPath = canon.Root, canon.Path
@@ -2487,10 +2569,16 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 					slowTries = e.SlowTries
 				}
 				stateMu.Unlock() // 🔴 #297：等雲端（秒到分鐘級）時不握鎖，別份檔才能同時在途
+				lane.modelEnter() // #487：按了立即同步後，排隊的檔放行，但叫模型仍受上限管
 				extractStarted := time.Now()
+				evLog("檔 %s：送出萃取（先前慢過 %d 次）", ev.Path, slowTries)
+				extractsInFlight.Add(1)
 				cards, xerr = extractWithWorkersAIWait(cfg.CypherURL, cfg.APIKey, absRoot, ev.Path, cardOrigin,
 					ownFail, slowTries)
+				extractsInFlight.Add(-1)
+				lane.modelLeave()
 				extractTookSec = int(math.Ceil(time.Since(extractStarted).Seconds())) // 不足 1 秒記 1 秒（0＝沒有時間帳）
+				evLog("檔 %s：萃取回來，等了 %s，解析出 %d 張卡，結果：%s", ev.Path, evSec(time.Since(extractStarted)), len(cards), evErr(xerr))
 				stateMu.Lock()
 				xgate.release()
 				if xerr == nil {
@@ -2572,20 +2660,36 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				exit = 1
 				return
 			}
+			// 🔴 0.18.147（#487）：走「先送原文段落、再萃卡」的檔，萃卡回來一張卡都沒有、
+			//   而原文其實有一大段字 ⇒ 不當成完成（那是模型沒給出可用的卡，不是這份檔真的沒概念）。
+			//   記失敗、照退避重試；段落已經上去了，不會重送。字很少的檔（收據、空白頁）照舊算合法的空結果。
+			if xerr == nil && inProgress == nil && len(cards) == 0 {
+				if e := m.Entries[ev.Path]; e != nil && e.PassagesSentHash != "" && e.PassagesSentHash == ev.SourceHash {
+					if n := utf8.RuneCountInString(lintSourceText(absRoot, ev.Path, content)); n >= emptyCardsSuspectRunes {
+						evLog("檔 %s：萃卡回來 0 張卡，但原文有 %d 字 ⇒ 不記完成，排退避重試", ev.Path, n)
+						res.Status, res.Error = "failed", "本地萃取失敗：模型沒有回傳可用的知識卡"
+						m.MarkFailed(ev.Path, now, res.Error)
+						saveManifest()
+						liveReport("failed")
+						out = append(out, res)
+						exit = 1
+						return
+					}
+				}
+			}
 			ok := true
 			routeSkipped := false // #121：卡是被「路在退避」擋下的（沒打出去）
 			// InkStoneCo#44 ④（2026-08-15）：一份文件產「文件卡＋N 張概念卡」
 			// （cards[0]＝文件卡）。雲端 rag_ingest_card 以 page_name upsert，
-			// 所有卡若共用同一個 page_name 會互相蓋寫同一頁 ⇒ **本環預設只送文件卡**
-			// （雲端行為與改版前一致）；概念卡先只落本機，上雲＝第⑤環
-			// （Arcrun#129/#130，本票不動那個全域決定）。
+			// 所以概念卡各自用自己的 page_name（跟卡片檔名走，不是原稿檔名），
+			// 彼此不會互相蓋寫。
 			//
-			// 🔴 arcrun-rag#213 開的窄門：**走過續讀機制的大檔**（docWentThroughResumable）
-			// 例外——它的價值就在那 N 張分次整理出的概念卡本身（查表型手冊裝不進單一張
-			// 摘要卡），不送等於白做。概念卡各自用自己的 page_name（跟卡片檔名走，
-			// 不是原稿檔名），彼此不會互相蓋寫；下架時（見本函式的 "removed" 分支）
+			// 🔴 arcrun-rag#489（leo 2026-12-23「全部都要上雲端」）：**每一張卡都送**，
+			// 不分文件種類、不分有沒有走過續讀。以前只送文件卡、概念卡落本機等「第⑤環」，
+			// 那個前置其實不存在（page_name 互蓋早由 #213 的自用頁名解掉）。
+			// 任何一張沒送成 ⇒ ok=false ⇒ 這個檔不蓋章、記失敗，下一輪整份重送
+			// （page_name upsert，不會重複）。下架時（見本函式的 "removed" 分支）
 			// 要照樣逐一下架，不能只下架 hub。
-			multiCard := docWentThroughResumable(absRoot, ev.Path)
 			// cards 為空＝該檔被判「無可萃取概念」（00-INDEX 已標「空」），不送雲端。
 			for cardIdx, cardRel := range cards {
 				cardData, cerr := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(cardRel)))
@@ -2627,14 +2731,6 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				//   pageNameOf(ev.Path)（原稿頁名，不帶前綴）⇒ 兩邊從此對不上，
 				//   「刪原檔→下架」永遠 0 命中，跟 07-24 那枚 source_uri 的坑同一個形狀。
 				//   改成原稿頁名後，**雲端看到的頁名與改版前完全相同**（本次只動本機檔名）。
-				if cardIdx > 0 && !multiCard {
-					continue // 概念卡先只落本機 .wiki（品質檢查照跑），上雲等第⑤環
-				}
-				if cardIdx == 0 && !multiCard && len(cards) > 1 {
-					// #280 c21932：概念卡不上雲，文件卡就不准留指向它們的 [[連結]]
-					// （雲端 get_card 會 card_not_found，AI 照連結走會反覆重試）。只動送出的副本。
-					cardData = []byte(unlinkUnsentConceptCards(string(cardData), conceptCardNames(cards[1:])))
-				}
 				// machine／machine_label（`inkstone/mira#6`）：與 library 同一個位置、
 				// 同一個理由——library 分得開「同一台機器的兩個資料夾」，machine 分得開
 				// 「兩台機器的同一個相對路徑」。少送這一維，雲端就只能把兩台的同名檔
@@ -2642,7 +2738,7 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				mach := cfg.machineIdentity()
 				// pageName：hub（cardIdx==0）跟著原稿走，跟改版前完全相同；
 				// 續讀機制的概念卡（cardIdx>0）各自用自己的卡名，不能共用 hub 的
-				// page_name（會互相蓋寫同一頁，見上面 multiCard 的說明）。
+				// page_name（會互相蓋寫同一頁，見上面「每一張卡都送」的說明）。
 				pageName := pageNameOf(ev.Path)
 				if cardIdx > 0 {
 					pageName = pageNameOf(cardRel)
@@ -2676,13 +2772,17 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 					if len(slices) > 1 && !sliceMemoDisabled {
 						memoKey = sliceMemoKey(cardBody, sl)
 						if m.SliceSent(ev.Path, memoKey, sl.Offset, now) {
+							evLog("檔 %s：第 %d/%d 段上一輪已送達，這輪略過", ev.Path, si+1, len(slices))
 							continue
 						}
 					}
 					stateMu.Unlock() // #297：同上，等雲端時不握鎖
+					sliceStarted := time.Now()
 					status, _, perr = cfg.postJSONAs(stepIngestCard.on(ev.Path), cfg.triggerURL(cfg.CardIngestWF), body,
 						ownFailPost)
 					stateMu.Lock()
+					evLog("檔 %s：第 %d 張卡（%s）第 %d/%d 段送上知識庫，等了 %s，HTTP %d，結果：%s",
+						ev.Path, cardIdx+1, pageName, si+1, len(slices), evSec(time.Since(sliceStarted)), status, evErr(perr))
 					if perr != nil {
 						// #293：哪一段失敗要看得到。第一段（offset 0）連 block 都在它身上，
 						// 它是不是那個「每次都超時」的段，只有帳本上寫出來才分辨得開。
@@ -2730,9 +2830,14 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				}
 			} else if ok {
 				res.Status = "ingested"
-				lane.good() // #297：連續成功 ⇒ 並行數慢慢爬回上限
+				if extractTookSec >= slowSyncSec {
+					lane.slow() // #458：這份等了很久才回 ⇒ 一次只送一份，不讓後面的在模型那排隊
+				} else {
+					lane.fast() // #297：連續成功 ⇒ 並行數慢慢爬回上限
+				}
 				// 記下是誰萃的（t73/leo 07-27）：換萃取器時才分辨得出哪些卡是舊的。
 				m.MarkIngestedBy(ev.Path, ev.SourceHash, now, cfg.Extractor)
+				m.SettlePassagesSent(ev.Path) // #487：卡送完了 ⇒ 先前送的原文段落轉成「原稿段落」記帳（下架／縮短才刪得到）
 				if e := m.Entries[ev.Path]; e != nil && extractTookSec > 0 {
 					e.LastTookSec = extractTookSec // #458 ④：「成功，花了 N 秒」
 				}
@@ -2856,6 +2961,16 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 				out = append(out, res)
 				return
 			}
+			if e1 := m.Entries[ev.Path]; e1 != nil && e1.PassagesSentCount > 0 { // #487：它自己送過原文段落，下架要一起刪
+				mach1 := cfg.machineIdentity()
+				if perr := cfg.trimPassages(cfg.passagePoster(stepTakedown, ev.Path, false), ev.Path, pageNameOf(ev.Path),
+					cfg.libraryFor(absRoot), mach1.ID, mach1.Label, e1.PassagesSentCount); perr != nil {
+					res.Status, res.Error = "failed", perr.Error()
+					exit = 1
+					out = append(out, res)
+					return
+				}
+			}
 			res.Status = "removed"
 			delete(m.Entries, ev.Path)
 			saveManifest()
@@ -2871,12 +2986,12 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 		}
 		paceFor(cfg) // 2026-08-07：下架一樣是觸發雲端 workflow，同樣節流
 		// arcrun-rag#213：走過續讀機制的大檔，概念卡各自有自己的 page_name
-		// 上雲（見上面 ingest 分支的 multiCard）——下架也要逐一補上，不然
+		// 上雲（見上面 ingest 分支「每一張卡都送」）——下架也要逐一補上，不然
 		// hub 沒了、概念卡卻永遠留在雲端（孤兒）。**要在 RemoveWikiDoc 清掉
 		// manifest 紀錄之前**先問到卡名單，晚了就問不到了。
 		// arcrun-rag#255：概念卡的三元組有自己的名字、關係多的卡被切過段 ⇒ 每一批各補一發
 		//（頁名＋triplet_scope；細節見 cardslice.go 的 planTakedownCalls）。
-		extraTakedowns := planTakedownCalls(absRoot, ev.Path, docWentThroughResumable(absRoot, ev.Path))
+		extraTakedowns := planTakedownCalls(absRoot, ev.Path, true)
 		// 下架＝POST {page_name, path} 進 rag_takedown_direct（按 page_name 讀 kbdb blocks
 		// 標 deprecated，不碰 R2；獨立於 rag_ingest 的 __CARDS_PREFIX__ 閘——direct 模式檔在
 		// 資料夾根，會被 rag_ingest 的前綴閘擋掉，故自帶不含前綴閘的下架 workflow）。
@@ -2889,6 +3004,9 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 		srcTrim := 0 // #296：卡片模式的檔若另外補過原稿段落，下架時段落也要刪
 		if e0 := m.Entries[ev.Path]; e0 != nil && !e0.PassageMode {
 			srcTrim = e0.SrcPassageCount
+			if e0.PassagesSentCount > srcTrim {
+				srcTrim = e0.PassagesSentCount // #487：段落送了、卡還沒好就被刪
+			}
 		}
 		status, _, perr := cfg.postJSON(stepTakedown, cfg.triggerURL(cfg.RemovedWF), map[string]any{
 			"page_name":     pageNameOf(ev.Path),
@@ -3136,6 +3254,8 @@ func runDirect(args []string) int {
 	// （留著空轉的回寫邏輯會讓未來的人以為 claude 路還活著＝錯誤的環境信號。）
 
 	lastRoundBusy := true
+	roundNo := 0
+	evLog("小幫手引擎啟動：看守 %s，每 %d 秒一輪，版本 %s", strings.Join(cfg.Folders(), "、"), cfg.PollSec, daemonVersion())
 	runOne := func(force bool) int {
 		// 🔴 t191（leo 08-04，issue #17）：「按『立刻同步』後**很快就回到「看守中」**，
 		//    看起來好像就做完了，這時使用者一看沒做完啊，就覺得是 bug」。
@@ -3154,7 +3274,12 @@ func runDirect(args []string) int {
 			Phase string `json:"phase"`
 		}{time.Now().Format(time.RFC3339), "start"})
 
+		roundNo++
+		roundStarted := time.Now()
+		evLog("有效設定：narrative_route=%q（空白＝預設：先送原文段落、再萃知識卡；cards＝只萃卡；passages＝只送段落）", cfg.NarrativeRoute)
+		evLog("第 %d 輪開始（%s；看守 %d 個資料夾）", roundNo, map[bool]string{true: "按了立即同步", false: "定時／偵測到變動"}[force], len(cfg.Folders()))
 		results, exit, _ := RunDirectOnce(roundConfig(cfg, force), *dryRun)
+		evLog("第 %d 輪結束，用了 %s，%s", roundNo, evSec(time.Since(roundStarted)), summarizeResults(results))
 		lastRoundBusy = roundDidWork(results)
 		printJSONLine(struct {
 			At      string         `json:"at"`
@@ -3202,9 +3327,12 @@ func runDirect(args []string) int {
 	}
 	fmt.Fprintf(os.Stderr, "collector direct daemon 啟動：監看 %s → %s（每 %ds 掃一輪）\n",
 		strings.Join(cfg.Folders(), "、"), strings.Join(dests, "、"), cfg.PollSec)
+	signalPath := SyncNowSignalPath(cfg.Manifest)
+	// #487：首輪也要能被「立即同步」叫到，看門 goroutine 在首輪開跑前就啟動。
+	syncNowCh, stopWatch := startSyncNowWatcher(signalPath)
+	defer stopWatch()
 	runOne(false)
 
-	signalPath := SyncNowSignalPath(cfg.Manifest)
 	basePoll := time.Duration(cfg.PollSec) * time.Second
 	// 🔴 inkstone/arcrun-rag（閒置吃滿 CPU，leo 2026-11-17 實測 0.18.119 連跑 7 天 CPU 87%）：
 	//    每一輪＝每個帳號各自把每個看守資料夾整棵走一遍（逐檔 stat＋.gitignore 比對＋讀寫帳本 JSON），
@@ -3218,11 +3346,46 @@ func runDirect(args []string) int {
 	// inkstone/arcrun-rag#428：退避到最長 60 秒之後，改了檔要等很久才有動靜。
 	// 輕量探針（只比對檔數／大小／修改時間，見 changeprobe.go）發現變更就提前開一輪，
 	// 並把間隔拉回基本值；沒變更時什麼都不做，所以閒置 CPU 不增加。
-	probe := &changeProbe{roots: cfg.Folders}
+	probe := &changeProbe{roots: func() []string { return cfg.Folders() }}
 	probe.Rebase(time.Now())
+	// 🔴 #487 第 92 則：加資料夾不可以中斷正在跑的檔。以前 App 一存設定就把整個引擎重啟，
+	// 進行中的萃取（等雲端回應的那一份）就這樣被丟掉。現在引擎自己在**兩輪之間**重讀設定，
+	// 內容真的變了才套用；進行中的那一輪照樣跑完。
+	cfgStamp := configFileStamp(*configPath)
+	reloadCfgIfChanged := func() {
+		st := configFileStamp(*configPath)
+		if st == cfgStamp || st == "" {
+			return
+		}
+		nc, lerr := LoadDirectConfig(*configPath)
+		if lerr != nil {
+			evLog("設定檔有變動但讀不進來，沿用原本的設定：%s", evErr(lerr))
+			cfgStamp = st
+			return
+		}
+		if *strict {
+			nc.LintStrict = true
+		}
+		UpgradeLegacyKeys(nc, *configPath)
+		before := strings.Join(cfg.Folders(), "、")
+		cfg = nc
+		cfgStamp = configFileStamp(*configPath)
+		basePoll = time.Duration(cfg.PollSec) * time.Second
+		evLog("設定檔有變動，已在兩輪之間套用（沒有中斷進行中的檔）：看守 %s（原本 %s）", strings.Join(cfg.Folders(), "、"), before)
+		probe.Rebase(time.Now())
+		lastRun = time.Time{} // 馬上開一輪，新資料夾不用等
+	}
 	for {
-		time.Sleep(checkInterval)
-		if consumeSyncNowSignal(signalPath) {
+		reloadCfgIfChanged()
+		pressed := false
+		select {
+		case <-syncNowCh:
+			pressed = true
+		case <-time.After(checkInterval):
+		case <-directLoopStopForTest:
+			return 0
+		}
+		if pressed {
 			probe.Rebase(time.Now())
 			runOne(true) // #256：按「立刻同步」＝這一輪忽略退避與次數上限（以前沒人把 ForceSync 設成 true）
 			lastRun = time.Now()
@@ -3230,12 +3393,27 @@ func runDirect(args []string) int {
 			continue
 		}
 		if time.Since(lastRun) >= pollInterval || probe.Check(time.Now()) {
+			evLog("開一輪：%s", map[bool]string{true: "到了輪詢時間", false: "偵測到資料夾有變動"}[time.Since(lastRun) >= pollInterval])
 			probe.Rebase(time.Now())
 			runOne(false)
 			lastRun = time.Now()
 			pollInterval = nextPollInterval(pollInterval, basePoll, cfg.idleMaxPoll(), lastRoundBusy)
 		}
 	}
+}
+
+// directLoopStopForTest＝只給測試用：關掉它，常駐迴圈就結束（正式行程裡永遠是 nil，不會有動靜）。
+var directLoopStopForTest <-chan struct{}
+
+// configFileStamp＝設定檔內容的指紋（讀不到回空字串）。用內容不用修改時間：
+// App 每次存檔都會動到修改時間，內容沒變就不該重載。
+func configFileStamp(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
 
 // defaultIdleMaxPollSec＝連續沒事做時，兩輪之間最長隔多久（秒）。
@@ -3348,4 +3526,76 @@ func sliceTagged(err error, n, total int, sl cardSlice) error {
 		return err
 	}
 	return &sliceErr{err: err, n: n, total: total, offset: sl.Offset, scope: sl.Scope}
+}
+
+// logScanSummary 把「這一輪掃到什麼」寫進 app.log：事件數、哪些檔沒收與原因（含 .gitignore 剪掉的目錄）。
+// 與上一輪相同就不重複寫（閒置輪每 5～60 秒掃一次）。只記檔名與計數，不記內容。
+func logScanSummary(absRoot, library string, payload *TriggerPayload) {
+	if payload == nil {
+		return
+	}
+	var evs []string
+	byType := map[string]int{}
+	for _, ev := range payload.Events {
+		byType[ev.Type]++
+		if len(evs) < 40 {
+			evs = append(evs, ev.Type+":"+ev.Path)
+		}
+	}
+	var dirs []string
+	for i, d := range payload.AllExcludedDirs {
+		if i >= 40 {
+			break
+		}
+		dirs = append(dirs, d.Path+"（"+d.Reason+"）")
+	}
+	sig := fmt.Sprintf("%v|%v|%v|%v|%d|%d", evs, payload.ScanNotes, dirs, byType, payload.ScanNotesMore, payload.ExcludedByPlan)
+	if !evScanChanged(absRoot, sig) {
+		return
+	}
+	evLog("掃描 %s（庫 %s）：待處理 %d 件 %v；收檔策略擋掉 %d 個檔、剪掉 %d 個目錄；點名略過的檔 %d 個%s",
+		absRoot, library, len(payload.Events), byType, payload.ExcludedByPlan, payload.ExcludedDirCount,
+		len(payload.ScanNotes)+payload.ScanNotesMore, map[bool]string{true: "（下列只列前幾個）", false: ""}[payload.ScanNotesMore > 0])
+	if len(evs) > 0 {
+		evLog("掃描 %s：待處理的檔 %s", absRoot, strings.Join(evs, "；"))
+	}
+	if len(dirs) > 0 {
+		evLog("掃描 %s：整個目錄不收 %s", absRoot, strings.Join(dirs, "；"))
+	}
+	if len(payload.ScanNotes) > 0 {
+		evLog("掃描 %s：沒收的檔 %s", absRoot, strings.Join(payload.ScanNotes, "；"))
+	}
+}
+
+// logFileOutcome 記一份檔這次處理的結局：狀態、理由（雙胞胎／空結果／失敗各自寫明）、花了多久。
+func logFileOutcome(path string, out []DirectResult, took time.Duration) {
+	if len(out) == 0 {
+		evLog("檔 %s：這次處理沒有產生結果（%s）", path, evSec(took))
+		return
+	}
+	for _, r := range out {
+		why := r.Error
+		switch {
+		case r.Status == "ingested" && strings.HasPrefix(why, "內容和「"):
+			why = "雙胞胎：" + why + "（沒有另外萃取、沒有送模型、雲端不會多出這份的卡）"
+		case r.Status == "ingested" && why == "":
+			why = "已送上知識庫並記為完成"
+		}
+		evLog("檔 %s：結局 %s%s，HTTP %d，共 %s。%s", path, r.Status, map[bool]string{true: "（" + r.Type + "）", false: ""}[r.Type != ""], r.HTTPStatus, evSec(took), evOneLine(why, 280))
+	}
+}
+
+// summarizeResults 把一輪的結果數成一句（各狀態幾件）。
+func summarizeResults(results []DirectResult) string {
+	by := map[string]int{}
+	for _, r := range results {
+		switch r.Type {
+		case "added", "modified", "changed", "renamed", "removed", "folder_takedown":
+			by[r.Status]++ // 只數「檔」的結果；資料夾總覽等機械卡不混進來
+		}
+	}
+	if len(by) == 0 {
+		return "沒有檔案需要處理"
+	}
+	return fmt.Sprintf("各狀態件數 %v", by)
 }

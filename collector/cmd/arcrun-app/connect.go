@@ -210,50 +210,52 @@ func (a *App) Connect(portalURL, email, password string) error {
 	if err != nil {
 		return err
 	}
-	cfg, _ := loadCfg()
-	// 用戶貼的是網頁網址、而實際連到的 API 是另一個位址（私有雲網頁與 API 不同埠）⇒ 記下網頁網址，
-	// 「開啟知識庫網頁」才開得對（inkstone/arcrun-rag#389）。貼的就是 API 位址時不知道網頁在哪，留空。
-	webURL := ""
-	if typed, err := normalizePortalURL(portalURL); err == nil && typed != r.reached {
-		webURL = typed
-	}
-
-	newHost := hostOf(r.Config.CypherURL)
-	for i := range cfg.Accounts {
-		if hostOf(cfg.Accounts[i].CypherURL) == newHost {
-			// 同一個實例＝更新連線資訊，**保留既有 watch_folders**（改密碼不該清掉資料夾）
-			cfg.Accounts[i].CypherURL = r.Config.CypherURL
-			if webURL != "" {
-				cfg.Accounts[i].PortalURL = webURL
-			}
-			cfg.Accounts[i].Namespace = r.Config.Namespace
-			cfg.Accounts[i].APIKey = r.Config.Namespace
-			if r.Config.KbdbKey != "" { // 舊雲端不回這欄：不要把已存的憑證洗成空
-				cfg.Accounts[i].KbdbKey = r.Config.KbdbKey
-			}
-			cfg.Accounts[i].Email = r.Config.Email
-			cfg.Accounts[i].InstanceName = r.Config.InstanceName
-			return saveCfg(cfg)
+	// 🔴 #487：網路那段（換設定）已經做完；讀→改→寫在 updateCfg 鎖內做，不蓋掉同時發生的別的修改。
+	return updateCfgOpt("連線知識庫帳號", true, func(cfg *directConfig) (bool, error) {
+		// 用戶貼的是網頁網址、而實際連到的 API 是另一個位址（私有雲網頁與 API 不同埠）⇒ 記下網頁網址，
+		// 「開啟知識庫網頁」才開得對（inkstone/arcrun-rag#389）。貼的就是 API 位址時不知道網頁在哪，留空。
+		webURL := ""
+		if typed, err := normalizePortalURL(portalURL); err == nil && typed != r.reached {
+			webURL = typed
 		}
-	}
-	// 不同實例＝新增一個帳號。**不覆蓋舊帳號**——t86 事故的教訓：
-	// 舊實例的資料夾若被帶進新實例，等於把別人的檔案同步到另一個知識庫（個資外洩）。
-	wasFirstEver := len(cfg.Accounts) == 0 // 這台機器至今從沒連過任何知識庫帳號
-	cfg.Accounts = append(cfg.Accounts, accountCfg{
-		InstanceName: r.Config.InstanceName,
-		Email:        r.Config.Email,
-		CypherURL:    r.Config.CypherURL,
-		PortalURL:    webURL,
-		Namespace:    r.Config.Namespace,
-		APIKey:       r.Config.Namespace,
-		KbdbKey:      r.Config.KbdbKey,
+
+		newHost := hostOf(r.Config.CypherURL)
+		for i := range cfg.Accounts {
+			if hostOf(cfg.Accounts[i].CypherURL) == newHost {
+				// 同一個實例＝更新連線資訊，**保留既有 watch_folders**（改密碼不該清掉資料夾）
+				cfg.Accounts[i].CypherURL = r.Config.CypherURL
+				if webURL != "" {
+					cfg.Accounts[i].PortalURL = webURL
+				}
+				cfg.Accounts[i].Namespace = r.Config.Namespace
+				cfg.Accounts[i].APIKey = r.Config.Namespace
+				if r.Config.KbdbKey != "" { // 舊雲端不回這欄：不要把已存的憑證洗成空
+					cfg.Accounts[i].KbdbKey = r.Config.KbdbKey
+				}
+				cfg.Accounts[i].Email = r.Config.Email
+				cfg.Accounts[i].InstanceName = r.Config.InstanceName
+				return true, nil
+			}
+		}
+		// 不同實例＝新增一個帳號。**不覆蓋舊帳號**——t86 事故的教訓：
+		// 舊實例的資料夾若被帶進新實例，等於把別人的檔案同步到另一個知識庫（個資外洩）。
+		wasFirstEver := len(cfg.Accounts) == 0 // 這台機器至今從沒連過任何知識庫帳號
+		cfg.Accounts = append(cfg.Accounts, accountCfg{
+			InstanceName: r.Config.InstanceName,
+			Email:        r.Config.Email,
+			CypherURL:    r.Config.CypherURL,
+			PortalURL:    webURL,
+			Namespace:    r.Config.Namespace,
+			APIKey:       r.Config.Namespace,
+			KbdbKey:      r.Config.KbdbKey,
+		})
+		if wasFirstEver {
+			// leo 2026-08-08：全新安裝自動裝一個「可刪除的預設庫」，讓使用者不必
+			// 自己選資料夾也能立刻看到「丟檔 → 知識卡 → 搜得到」整條路（見 default_library.go）。
+			seedDefaultLibraryIfFirstEver(cfg, len(cfg.Accounts)-1)
+		}
+		return true, nil
 	})
-	if wasFirstEver {
-		// leo 2026-08-08：全新安裝自動裝一個「可刪除的預設庫」，讓使用者不必
-		// 自己選資料夾也能立刻看到「丟檔 → 知識卡 → 搜得到」整條路（見 default_library.go）。
-		seedDefaultLibraryIfFirstEver(cfg, len(cfg.Accounts)-1)
-	}
-	return saveCfg(cfg)
 }
 
 func hostOf(s string) string {
@@ -269,27 +271,47 @@ func repairSavedEndpoints() {
 	if err != nil {
 		return
 	}
-	accounts, _ := cfg.raw["accounts"].([]any)
 	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	changed := false
-	repair := func(account map[string]any) {
+	// 探測要連網，不能在設定檔的鎖裡做：先在鎖外算出「舊網址→修好的網址」，
+	// 再進鎖內重讀最新設定、只改網址仍是舊值的帳號（inkstone/arcrun-rag#487：
+	// 不沿用鎖外舊快照整份寫回，否則會蓋掉這段時間使用者加的資料夾）。
+	fixes := map[string]string{}
+	probe := func(account map[string]any) {
 		raw, _ := account["cypher_url"].(string)
 		if fixed := verifiedTLSOrigin(raw, client); fixed != raw {
-			account["cypher_url"] = fixed
-			changed = true
+			fixes[raw] = fixed
 		}
 	}
+	accounts, _ := cfg.raw["accounts"].([]any)
 	if len(accounts) == 0 {
-		repair(cfg.raw)
+		probe(cfg.raw)
 	}
 	for _, entry := range accounts {
 		if a, ok := entry.(map[string]any); ok {
-			repair(a)
+			probe(a)
 		}
 	}
-	if changed {
-		if err := writeRawCfg(cfg.raw); err != nil {
-			appLog("HTTPS 網址修復未能儲存：%v", err)
+	if len(fixes) == 0 {
+		return
+	}
+	err = updateCfgRaw("啟動時修復 HTTPS 網址", func(c *directConfig) error {
+		apply := func(account map[string]any) {
+			if raw, _ := account["cypher_url"].(string); fixes[raw] != "" {
+				account["cypher_url"] = fixes[raw]
+			}
 		}
+		accs, _ := c.raw["accounts"].([]any)
+		if len(accs) == 0 {
+			apply(c.raw)
+		}
+		for _, entry := range accs {
+			if a, ok := entry.(map[string]any); ok {
+				apply(a)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		appLog("HTTPS 網址修復未能儲存：%v", err)
 	}
 }

@@ -27,6 +27,7 @@ import (
 	runtime2 "runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	collector "arcrun-rag/collector"
@@ -183,6 +184,13 @@ func extLabel(ext string) string {
 // loadCfg 同時保留原始 map ⇒ 回寫時**不會弄丟我們沒宣告的欄位**
 // （config 裡還有 poll_interval_sec、libraries 等，漏寫就等於幫用戶刪設定）。
 func loadCfg() (*directConfig, error) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	return loadCfgLocked()
+}
+
+// loadCfgLocked＝呼叫端已經握著 cfgMu（updateCfg 內、或 loadCfg 自己）才能用。
+func loadCfgLocked() (*directConfig, error) {
 	b, err := os.ReadFile(configPath())
 	if err != nil {
 		return &directConfig{raw: map[string]any{}}, err
@@ -212,7 +220,7 @@ func loadCfg() (*directConfig, error) {
 	}
 	if fillRequired(c.raw) || scrubbed {
 		if out, err := json.MarshalIndent(c.raw, "", "  "); err == nil {
-			_ = os.WriteFile(configPath(), out, 0o600)
+			_ = atomicWriteFile(configPath(), out, 0o600)
 		}
 		if m, ok := c.raw["manifest"].(string); ok {
 			c.Manifest = m
@@ -295,7 +303,9 @@ func fillRequired(raw map[string]any) bool {
 	return changed
 }
 
-func saveCfg(c *directConfig) error {
+func saveCfg(c *directConfig) error { return saveCfgAs("存檔", c) }
+
+func saveCfgAs(action string, c *directConfig) error {
 	if c.raw == nil {
 		c.raw = map[string]any{}
 	}
@@ -319,11 +329,16 @@ func saveCfg(c *directConfig) error {
 	//    ——**「我這台好好的」正是這個 bug 能活到封測的原因**。
 	fillRequired(c.raw)
 
-	return writeRawCfg(c.raw)
+	return writeRawCfgAs(action, c.raw)
 }
 
 // writeRawCfg 把 raw map 原樣寫回 config.json（0600）。
-func writeRawCfg(raw map[string]any) error {
+func writeRawCfg(raw map[string]any) error { return writeRawCfgAs("寫回", raw) }
+
+// writeRawCfgAs＝寫回並留一行紀錄（inkstone/arcrun-rag#487）：時間（appLog 自帶）、動作、
+// 寫入後看守幾個、收回中幾個。不含路徑以外的任何憑證欄位。出事時 app.log 一眼看得出
+// 「設定是誰在什麼時候改成這樣」，不必再靠推測。
+func writeRawCfgAs(action string, raw map[string]any) error {
 	out, err := json.MarshalIndent(raw, "", "  ")
 	if err != nil {
 		return err
@@ -331,7 +346,83 @@ func writeRawCfg(raw map[string]any) error {
 	if err := os.MkdirAll(appDir(), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(configPath(), out, 0o600)
+	if err := atomicWriteFile(configPath(), out, 0o600); err != nil {
+		return err
+	}
+	w, r := countFolders(raw)
+	appLog("設定檔已寫入：%s｜寫入後看守 %d 個資料夾、收回中 %d 個", action, w, r)
+	return nil
+}
+
+func countFolders(raw map[string]any) (watch, retiring int) {
+	accs, _ := raw["accounts"].([]any)
+	for _, a := range accs {
+		m, ok := a.(map[string]any)
+		if !ok {
+			continue
+		}
+		if l, ok := m["watch_folders"].([]any); ok {
+			watch += len(l)
+		}
+		if l, ok := m["retiring_folders"].([]any); ok {
+			retiring += len(l)
+		}
+	}
+	return
+}
+
+// cfgMu＝config.json 的「讀→改→寫」交易鎖（inkstone/arcrun-rag#487）。
+//
+// 為什麼要有：畫面每秒呼叫一次 GetState（會清掉收乾淨的收回資料夾、清預設庫引用並存檔），
+// 使用者按「加資料夾」「移除」也各自「讀整份→改→寫整份」。三條路沒有鎖，後寫的那份
+// 用它「讀的當下」的舊快照把先寫的整個蓋掉——新加的資料夾就這樣消失，引擎重啟後看守 0 個。
+// 且寫檔不是原子的，另一邊讀到寫一半的檔會得到壞 JSON（loadCfg 會回空設定）。
+//
+// 規則：要改設定一律走 updateCfg（鎖內重新讀最新、改、存）；只讀走 loadCfg。
+var cfgMu sync.Mutex
+
+// updateCfg 在鎖內重新讀最新設定，交給 fn 修改；fn 回 changed=true 才存檔。
+// fn 要根據「鎖內讀到的最新設定」判斷，不可沿用鎖外讀到的舊資料。
+func updateCfg(action string, fn func(c *directConfig) (changed bool, err error)) error {
+	return updateCfgOpt(action, false, fn)
+}
+
+// updateCfgOpt：lenient＝讀不到／讀壞設定時仍以空設定繼續（Connect 首次連線用，維持原行為）；
+// 否則只容許「檔案還不存在」，壞檔回錯不硬蓋。
+func updateCfgOpt(action string, lenient bool, fn func(c *directConfig) (changed bool, err error)) error {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	c, err := loadCfgLocked()
+	if err != nil && !lenient && !os.IsNotExist(err) {
+		return err
+	}
+	changed, err := fn(c)
+	if err != nil || !changed {
+		return err
+	}
+	return saveCfgAs(action, c)
+}
+
+// atomicWriteFile 先寫同目錄暫存檔再改名：別的行程／執行緒讀到的永遠是完整的一份。
+// 改名失敗（Windows 防毒／索引器暫時鎖住目標）退回直接覆寫，至少寫得進去。
+func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return os.WriteFile(path, data, perm)
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(name)
+		return os.WriteFile(path, data, perm)
+	}
+	_ = os.Chmod(name, perm)
+	if err := os.Rename(name, path); err != nil {
+		_ = os.Remove(name)
+		return os.WriteFile(path, data, perm)
+	}
+	return nil
 }
 
 // ── 前端要的資料形狀 ──
@@ -845,30 +936,30 @@ func buildSteps(s syncStatus, syncing bool) []Step {
 // GetState 是前端每秒拉一次的單一入口。
 func (a *App) GetState() UIState {
 	st := UIState{Version: version}
-	cfg, _ := loadCfg()
+	sync := loadSyncStatus()
 
 	// 預設庫的實體資料夾若已經被使用者刪掉，把 config 裡的殘留引用清掉——
 	// 不留幽靈資料、也不會讓 collector 每輪都對著不存在的資料夾報錯（見 default_library.go）。
 	// 資料夾本身「會不會長回來」由 seedDefaultLibraryIfFirstEver 的 marker 檔擋住，這裡不會重種。
-	if pruneMissingDefaultLibrary(cfg) {
-		if err := saveCfg(cfg); err != nil {
-			appLog("清理已刪除的預設庫引用失敗：%v", err)
-		} else {
-			restartWatch()
-		}
-	}
-
-	sync := loadSyncStatus()
-
+	//
+	// 🔴 #487：兩件清理都在 updateCfg 鎖內「重新讀最新設定」再改——
+	// 以前是鎖外讀一份、算完再整份寫回，使用者剛加的資料夾會被這份舊快照蓋掉。
 	// arcrun-rag#46：collector 說收乾淨了的資料夾，這裡才真的從設定裡消失
-	// （App 是 config.json 的唯一寫入者，見 pruneFinishedRetirements）。
-	if pruneFinishedRetirements(cfg, sync) {
-		if err := saveCfg(cfg); err != nil {
-			appLog("清理已收回的資料夾失敗：%v", err)
-		} else {
-			restartWatch()
+	// （寫入只走 updateCfg，見 cfgMu）。
+	pruned := false
+	if err := updateCfg("畫面清理（預設庫引用／收乾淨的收回資料夾）", func(c *directConfig) (bool, error) {
+		ch := pruneMissingDefaultLibrary(c)
+		if pruneFinishedRetirements(c, sync) {
+			ch = true
 		}
+		pruned = ch
+		return ch, nil
+	}); err != nil {
+		appLog("畫面清理設定失敗：%v", err)
+	} else if pruned {
+		restartWatch()
 	}
+	cfg, _ := loadCfg()
 
 	engineSyncing := collectorAlive() && collectorSyncing()
 	alive := collectorAlive()
@@ -1156,6 +1247,7 @@ func (a *App) SyncNow() error {
 	if err := os.MkdirAll(appDir(), 0o755); err != nil {
 		return err
 	}
+	appLog("使用者按了「立即同步」，已寫下訊號檔（小幫手引擎下一秒內會收到並開一輪，收到時會再記一行）")
 	return os.WriteFile(syncNowSignal(), []byte{}, 0o644)
 }
 
@@ -1173,32 +1265,44 @@ func (a *App) AddFolder(accIdx int, path string) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
-	cfg, err := loadCfg()
+	added := false
+	accName := ""
+	err := updateCfg("使用者加資料夾 "+path, func(cfg *directConfig) (bool, error) {
+		if accIdx < 0 || accIdx >= len(cfg.Accounts) {
+			return false, fmt.Errorf("找不到這個知識庫帳號")
+		}
+		for _, f := range cfg.Accounts[accIdx].WatchFolders {
+			if f == path {
+				return false, nil // 已經在看守了，不重複加
+			}
+		}
+		// arcrun-rag#46：正在收回中的資料夾不能同時又加回來看守——那會變成
+		// 「一邊撤除、一邊重新上傳同一批檔」，兩條路互相打架，結果不可預測。
+		// 擋一次比事後對帳容易解釋，訊息要告訴使用者現在是什麼狀況、該怎麼辦。
+		for _, f := range cfg.Accounts[accIdx].RetiringFolders {
+			if f == path {
+				return false, fmt.Errorf("這個資料夾正在從雲端收回資料，等它收完再加回來（可在畫面上看到進度）")
+			}
+		}
+		cfg.Accounts[accIdx].WatchFolders = append(cfg.Accounts[accIdx].WatchFolders, path)
+		sort.Strings(cfg.Accounts[accIdx].WatchFolders)
+		accName = accountName(cfg.Accounts[accIdx])
+		added = true
+		return true, nil
+	})
 	if err != nil {
 		return err
 	}
-	if accIdx < 0 || accIdx >= len(cfg.Accounts) {
-		return fmt.Errorf("找不到這個知識庫帳號")
-	}
-	for _, f := range cfg.Accounts[accIdx].WatchFolders {
-		if f == path {
-			return nil // 已經在看守了，不重複加
+	if added {
+		// 🔴 #487 第 92 則：引擎正在跑時不重啟——重啟會把進行中的萃取丟掉。
+		// 引擎會在兩輪之間自己重讀設定、套用新資料夾。引擎沒在跑（剛裝好、暫停中、已停止）才走重啟。
+		if engineRunning() {
+			appLog("使用者加了資料夾 %s（帳號 %s），設定已存；引擎在跑，不重啟，等它兩輪之間自己套用", path, accName)
+		} else {
+			appLog("使用者加了資料夾 %s（帳號 %s），設定已存，現在重啟看守讓它生效", path, accName)
+			restartWatch()
 		}
 	}
-	// arcrun-rag#46：正在收回中的資料夾不能同時又加回來看守——那會變成
-	// 「一邊撤除、一邊重新上傳同一批檔」，兩條路互相打架，結果不可預測。
-	// 擋一次比事後對帳容易解釋，訊息要告訴使用者現在是什麼狀況、該怎麼辦。
-	for _, f := range cfg.Accounts[accIdx].RetiringFolders {
-		if f == path {
-			return fmt.Errorf("這個資料夾正在從雲端收回資料，等它收完再加回來（可在畫面上看到進度）")
-		}
-	}
-	cfg.Accounts[accIdx].WatchFolders = append(cfg.Accounts[accIdx].WatchFolders, path)
-	sort.Strings(cfg.Accounts[accIdx].WatchFolders)
-	if err := saveCfg(cfg); err != nil {
-		return err
-	}
-	restartWatch() // 立刻生效，不必等下一輪
 	return nil
 }
 
@@ -1235,44 +1339,52 @@ func (a *App) AddFolder(accIdx int, path string) error {
 // 🔴 順序不可顛倒：**先把資料夾從 WatchFolders 拿掉並重啟看守，再刪本地產物。**
 // 反過來的話 collector 還看著那個根，剛刪掉的 `.wiki/` 下一輪就長回來。
 func (a *App) RemoveFolder(accIdx int, path string, takedown, cleanupLocal bool) error {
-	cfg, err := loadCfg()
+	var found bool
+	var others []string
+	var accName string
+	action := "使用者移除資料夾（只停同步）" + path
+	if takedown {
+		action = "使用者移除資料夾（雲端也收回）" + path
+	}
+	err := updateCfg(action, func(cfg *directConfig) (bool, error) {
+		if accIdx < 0 || accIdx >= len(cfg.Accounts) {
+			return false, fmt.Errorf("找不到這個知識庫帳號")
+		}
+		accName = accountName(cfg.Accounts[accIdx])
+		keep := []string{}
+		for _, f := range cfg.Accounts[accIdx].WatchFolders {
+			if f != path {
+				keep = append(keep, f)
+			} else {
+				found = true
+			}
+		}
+		cfg.Accounts[accIdx].WatchFolders = keep
+		if takedown && found {
+			// 只在「本來真的在看守」時排撤除——否則重複按會排出一堆重複待辦。
+			already := false
+			for _, f := range cfg.Accounts[accIdx].RetiringFolders {
+				if f == path {
+					already = true
+				}
+			}
+			if !already {
+				cfg.Accounts[accIdx].RetiringFolders = append(cfg.Accounts[accIdx].RetiringFolders, path)
+			}
+		}
+		others = cfg.otherWatchedRoots(accIdx, path)
+		return true, nil
+	})
 	if err != nil {
 		return err
 	}
-	if accIdx < 0 || accIdx >= len(cfg.Accounts) {
-		return fmt.Errorf("找不到這個知識庫帳號")
-	}
-	keep := []string{}
-	found := false
-	for _, f := range cfg.Accounts[accIdx].WatchFolders {
-		if f != path {
-			keep = append(keep, f)
-		} else {
-			found = true
-		}
-	}
-	cfg.Accounts[accIdx].WatchFolders = keep
-	if takedown && found {
-		// 只在「本來真的在看守」時排撤除——否則重複按會排出一堆重複待辦。
-		already := false
-		for _, f := range cfg.Accounts[accIdx].RetiringFolders {
-			if f == path {
-				already = true
-			}
-		}
-		if !already {
-			cfg.Accounts[accIdx].RetiringFolders = append(cfg.Accounts[accIdx].RetiringFolders, path)
-		}
-	}
-	if err := saveCfg(cfg); err != nil {
-		return err
-	}
+	appLog("使用者移除了資料夾 %s（帳號 %s；原本在看守＝%v；連雲端知識一起收回＝%v；清本機產物＝%v），現在重啟看守", path, accName, found, takedown, cleanupLocal)
 	restartWatch()
 	if cleanupLocal && found {
 		// 看守已經停掉了（restartWatch 讀的是剛存下去的設定），現在刪才不會被重建。
 		// 刪不掉的那幾筆不讓整個移除失敗——資料夾已經從清單拿掉了，那是使用者要的主要結果；
 		// 清理是附帶的善後，回一個講得出「哪幾筆沒刪掉、為什麼」的錯誤就好。
-		if _, res, cerr := collector.ApplyCleanup(path, cfg.otherWatchedRoots(accIdx, path)); cerr != nil {
+		if _, res, cerr := collector.ApplyCleanup(path, others); cerr != nil {
 			return fmt.Errorf("資料夾已經移除，但清理 Arcrun RAG 建立的檔案時出錯：%w", cerr)
 		} else if len(res.Failed) > 0 {
 			return fmt.Errorf("資料夾已經移除，但有 %d 個項目刪不掉（第一個：%s——%s）",
@@ -1331,40 +1443,55 @@ func (a *App) PlanAccountRemoval(accIdx int) (*AccountRemovalPlan, error) {
 //  3. 移除第一個帳號後，原本第二個自然成為第一個（問答取 Accounts[0]，不需另外處理）；
 //     一個都不剩 ⇒ 看守停下、不重啟（collector 沒有帳號會一直 exit 2）。
 func (a *App) RemoveAccount(accIdx int) error {
-	cfg, err := loadCfg()
+	var name string
+	err := updateCfgRaw("使用者移除知識庫帳號", func(cfg *directConfig) error {
+		if accIdx < 0 || accIdx >= len(cfg.Accounts) {
+			return fmt.Errorf("找不到這個知識庫帳號")
+		}
+		if n := len(cfg.Accounts[accIdx].RetiringFolders); n > 0 {
+			return fmt.Errorf("這個知識庫還有 %d 個資料夾正在把雲端的資料收回，請等收完再移除", n)
+		}
+		name = accountName(cfg.Accounts[accIdx])
+		if cfg.raw == nil {
+			cfg.raw = map[string]any{}
+		}
+		if rawAccs, ok := cfg.raw["accounts"].([]any); ok && len(rawAccs) == len(cfg.Accounts) {
+			kept := make([]any, 0, len(rawAccs)-1)
+			kept = append(kept, rawAccs[:accIdx]...)
+			kept = append(kept, rawAccs[accIdx+1:]...)
+			cfg.raw["accounts"] = kept
+		} else {
+			// 讀不到對得上的原始陣列（不該發生）⇒ 退回 struct 版，至少刪對那一筆
+			keep := append(append([]accountCfg{}, cfg.Accounts[:accIdx]...), cfg.Accounts[accIdx+1:]...)
+			b, _ := json.Marshal(keep)
+			var v any
+			_ = json.Unmarshal(b, &v)
+			cfg.raw["accounts"] = v
+		}
+		scrubLegacyLLMKeys(cfg.raw)
+		fillRequired(cfg.raw)
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	if accIdx < 0 || accIdx >= len(cfg.Accounts) {
-		return fmt.Errorf("找不到這個知識庫帳號")
-	}
-	if n := len(cfg.Accounts[accIdx].RetiringFolders); n > 0 {
-		return fmt.Errorf("這個知識庫還有 %d 個資料夾正在把雲端的資料收回，請等收完再移除", n)
-	}
-	if cfg.raw == nil {
-		cfg.raw = map[string]any{}
-	}
-	if rawAccs, ok := cfg.raw["accounts"].([]any); ok && len(rawAccs) == len(cfg.Accounts) {
-		kept := make([]any, 0, len(rawAccs)-1)
-		kept = append(kept, rawAccs[:accIdx]...)
-		kept = append(kept, rawAccs[accIdx+1:]...)
-		cfg.raw["accounts"] = kept
-	} else {
-		// 讀不到對得上的原始陣列（不該發生）⇒ 退回 struct 版，至少刪對那一筆
-		keep := append(append([]accountCfg{}, cfg.Accounts[:accIdx]...), cfg.Accounts[accIdx+1:]...)
-		b, _ := json.Marshal(keep)
-		var v any
-		_ = json.Unmarshal(b, &v)
-		cfg.raw["accounts"] = v
-	}
-	scrubLegacyLLMKeys(cfg.raw)
-	fillRequired(cfg.raw)
-	if err := writeRawCfg(cfg.raw); err != nil {
-		return err
-	}
-	appLog("已移除知識庫帳號 #%d（%s）", accIdx, accountName(cfg.Accounts[accIdx]))
+	appLog("已移除知識庫帳號 #%d（%s）", accIdx, name)
 	restartWatch() // 沒有帳號時 restartWatch 只停不啟
 	return nil
+}
+
+// updateCfgRaw＝updateCfg 的「直接改 raw、不經 saveCfg 重新序列化」版本（RemoveAccount 用）。
+func updateCfgRaw(action string, fn func(c *directConfig) error) error {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	c, err := loadCfgLocked()
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := fn(c); err != nil {
+		return err
+	}
+	return writeRawCfgAs(action, c.raw)
 }
 
 // PlanFolderCleanup 回答「按下『連同這個資料夾裡的檔案一起清掉』會刪到哪些東西」。

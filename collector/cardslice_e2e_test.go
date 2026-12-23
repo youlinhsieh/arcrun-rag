@@ -193,6 +193,10 @@ func TestBigDocToOldCloud_HubIsStillOneCall(t *testing.T) {
 
 // 關係沒超過上限的文件卡：就算雲端是新版也不分段、不帶新欄位（與從前逐位元組相同）。
 func TestSmallHubToNewCloud_NoNewFields(t *testing.T) {
+	oldStart := extractDefaultStartBytes
+	extractDefaultStartBytes = 300_000 // 這組測試要的是「整份一發」的舊形狀，不是 0.18.150 的分段
+	resetExtractSizeForTest()
+	t.Cleanup(func() { extractDefaultStartBytes = oldStart; resetExtractSizeForTest() })
 	calls := runBigDoc(t, "1.4.103", 120)
 	hub := hubCalls(calls)
 	if len(hub) != 1 || hub[0].Scope != "" || hub[0].Offset != 0 || hub[0].Limit != 0 {

@@ -38,10 +38,16 @@ const (
 	docKindTable     docKind = "table"     // 表格類：照舊預先編譯
 )
 
+// passagesOnly＝這個資料夾選了「問到才整理」（narrative_route=passages）：只送原文段落，不萃卡（#487 第 84 則）。
+// 空值與 cards 都是預設的 LLM Wiki：每份都萃卡，原文段落也送。
+func (c *DirectConfig) passagesOnly() bool {
+	return strings.EqualFold(strings.TrimSpace(c.NarrativeRoute), narrativeRoutePassages)
+}
+
 // 路由值（config.narrative_route）。
 const (
-	narrativeRoutePassages = "passages" // 新檔的敘述類先切段進向量層（預設；空值也是它）
-	narrativeRouteCards    = "cards"    // 與改版前一致：一律萃卡（要明寫才會關掉新路）
+	narrativeRoutePassages = "passages" // 問到才整理：只送原文段落、不萃卡
+	narrativeRouteCards    = "cards"    // 預設 LLM Wiki：每份萃卡，原文段落也送（空值同它）
 )
 
 // passageChunkerRev＝切段規則的世代。改切法時加一，metadata 會記，之後可以只重切舊世代的。
@@ -146,6 +152,9 @@ func isCriticalFolder(critical []string, absRoot, relPath string) bool {
 	return false
 }
 
+// emptyCardsSuspectRunes＝走「先送原文段落、再萃卡」的檔，萃卡回 0 張卡時，原文超過這個字數就不當成「合法的空結果」（#487）。
+const emptyCardsSuspectRunes = 1500
+
 // passageRouteFor 決定一份檔這一輪走哪條路。回 (true, "") ＝ 新路；(false, 原因) ＝ 照舊萃卡。
 //
 // 條件缺一不可（任何一個不成立就是舊路，一張卡都不會少）：
@@ -159,7 +168,7 @@ func isCriticalFolder(critical []string, absRoot, relPath string) bool {
 // 轉好文字之後的第二道判型（內文大半是表格）由呼叫端再看一次 classifyDocKind。
 func (c *DirectConfig) passageRouteFor(absRoot, relPath string, e *ManifestEntry) (bool, string) {
 	if strings.EqualFold(strings.TrimSpace(c.NarrativeRoute), narrativeRouteCards) {
-		return false, "narrative_route 設為 cards（明確退回舊行為）"
+		return false, "narrative_route 明寫 cards（只萃卡、不送段落的舊行為）"
 	}
 	if isCriticalFolder(c.CriticalFolders, absRoot, relPath) {
 		return false, "關鍵資料夾，照舊預先編譯"
@@ -438,14 +447,24 @@ func (c *DirectConfig) trimPassages(
 //
 // 讀不出文字（掃描檔、空檔）回錯，由呼叫端照一般失敗處理（退避、顯示原因），不默默略過。
 func passageSourceText(cfg *DirectConfig, absRoot, relPath string, raw []byte) (string, error) {
+	t, _, _, err := passageSourceTextImg(cfg, absRoot, relPath, raw)
+	return t, err
+}
+
+// passageSourceTextImg＝passageSourceText，多回「圖頁讀了幾頁、共幾頁」（0.18.150，#487 第 98 則）：
+// 讀圖每輪有名額與時限，沒讀完的頁之後才讀到——段落要記得自己是用幾頁的文字切的，之後讀到更多才補送。
+func passageSourceTextImg(cfg *DirectConfig, absRoot, relPath string, raw []byte) (string, int, int, error) {
+	imgUsed, imgTotal := 0, 0
 	srcText, readRep, err := ConvertToTextReport(relPath, raw)
 	srcText, _ = redactSecretText(srcText, IsPlainText(relPath))
 	if (err == nil || isNoTextErr(err)) && readRep != nil && len(readRep.ImagePageNums) > 0 &&
 		strings.TrimSpace(cfg.CypherURL) != "" && strings.TrimSpace(cfg.APIKey) != "" {
 		cacheDir := filepath.Join(wikiDirFor(absRoot, ""), ".imageread-cache")
 		rd := cachedImageReader(cacheDir,
-			cloudImageReader(imageReadHTTP, workersAIReadImageURL(cfg.CypherURL), cfg.APIKey))
-		if res, rerr := readPDFImagesOpts(raw, readRep, pageNameOf(relPath), rd, imageReadOpts{IsCached: imageCacheHas(cacheDir)}); rerr == nil && res != nil {
+			cloudImageReader(imageReadClientFor(cfg.CypherURL), workersAIReadImageURL(cfg.CypherURL), cfg.APIKey))
+		imgTotal = len(readRep.ImagePageNums)
+		if res, rerr := readPDFImagesOpts(raw, readRep, pageNameOf(relPath), rd, imageReadOpts{IsCached: imageCacheHas(cacheDir), NoDeadline: cloudIsLocal(cfg.CypherURL)}); rerr == nil && res != nil {
+			imgUsed = imgTotal - len(res.Skipped)
 			if t := res.Text(); t != "" {
 				if strings.TrimSpace(srcText) == "" {
 					srcText = t
@@ -457,14 +476,14 @@ func passageSourceText(cfg *DirectConfig, absRoot, relPath string, raw []byte) (
 		}
 	}
 	if err != nil {
-		return "", fmt.Errorf("轉檔失敗（%s）：%w", relPath, err)
+		return "", 0, 0, fmt.Errorf("轉檔失敗（%s）：%w", relPath, err)
 	}
 	srcText, _ = redactSecretText(srcText, false) // 讀圖補進來的文字
 	srcText, _ = redactPersonalIDs(srcText)
 	if strings.TrimSpace(srcText) == "" {
-		return "", fmt.Errorf("轉檔後沒有文字（%s）", relPath)
+		return "", 0, 0, fmt.Errorf("轉檔後沒有文字（%s）", relPath)
 	}
-	return srcText, nil
+	return srcText, imgUsed, imgTotal, nil
 }
 
 // passagePoster 回「把一批請求打到雲端 rag_ingest_passages」的函式（帶節流、退避、逾時記帳，同送卡那條路）。
@@ -478,20 +497,30 @@ func (c *DirectConfig) passagePoster(step callStep, file string, retry bool) fun
 // ingestPassagesOf＝新路的整套：取文字（轉檔＋讀圖＋遮蔽）→ 第二道判型 → 切段 → 送出。
 // 回 (段數, 判型, 錯誤)。判型為表格時什麼都沒送，呼叫端改走舊路。
 func (c *DirectConfig) ingestPassagesOf(step callStep, absRoot, relPath string, raw []byte, sourceHash string, prevCount int, retry bool) (int, docKind, error) {
-	text, err := passageSourceText(c, absRoot, relPath, raw)
+	n, kind, _, _, _, err := c.ingestPassagesOfImg(step, absRoot, relPath, raw, sourceHash, prevCount, retry, -1)
+	return n, kind, err
+}
+
+// ingestPassagesOfImg＝ingestPassagesOf，多帶 prevUsed（上次送段落時圖頁讀了幾頁；<0＝沒有紀錄）、多回 (used, total, skipped)。
+// 同一版原稿、這次讀到的圖頁沒有比上次多 ⇒ 不重送（skipped＝true，段數照舊回 prevCount）。
+func (c *DirectConfig) ingestPassagesOfImg(step callStep, absRoot, relPath string, raw []byte, sourceHash string, prevCount int, retry bool, prevUsed int) (int, docKind, int, int, bool, error) {
+	text, used, total, err := passageSourceTextImg(c, absRoot, relPath, raw)
 	if err != nil {
-		return 0, docKindNarrative, err
+		return 0, docKindNarrative, 0, 0, false, err
 	}
 	if classifyDocKind(relPath, text) == docKindTable {
-		return 0, docKindTable, nil
+		return 0, docKindTable, used, total, false, nil
+	}
+	if prevUsed >= 0 && used <= prevUsed {
+		return prevCount, docKindNarrative, used, total, true, nil
 	}
 	mach := c.machineIdentity()
 	lib := c.libraryFor(absRoot)
 	ps := chunkNarrative(pageNameOf(relPath), text)
 	if len(ps) == 0 {
-		return 0, docKindNarrative, fmt.Errorf("切不出任何段落（%s）", relPath)
+		return 0, docKindNarrative, used, total, false, fmt.Errorf("切不出任何段落（%s）", relPath)
 	}
 	assignPassageIDs(ps, mach.ID, lib, relPath)
 	err = c.pushPassages(c.passagePoster(step, relPath, retry), relPath, pageNameOf(relPath), lib, mach.ID, mach.Label, sourceHash, ps, prevCount)
-	return len(ps), docKindNarrative, err
+	return len(ps), docKindNarrative, used, total, false, err
 }

@@ -30,7 +30,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,7 +208,7 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 	progress := loadExtractProgress(absRoot, node, nodeKey, base)
 	if progress == nil || progress.SourceHash != srcHash {
 		// 新檔，或內容變了（使用者改過）⇒ 書籤作廢，從頭切段重讀。
-		chunks := chunkForWorkersAI(srcText, extractChunkTargetBytes)
+		chunks := chunkForWorkersAI(srcText, extractStartBytes(url))
 		bounds := make([]int, 0, len(chunks)+1)
 		offset := 0
 		bounds = append(bounds, 0)
@@ -238,8 +237,31 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 	processedThisCall := 0
 	for progress.Done < total && processedThisCall < maxChunksPerInvocation {
 		chunk := srcText[progress.ChunkBounds[progress.Done]:progress.ChunkBounds[progress.Done+1]]
-		client := &http.Client{Timeout: slowScaledTimeout(chunkCallTimeout(len(chunk)), slowTries)}
+		client := workersAIHTTP // #458：每段也只送一次、等到有答案（保險上限見 syncWaitCap）
+		chunkStarted := time.Now()
+		evLog("檔 %s：送出第 %d/%d 段（%d 字元）", relPath, progress.Done+1, total, len(chunk))
 		output, legacyCard, callErr := callWorkersAIExtract(client, url, apiKey, pageName, chunk, extractRequestFor(chunk), retry)
+		evLog("檔 %s：第 %d/%d 段回來，等了 %s，結果：%s，回答長度 %d 字元", relPath, progress.Done+1, total, evSec(time.Since(chunkStarted)), evErr(callErr), len(output))
+		if callErr != nil && len(chunk) > extractMinChunkBytes {
+			if why, split := splitWorthy(callErr); split {
+				// 0.18.150（#487）：逾時／斷線 ⇒ 這一段對半切小再送，不原樣重送。
+				// 切點存進書籤：重試只補沒做完的段，已完成的不重做。
+				a, _ := halveChunk(chunk)
+				if len(a) > 0 && len(a) < len(chunk) {
+					mid := progress.ChunkBounds[progress.Done] + len(a)
+					nb := append([]int{}, progress.ChunkBounds[:progress.Done+1]...)
+					nb = append(nb, mid)
+					nb = append(nb, progress.ChunkBounds[progress.Done+1:]...)
+					progress.ChunkBounds = nb
+					rememberExtractSize(url, len(a))
+					_ = saveExtractProgress(absRoot, node, nodeKey, base, progress)
+					evLog("檔 %s：第 %d/%d 段（%d 字元）失敗，原因：%s，已等 %s ⇒ 對半切成 %d＋%d 字元，現在共 %d 段，先送前半",
+						relPath, progress.Done+1, total, len(chunk), why, evSec(time.Since(chunkStarted)), len(a), len(chunk)-len(a), total+1)
+					total++
+					continue
+				}
+			}
+		}
 		if callErr != nil {
 			if strings.TrimSpace(legacyCard) != "" {
 				// 舊雲端不認得 prompt、只會回 legacy markdown——沒辦法把段落併回結構化的卡。

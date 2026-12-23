@@ -19,26 +19,6 @@ import (
 //	① 模型跑多久我們都能處理完，不會因為慢就失敗。
 //	② 跑得慢的時候，客戶看得到時間花在哪、是誰在拖。
 
-func TestSlowScaledTimeout(t *testing.T) {
-	base := 90 * time.Second
-	cases := []struct {
-		tries int
-		want  time.Duration
-	}{
-		{0, 90 * time.Second},
-		{1, 180 * time.Second},
-		{2, 360 * time.Second},
-		{4, 1440 * time.Second},
-		{5, maxSlowWait}, // 2880s 超過上限 ⇒ 封頂
-		{50, maxSlowWait},
-	}
-	for _, c := range cases {
-		if got := slowScaledTimeout(base, c.tries); got != c.want {
-			t.Errorf("slowScaledTimeout(90s,%d)=%v want %v", c.tries, got, c.want)
-		}
-	}
-}
-
 // leo 12-17：只給數字、不寫句子。記號不准帶任何中文字（中文字＝會被當成給人看的文案）。
 func TestSlowModelErr_只有記號和數字(t *testing.T) {
 	got := slowModelErr(95)
@@ -82,8 +62,8 @@ func TestMarkSlow_慢不算失敗也不算額度(t *testing.T) {
 	if strings.Contains(e.LastError, "會自動恢復") {
 		t.Errorf("不准出現額度／斷路器的識別字：%q", e.LastError)
 	}
-	if !m.ShouldRetry("a.pdf", 1001, false) {
-		t.Error("慢的檔下一輪就要接著整理")
+	if !m.ShouldRetry("a.pdf", 1000+int64(slowRetryHold.Seconds()), false) {
+		t.Error("慢的檔保留期過後要接著整理")
 	}
 	p := m.Progress()
 	if p.Stuck != 0 || p.Failing != 0 || p.Pending != 1 {
@@ -102,8 +82,8 @@ func TestMarkSlow_慢不算失敗也不算額度(t *testing.T) {
 	}
 }
 
-// 端到端：模型比小幫手第一發的等待上限還慢 ⇒ 20 份一份都不失敗、不停工、不顯示額度用完，
-// 小幫手每輪自己把等待加長，幾輪後全部整理完，而且每份都講得出花了多久。
+// 端到端：模型回得慢 ⇒ 20 份一份都不失敗、不停工、不顯示額度用完；
+// 每份只送一次、等到有答案（模型被叫的次數＝檔案份數，不因為等不及而重問），一輪就整理完，每份都講得出花了多久。
 func TestSlowModel_20份慢檔全部跑完(t *testing.T) {
 	root := t.TempDir()
 	const n = 20
@@ -114,7 +94,7 @@ func TestSlowModel_20份慢檔全部跑完(t *testing.T) {
 		}
 	}
 
-	// 模型每份都要 150ms 才回；小幫手第一發只等 60ms ⇒ 第一、二輪等不到，第三輪（240ms）等得到。
+	// 模型每份都要 150ms 才回（舊版第一發只等 60ms 的縮小版會放手；現在不放手）。
 	const modelDelay = 150 * time.Millisecond
 	var extractCalls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +117,7 @@ func TestSlowModel_20份慢檔全部跑完(t *testing.T) {
 	defer srv.Close()
 
 	oldHTTP := workersAIHTTP
-	workersAIHTTP = &http.Client{Timeout: 60 * time.Millisecond}
+	workersAIHTTP = newSyncWaitClient()
 	undoProbe := probeReadyStub(t)
 	defer func() { workersAIHTTP = oldHTTP; undoProbe() }()
 
@@ -184,6 +164,9 @@ func TestSlowModel_20份慢檔全部跑完(t *testing.T) {
 	m, _ := LoadManifest(cfg.manifestPathFor(root), root)
 	if p := m.Progress(); p.Done != n {
 		t.Fatalf("6 輪內沒全部整理完：%+v（萃取呼叫 %d 次）", p, atomic.LoadInt32(&extractCalls))
+	}
+	if c := atomic.LoadInt32(&extractCalls); c != n {
+		t.Fatalf("模型被叫了 %d 次，檔案只有 %d 份：不准因為等不及而重問", c, n)
 	}
 	// status.json 要帶 file_timings，失敗分類裡不准出現額度
 	var st struct {

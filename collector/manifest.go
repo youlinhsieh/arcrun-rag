@@ -28,7 +28,9 @@ type ManifestEntry struct {
 	// 見 cardslice.go 的 requeueSharedSourceDocs。
 	TripletRev int `json:"triplet_rev,omitempty"`
 	// PassageRev＝這個檔的原稿段落補送到第幾版（0＝沒補過；inkstone/Arcrun#343）。見 passagepush.go。
-	PassageRev int   `json:"passage_rev,omitempty"`
+	PassageRev int `json:"passage_rev,omitempty"`
+	// ConceptRev＝概念卡補送到第幾版（0＝改版前只送了文件卡；inkstone/arcrun-rag#489）。見 conceptpush.go。
+	ConceptRev int   `json:"concept_rev,omitempty"`
 	IngestedAt int64 `json:"ingested_at,omitempty"`
 	// ExtractedBy＝這張卡是誰萃的（"claude"／"gemma"／""＝無萃取器的直送路）。
 	//
@@ -134,6 +136,16 @@ type ManifestEntry struct {
 	// 🔴 跨輪要記住的欄位，scan.go 的 carry 必須帶上。
 	SrcPassageHash  string `json:"src_passage_hash,omitempty"`
 	SrcPassageCount int    `json:"src_passage_count,omitempty"`
+	// PassagesSentHash／PassagesSentCount＝0.18.147（arcrun-rag#487）：新檔「先送原文段落、接著萃卡」走到一半的記帳。
+	// Hash＝原文段落已經送上去的是哪一版原稿（與目前原稿相同＝段落那一步不重做，只剩萃卡）；Count＝送了幾段（下架／縮短要刪）。
+	// 卡片全部送完才蓋 IngestedHash 的章（有卡才算完成）；那一刻再把它轉成 SrcPassageHash／SrcPassageCount。
+	// 🔴 跨輪要記住的欄位，scan.go 的 carry 必須帶上。
+	PassagesSentHash  string `json:"passages_sent_hash,omitempty"`
+	PassagesSentCount int    `json:"passages_sent_count,omitempty"`
+	// PassagesImageUsed／PassagesImageTotal＝0.18.150（#487 第 98 則）：送原文段落當下，含大圖的頁讀了幾頁／共幾頁。
+	// 讀圖每輪有名額，沒讀完的頁之後才讀到；Used<Total 表示段落是用不完整的文字切的，之後讀到更多頁要補送。
+	PassagesImageUsed  int `json:"passages_image_used,omitempty"`
+	PassagesImageTotal int `json:"passages_image_total,omitempty"`
 
 	// SentSlices＝大卡「分段送」走到一半時，已經確定送達雲端的後面幾段（inkstone/arcrun-rag#399）。
 	// 🔴 跨輪要記住的欄位，scan.go 的 carry 必須帶上。見 slicememo.go。
@@ -285,6 +297,9 @@ func (m *Manifest) QueueTakedownOf(oldPath, pageName string, e *ManifestEntry) {
 		if e.PassageMode {
 			n = e.PassageCount
 		}
+		if e.PassagesSentCount > n { // #487：原文段落送了、卡還沒好
+			n = e.PassagesSentCount
+		}
 		if n > 0 {
 			if m.PendingPassageTrims == nil {
 				m.PendingPassageTrims = map[string]int{}
@@ -303,6 +318,62 @@ func (m *Manifest) MarkPassagesIngested(path, sourceHash string, at int64, count
 	e.PassageMode, e.PassageCount = true, count
 	e.NoCloudCard = true
 	return true
+}
+
+// MarkPassagesSent＝原文段落送上雲成功、但卡還沒好時的回寫（#487）。不蓋 IngestedHash 的章，
+// 所以掃描會再給這份檔事件、萃卡路接著做；卡全部送完才算完成（見 SettlePassagesSent）。
+func (m *Manifest) MarkPassagesSent(path, sourceHash string, count int) bool {
+	e, ok := m.Entries[path]
+	if !ok {
+		return false
+	}
+	e.PassagesSentHash, e.PassagesSentCount = sourceHash, count
+	return true
+}
+
+// MarkPassagesImages 記下送段落當下圖頁讀了幾頁／共幾頁（total＝0 表示這份檔沒有圖頁）。
+func (m *Manifest) MarkPassagesImages(path string, used, total int) {
+	if e, ok := m.Entries[path]; ok {
+		e.PassagesImageUsed, e.PassagesImageTotal = used, total
+	}
+}
+
+// PassagesImagesPending：段落是用不完整的圖頁文字切的（還有頁沒讀）。
+func (e *ManifestEntry) PassagesImagesPending() bool {
+	return e != nil && e.PassagesImageTotal > 0 && e.PassagesImageUsed < e.PassagesImageTotal
+}
+
+// SettlePassagesSent＝卡全部送完、蓋了 IngestedHash 的章之後呼叫：段落是同一版原稿的話，
+// 把「段落已送」轉成既有的「原稿段落」記帳（SrcPassageHash／Count）——補段落的巡邏不會重補、下架／縮短刪得到。
+func (m *Manifest) SettlePassagesSent(path string) {
+	e, ok := m.Entries[path]
+	if !ok || e.PassagesSentHash == "" || e.PassagesSentHash != e.IngestedHash {
+		return
+	}
+	e.SrcPassageHash, e.SrcPassageCount = e.IngestedHash, e.PassagesSentCount
+	e.PassageMode, e.PassageCount = false, 0
+}
+
+// UpgradePassageOnly＝0.18.147（#487）：0.18.144～146 把新檔切段送完就記完成、從沒萃過卡。
+// 這些「只有原文段落、沒有卡」的檔（PassageMode）改記成「段落已送、卡還沒好」，拔掉完成章，
+// 掃描下一輪會自己補一發事件，萃卡路接著做；使用者不用重放檔案。eligible 回 false 的（表格、關鍵資料夾…）不動。
+// 回傳轉了幾份。
+func (m *Manifest) UpgradePassageOnly(eligible func(path string, e *ManifestEntry) bool) int {
+	n := 0
+	for p, e := range m.Entries {
+		if e == nil || !e.PassageMode || strings.TrimSpace(e.IngestedHash) == "" {
+			continue
+		}
+		if eligible != nil && !eligible(p, e) {
+			continue
+		}
+		e.PassagesSentHash, e.PassagesSentCount = e.IngestedHash, e.PassageCount
+		e.PassageMode, e.PassageCount = false, 0
+		e.IngestedHash, e.IngestedAt, e.ExtractedBy = "", 0, ""
+		e.NoCloudCard = false
+		n++
+	}
+	return n
 }
 
 // newUUID 產生 RFC 4122 v4 UUID（純 stdlib）。
@@ -372,7 +443,8 @@ func (m *Manifest) MarkIngestedBy(path, sourceHash string, at int64, extractor s
 	e.IngestedAt = at
 	e.ExtractedBy = extractor
 	e.TripletRev = currentTripletRev
-	e.SentSlices = nil // #399：整份送完（含最後送的第一段＝提交標記），分段記帳完成使命
+	e.ConceptRev = conceptRevision // #489：整份（含每張概念卡）都送完才會走到這裡
+	e.SentSlices = nil             // #399：整份送完（含最後送的第一段＝提交標記），分段記帳完成使命
 	// 成功即清掉失敗狀態（t195）：下次再壞會從第一階退避重新算起。
 	e.FailCount, e.LastFailAt, e.NextRetry = 0, 0, 0
 	e.SlowTries = 0 // #458
@@ -453,7 +525,8 @@ func (m *Manifest) MarkSlow(path string, at int64, waitedSec int) bool {
 	}
 	e.SlowTries++
 	e.LastFailAt = at
-	e.NextRetry = 0
+	// #458：保險上限到了、我們放手，前一發可能還佔著模型（引擎不會取消上游）⇒ 暫不重送，免得疊上去。
+	e.NextRetry = at + int64(slowRetryHold.Seconds())
 	e.LastTookSec = waitedSec
 	e.LastError = slowModelErr(waitedSec)
 	return true
@@ -513,7 +586,7 @@ func (m *Manifest) ShouldRetry(path string, now int64, force bool) bool {
 	}
 	// #458：上次是模型回得太慢 ⇒ 不是失敗，下一輪就接著整理（下一發會等得更久，見 MarkSlow）。
 	if isSlowModelText(e.LastError) {
-		return true
+		return now >= e.NextRetry
 	}
 	// #246 c18745：舊版「檔太大、沒收」的病歷——現行程式會分次讀＋書籤續讀，立刻重排一次
 	// （重撞會記成新的 LastError，不會無限重排）。

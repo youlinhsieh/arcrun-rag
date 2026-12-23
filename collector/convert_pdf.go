@@ -30,7 +30,9 @@
 package collector
 
 import (
+	"fmt"
 	"sync"
+	"time"
 
 	"arcrun-rag/pdftext"
 
@@ -64,14 +66,38 @@ var (
 // （注意：go:embed 的 wasm 位元組仍在執行檔裡，體積代價省不掉，省的是執行期記憶體。）
 func initPDFPool() error {
 	pdfPoolOnce.Do(func() {
-		pdfPool, pdfPoolErr = webassembly.Init(webassembly.Config{
-			MinIdle:  1,
-			MaxIdle:  1,
-			MaxTotal: 1, // 單 worker 就夠：本用途是循序處理檔案，多開只是多吃記憶體
-		})
+		// inkstone/arcrun-rag#487：WASM 引擎第一次啟動要把 pdfium.wasm 編成機器碼；
+		// 在慢機器或 ARM 版 Windows 的 x64 模擬上不知道要多久，所以記起訖時間並設時限，
+		// 逾時就回錯（這個行程之後不再重試），不讓整輪卡在這裡。
+		type res struct {
+			pool pdfium.Pool
+			err  error
+		}
+		ch := make(chan res, 1)
+		t0 := time.Now()
+		evLog("PDF 引擎（WASM）開始啟動")
+		go func() {
+			p, e := webassembly.Init(webassembly.Config{
+				MinIdle:  1,
+				MaxIdle:  1,
+				MaxTotal: 1, // 單 worker 就夠：本用途是循序處理檔案，多開只是多吃記憶體
+			})
+			ch <- res{p, e}
+		}()
+		select {
+		case r := <-ch:
+			pdfPool, pdfPoolErr = r.pool, r.err
+			evLog("PDF 引擎（WASM）啟動完成，花 %v，錯誤：%v", time.Since(t0).Round(time.Millisecond), r.err)
+		case <-time.After(pdfInitLimit):
+			pdfPoolErr = fmt.Errorf("PDF 引擎啟動超過 %v 沒完成", pdfInitLimit)
+			evLog("PDF 引擎（WASM）啟動逾時：%v", pdfPoolErr)
+		}
 	})
 	return pdfPoolErr
 }
+
+// pdfInitLimit：WASM 引擎啟動時限。Linux x64 實測約 2.3 秒；給 3 分鐘涵蓋慢機器與模擬環境。
+const pdfInitLimit = 3 * time.Minute
 
 func extractPDF(data []byte) (string, error) {
 	txt, _, err := extractPDFDetailed(data)

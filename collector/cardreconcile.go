@@ -92,7 +92,7 @@ type FileRecon struct {
 func (r FileRecon) Complete() bool { return !r.Unknown && len(r.Expected) > 0 && len(r.Missing) == 0 }
 
 // expectedCloudCards＝這份原稿「依本機現況，雲端應該有」的卡（頁名）。
-// 文件卡（hub）一定上雲，頁名跟著原稿；概念卡只有走過續讀的大檔才上雲（見 docWentThroughResumable），頁名是卡檔名。
+// 文件卡（hub）一定上雲，頁名跟著原稿；概念卡也一張張上雲（arcrun-rag#489），頁名是卡檔名。
 // 本機卡檔不存在的不列（沒有東西可比）。
 func expectedCloudCards(absRoot, relPath string) []string {
 	rels := WikiDocCardRels(absRoot, relPath)
@@ -107,11 +107,9 @@ func expectedCloudCards(absRoot, relPath string) []string {
 		return nil
 	}
 	out := []string{pageNameOf(relPath)}
-	if docWentThroughResumable(absRoot, relPath) {
-		for _, r := range rels[1:] {
-			if exists(r) {
-				out = append(out, pageNameOf(r))
-			}
+	for _, r := range rels[1:] { // arcrun-rag#489：每張概念卡都上雲
+		if exists(r) {
+			out = append(out, pageNameOf(r))
 		}
 	}
 	return out

@@ -33,7 +33,10 @@ func (r twinRef) key() string { return r.Root + "\x00" + r.Path }
 
 // canonicalOK＝這個條目可以當「本尊」嗎？
 func canonicalOK(e *ManifestEntry) bool {
+	// 🔴 #487 第 92 則：只有原文段落、沒有知識卡的檔（PassageMode／NoCloudCard）不是本尊——
+	// 雙胞胎指到它，就是「記完成、卻沒有卡」。對方有卡才併；沒有就照常自己萃。
 	return e != nil && e.IngestedHash != "" && e.IngestedHash == e.ContentHash &&
+		!e.PassageMode && !e.NoCloudCard &&
 		e.TwinPath == "" && e.FormatDupOf == "" && e.Size > 0
 }
 
@@ -269,7 +272,6 @@ func (c *DirectConfig) refreshCanonCard(canon twinRef, origins []SourceOrigin) e
 	if len(rels) == 0 {
 		return nil
 	}
-	multi := docWentThroughResumable(canon.Root, canon.Path)
 	mach := c.machineIdentity()
 	library := c.libraryFor(canon.Root)
 	type fix struct {
@@ -289,7 +291,7 @@ func (c *DirectConfig) refreshCanonCard(canon twinRef, origins []SourceOrigin) e
 		if fixed == string(raw) {
 			continue
 		}
-		if i == 0 || multi {
+		{ // arcrun-rag#489：每張卡都上雲
 			pageName := pageNameOf(canon.Path)
 			if i > 0 {
 				pageName = pageNameOf(rel)

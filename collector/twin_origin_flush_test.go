@@ -104,8 +104,8 @@ func TestTwinOriginFlush_OldCardRewrittenOncePerRun_NotOncePerCopy(t *testing.T)
 	runOK(t, cfg) // 昨天：A 傳完
 	before, ex0 := cl.snapshot()
 	for _, n := range files {
-		if before["pricing-course|"+n] != 1 {
-			t.Fatalf("A 的每張卡應各送 1 次：%v", before)
+		if before["pricing-course|"+n] != 2 { // 文件卡＋概念卡各 1 次（arcrun-rag#489）
+			t.Fatalf("A 的每份文件應送 2 張卡（文件卡＋概念卡）各 1 次：%v", before)
 		}
 	}
 
@@ -124,16 +124,16 @@ func TestTwinOriginFlush_OldCardRewrittenOncePerRun_NotOncePerCopy(t *testing.T)
 	}
 	// 沒有副本的舊卡：完全沒動
 	for _, n := range []string{"01_歷史報價/c.md", "01_歷史報價/d.md"} {
-		if after["pricing-course|"+n] != 1 {
+		if after["pricing-course|"+n] != 2 {
 			t.Fatalf("沒有副本的舊卡不准被重送：%s %d 次", n, after["pricing-course|"+n])
 		}
 	}
 	// 有副本的：a.md 有 2 份副本、b.md 有 1 份——各自只重寫 1 次（修前 a.md 是 +2）
-	if got := after["pricing-course|a.md"]; got != 2 {
-		t.Fatalf("a.md 有兩份副本，本尊的卡這一輪只該重寫 1 次（共 2 次），got %d", got)
+	if got := after["pricing-course|a.md"]; got != 4 { // 文件卡＋概念卡，各重寫 1 次
+		t.Fatalf("a.md 有兩份副本，本尊的卡這一輪只該重寫 1 次（文件卡＋概念卡，共 4 次），got %d", got)
 	}
-	if got := after["pricing-course|b.md"]; got != 2 {
-		t.Fatalf("b.md 本尊的卡共 2 次，got %d", got)
+	if got := after["pricing-course|b.md"]; got != 4 {
+		t.Fatalf("b.md 本尊的卡共 4 次，got %d", got)
 	}
 	// 出處清單沒少：a.md 的卡要列出三個地方
 	cl.mu.Lock()

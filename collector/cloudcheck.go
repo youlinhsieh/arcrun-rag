@@ -62,6 +62,9 @@ func cloudVersionThrottled(cypherURL string, force bool) (string, bool) {
 		return c.ver, c.ok
 	}
 	ver, ok := fetchCloudVersion(cypherURL)
+	if ok {
+		noteCloudLocality(cypherURL, ver) // #458：連地端不套雲端的時限（見 localcloud.go）
+	}
 	cloudCheckMu.Lock()
 	cloudVersionSeen[key] = cachedVersion{at: now, ver: ver, ok: ok}
 	cloudCheckMu.Unlock()
