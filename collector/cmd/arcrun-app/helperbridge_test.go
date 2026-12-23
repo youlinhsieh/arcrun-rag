@@ -29,7 +29,7 @@ type fakeHost struct {
 	reported    []string
 	errorsAsked []int
 	removed     []string
-	purges      []*bool
+	stallAsks   int // 停工通報開了幾個視窗
 	applied     int
 	checks      int
 	dismissed   []string
@@ -102,9 +102,10 @@ func (f *fakeHost) confirmErrors(i int) (bool, error) {
 	f.mu.Unlock()
 	return true, nil
 }
-func (f *fakeHost) confirmStall(fp string) (bool, error) {
+func (f *fakeHost) confirmStalls(fps []string) (bool, error) {
 	f.mu.Lock()
-	f.reported = append(f.reported, fp)
+	f.stallAsks++
+	f.reported = append(f.reported, fps...)
 	f.mu.Unlock()
 	return true, nil
 }
@@ -141,10 +142,9 @@ func (f *fakeHost) connectLogin(url, email, pw string) error {
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeHost) confirmRemoveFolder(i int, p string, purge *bool) (bool, error) {
+func (f *fakeHost) confirmRemoveFolder(i int, p string) (bool, error) {
 	f.mu.Lock()
 	f.removed = append(f.removed, p)
-	f.purges = append(f.purges, purge)
 	f.mu.Unlock()
 	return true, nil
 }
