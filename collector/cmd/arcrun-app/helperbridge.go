@@ -19,7 +19,7 @@ package main
 //   ③ 動作白名單：pick-folder／open-folder／retry／connect-account，以及 v1.1（#418 第 17 則）
 //      open-logs／open-errors／report-stall／remove-folder／restart-update／folder-tree，
 //      以及 #418 第 19 則 include-node／exclude-node／report-file；未知的 type／action 一律忽略。
-//      remove-folder 一定再跳**小幫手自己的原生確認框**（Portal 的按鈕不算同意，刪雲端資料不可逆）。
+//      remove-folder 一定再開**小幫手自己的確認視窗**（confirmwin.go，另一個行程，Portal 碰不到；Portal 的按鈕不算同意，刪雲端資料不可逆）。
 //   ④ 憑證（embed-token）只回給「注入腳本確認 location.origin 在白名單」的頁面，不進網址、不落檔。
 //   ⑤ open-folder 只開「已在看守清單裡」的資料夾，Portal 給的任意路徑不會被打開。
 
@@ -49,8 +49,8 @@ type bridgeHost interface {
 	send(msg any)                 // 小幫手→Portal
 	// v1.1（#418 第 17 則）
 	openLogs() error
-	reveal(path string) error                                               // 在 Finder／檔案總管裡選取這個檔
-	confirmRemoveFolder(accIdx int, path string, purge *bool) (bool, error) // 原生確認框後才移除；bool＝真的移除了
+	reveal(path string) error                                  // 在 Finder／檔案總管裡選取這個檔
+	confirmRemoveFolder(accIdx int, path string) (bool, error) // 確認視窗按了「移除」才移除；雲端要不要一起刪只認視窗裡的勾選。bool＝真的移除了
 	applyUpdate() error
 	dismiss(key string) error // arcrun-collector#4：舊 exe 泡泡的 ×
 	checkUpdate()             // #424：查→下載→換版（結果走下一份快照的 helper.update.phase）
@@ -62,11 +62,11 @@ type bridgeHost interface {
 	reportedFiles(accIdx int) []string                   // 這個帳號已回報過的出錯檔（root|rel）
 	// #430：舊原生面板有、改成 Portal 後少掉的動作。只接到既有入口後面，Portal 不多長按鈕
 	// （規格：InkStoneCo system-dev/design/20261210-小幫手功能清單與落點/spec.md）。
-	confirmErrors(accIdx int) (bool, error)         // bool＝真的寄出了； #446：問題卡「同意通報」＝全部出錯收在一個框給看、同意就一次寄
-	confirmStall(fingerprint string) (bool, error)  // bool＝真的寄出了； 「同意通報」後：原生框先給看內容，再選通報／不通報
-	refreshUsage(accIdx int)                        // 重新問雲端用量（accIdx<0＝全部）
-	confirmRemoveAccount(accIdx int) (bool, error)  // 原生確認框後停掉這個帳號的同步；false＝取消
-	connectLogin(url, email, password string) error // Portal 已驗過的帳密交給小幫手背景連線
+	confirmErrors(accIdx int) (bool, error)            // bool＝真的寄出了； #446：問題卡「同意通報」＝全部出錯收在一個框給看、同意就一次寄
+	confirmStalls(fingerprints []string) (bool, error) // bool＝真的寄出了； 「同意通報」後：一個確認視窗先給看全部內容，再選通報／不通報
+	refreshUsage(accIdx int)                           // 重新問雲端用量（accIdx<0＝全部）
+	confirmRemoveAccount(accIdx int) (bool, error)     // 確認視窗後停掉這個帳號的同步；false＝取消
+	connectLogin(url, email, password string) error    // Portal 已驗過的帳密交給小幫手背景連線
 	// #435：設計稿上傳面板的「暫停／繼續」
 	pauseSync() error
 	resumeSync() error
@@ -83,13 +83,12 @@ type incoming struct {
 	AccountOrigin string `json:"account_origin"`
 	Origin        string `json:"origin"`
 	FolderID      string `json:"folder_id"`
-	Stall         string `json:"stall"`       // report-stall：只通報這個 label（不給＝這個帳號所有待同意的）
-	PurgeCloud    *bool  `json:"purge_cloud"` // remove-folder：Portal 已問過就帶；不帶＝小幫手的確認框自己問
-	Node          string `json:"node"`        // include-node／exclude-node：該層 path（相對監看根，同 nodes[].path）
-	Rel           string `json:"rel"`         // report-file：error_items[].rel
-	URL           string `json:"url"`         // connect-login／open-url
-	Email         string `json:"email"`       // connect-login
-	Password      string `json:"password"`    // connect-login（只在這一刻換設定，不落檔）
+	Stall         string `json:"stall"`    // report-stall：只通報這個 label（不給＝這個帳號所有待同意的）
+	Node          string `json:"node"`     // include-node／exclude-node：該層 path（相對監看根，同 nodes[].path）
+	Rel           string `json:"rel"`      // report-file：error_items[].rel
+	URL           string `json:"url"`      // connect-login／open-url
+	Email         string `json:"email"`    // connect-login
+	Password      string `json:"password"` // connect-login（只在這一刻換設定，不落檔）
 }
 
 // helperResultMsg：只有「結果要讓人知道、下一份快照又看不出來」的動作才回（移除帳號被拒、背景連線失敗的原因）。
@@ -105,7 +104,7 @@ func sendResult(h bridgeHost, action string, ok bool, msg string) {
 	h.send(helperResultMsg{Type: "arcrun:helper-result", V: helperProtoV, Action: action, OK: ok, Msg: msg})
 }
 
-// doneResult：要按原生框的動作（移除資料夾、通報）跑完一定回一次結果（#430，leo 12-22：按下去以後一直轉、不知道成功沒）。
+// doneResult：要在確認視窗點頭的動作（移除資料夾、通報）跑完一定回一次結果（#430，leo 12-22：按下去以後一直轉、不知道成功沒）。
 // 失敗講原因；做了講一句；按取消／選不做回空字串（Portal 收掉「處理中」、不跳字）。
 func doneResult(h bridgeHost, action string, done bool, err error, okMsg, failMsg string) {
 	switch {
@@ -286,9 +285,8 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 			return
 		}
 		if p := watchedPath(cfg, idx, m.FolderID); p != "" {
-			purge := m.PurgeCloud
 			go func() {
-				done, err := h.confirmRemoveFolder(idx, p, purge)
+				done, err := h.confirmRemoveFolder(idx, p)
 				h.send(buildHelperStatus(h.status()))
 				doneResult(h, m.Action, done, err, "已移除", "沒移除")
 			}()
@@ -299,7 +297,7 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 			return
 		}
 		go func() {
-			done, first := false, error(nil)
+			var fps []string
 			for _, s := range h.status().Stalls {
 				if s.Account != name || (s.State != "" && s.State != stallAsk) {
 					continue
@@ -307,14 +305,11 @@ func handleHelperAction(h bridgeHost, cfg *directConfig, currentIdx int, m incom
 				if m.Stall != "" && s.Label != m.Stall {
 					continue
 				}
-				d, err := h.confirmStall(s.Fingerprint) // #430：先給看內容，再選通報／不通報（直接 ReportStall 會因沒看過預覽被拒）
-				done = done || d
-				if err != nil && first == nil {
-					first = err
-				}
+				fps = append(fps, s.Fingerprint)
 			}
+			done, err := h.confirmStalls(fps) // #430：先給看內容，再選通報／不通報（直接 ReportStall 會因沒看過預覽被拒）
 			h.send(buildHelperStatus(h.status()))
-			doneResult(h, m.Action, done, first, "已通報", "沒通報出去")
+			doneResult(h, m.Action, done, err, "已通報", "沒通報出去")
 		}()
 	case "report-errors":
 		if idx < 0 {
