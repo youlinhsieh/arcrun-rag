@@ -1613,12 +1613,18 @@ func drainPendingTakedowns(
 				perr = cfg.trimPassages(cfg.passagePoster(step, oldPath, false), oldPath, pageName, cfg.libraryFor(absRoot), mach.ID, mach.Label, n)
 			}
 		}
+		if perr == nil {
+			// #493：概念卡各有自己的頁名，要逐張收；有一張沒收成就整筆留在清單，下一輪重來（重複收無害）。
+			_, perr = cfg.takedownCards(step, cfg.libraryFor(absRoot), oldPath,
+				append(planTakedownCalls(absRoot, oldPath, true), m.StaleCards[oldPath]...))
+		}
 		if perr != nil {
 			res.Status, res.Error = "failed", failPrefix+perr.Error()
 			exit = 1
 		} else {
 			res.Status = "removed"
 			m.ClearTakedown(key)
+			delete(m.StaleCards, oldPath)
 			// 同步清掉本地舊卡（若還存在)——與「removed」分支同一套清理。
 			if cfg.Extractor != "" {
 				cardAbs := filepath.Join(absRoot, filepath.FromSlash(cardRelFor(absRoot, pageName)))
@@ -2711,6 +2717,8 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 			}
 			var cards []string
 			var xerr error
+			// #493：重新萃取會覆寫本機的卡名單 ⇒ 先記下雲端現在有哪幾張概念卡，換了名字的才收得到。
+			cardsBefore := planTakedownCalls(absRoot, ev.Path, true)
 			extractSlow := false // #458：這一發等到逾時（模型回得太慢）
 			extractTookSec := 0  // #458：這一發花了幾秒（成功或逾時都記）
 			switch cfg.Extractor {
@@ -2844,6 +2852,10 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 						return
 					}
 				}
+			}
+			if inProgress == nil {
+				m.QueueStaleCards(ev.Path, staleTakedowns(cardsBefore, ev.Path, cards), cards)
+				saveManifest()
 			}
 			ok := true
 			routeSkipped := false // #121：卡是被「路在退避」擋下的（沒打出去）
@@ -3295,6 +3307,9 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
 	results = append(results, dr...)
 	if de != 0 {
 		exit = de
+	}
+	if !dryRun {
+		results = append(results, drainStaleCards(cfg, m, absRoot, saveManifest)...) // #493
 	}
 
 	// 防呆警告輪：Scan 已壓下 removed 事件，這裡只回報警告不下架。

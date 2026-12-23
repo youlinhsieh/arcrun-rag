@@ -234,6 +234,8 @@ type Manifest struct {
 	// PendingPassageTrims＝待下架路徑裡「走過向量層新路」的那幾份各有幾段（key＝路徑，value＝段數；#296）。
 	// 與 PendingTakedowns 一起排、一起清；卡片那條撤除路對它們是零命中的空打，段落要另外刪。
 	PendingPassageTrims map[string]int `json:"pending_passage_trims,omitempty"`
+	// StaleCards＝重新萃取後換了名字、雲端還留著的舊概念卡（key＝原稿路徑；#493，見 cardtakedown.go）。
+	StaleCards map[string][]takedownCall `json:"stale_cards,omitempty"`
 
 	// CloudAuditAt＝這個資料夾最後一次跑雲端對帳批次的時間（unix 秒）。
 	// 純節流用（cloudAuditFolderInterval）：daemon 預設 5 秒一輪，沒有這道閘
