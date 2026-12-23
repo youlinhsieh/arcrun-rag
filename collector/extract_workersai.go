@@ -37,6 +37,7 @@ package collector
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,9 +49,9 @@ import (
 	"time"
 )
 
-// workersAIHTTP 逾時放寬到 90s：雲端要跑 LLM 生成，比一般 API 慢。
-// （選型實測 llama-4-scout 約 2.4s，但長文＋冷啟動要留餘裕。）
-var workersAIHTTP = &http.Client{Timeout: 90 * time.Second}
+// workersAIHTTP：沒有整體逾時（#458：一發送出去就等到有答案，上限是 syncWaitCap 保險），
+// TCP keepalive 開著，對面真的掛了會以錯誤回來。見 syncwait.go。
+var workersAIHTTP = newSyncWaitClient()
 
 // maxWorkersAIExtractBytes＝送進雲端萃取的純文字上限（位元組）。
 //
@@ -203,16 +204,20 @@ func extractWithWorkersAIWait(cypherURL, apiKey, absRoot, relPath string, origin
 		return withPendingImagePages(cards, rerr, pendingImagePages, totalImagePages)
 	}
 
-	client := workersAIHTTP
-	if slowTries > 0 { // #458：慢過的檔這一發等久一點（其餘設定沿用同一個 client）
-		c := *workersAIHTTP
-		c.Timeout = slowScaledTimeout(workersAIHTTP.Timeout, slowTries)
-		client = &c
+	// #458：每份只送一次、等到有答案；前一發還在途就不送下一發。
+	end, first := tryBeginExtract(url, relPath)
+	if !first {
+		return nil, &extractInProgress{note: slowModelErr(0)} // #458：前一發還在途 ⇒ 這一輪不重送（不新增畫面文字，只有內部記號）
 	}
+	defer end()
+	client := workersAIHTTP
+	evLog("檔 %s：送出整份萃取（第 1/1 段，%d 字元）", relPath, len(srcText))
 	output, legacyCard, err := callWorkersAIExtract(client, url, apiKey, pageName, srcText, extractRequestFor(srcText), retry)
 	if err != nil {
+		evLog("檔 %s：第 1/1 段失敗：%s", relPath, evErr(err))
 		return nil, err
 	}
+	evLog("檔 %s：第 1/1 段模型有回答（回答長度 %d 字元；舊式卡 %d 字元）", relPath, len(output), len(legacyCard))
 
 	// #134 主線：新雲端回 `output`（模型照雲端指示表回的原文，Arcrun#299）⇒
 	// 與 gemma 路走**同一段**收尾：解析 JSON 判斷 → wikishape 機械組卡落 `.wiki/`。
@@ -220,6 +225,7 @@ func extractWithWorkersAIWait(cypherURL, apiKey, absRoot, relPath string, origin
 	if strings.TrimSpace(output) != "" {
 		ex, perr := parseWikiExtractJSON(output)
 		if perr != nil {
+			evLog("檔 %s：模型回答解析失敗：%s", relPath, evErr(perr))
 			return nil, perr
 		}
 		ex.Unreadable = notes                    // #253：圖片表等讀不到的部分，文件卡明講；#294：沒萃的機敏值也在這裡講
@@ -229,6 +235,9 @@ func extractWithWorkersAIWait(cypherURL, apiKey, absRoot, relPath string, origin
 			return nil, berr
 		}
 		// 沒有可萃概念＝合法結果：不產卡，00-INDEX 列「空」（同 gemma 路）。
+		if len(cards) == 0 {
+			evLog("檔 %s：模型回答合法但沒有可萃的概念 ⇒ 空結果，不產卡（會記為完成、沒有卡上雲）", relPath)
+		}
 		return withPendingImagePages(cards, nil, pendingImagePages, totalImagePages)
 	}
 
@@ -304,18 +313,37 @@ func postWorkersAIExtract(client *http.Client, url, apiKey string, retry bool, p
 	req.Header.Set("Content-Type", "application/json")
 	SetCypherAuth(req, apiKey)
 
+	// #458：唯一的上限是保險 syncWaitCap（context），不是「N 秒就放手」。
+	ctx, cancel := context.WithTimeout(context.Background(), syncWaitCap)
+	defer cancel()
+	req = req.WithContext(ctx)
+	started := time.Now()
+	logName, _ := payload["page_name"].(string)
+
 	resp, err := client.Do(req)
 	if err != nil {
+		evLog("萃取請求「%s」：沒有拿到回應，等了 %s，原因：%s", logName, evSec(time.Since(started)), evErr(err))
 		// 🔴 #458：等到逾時＝模型回得太慢，不是這條路壞了 ⇒ 不進路由退避的帳
 		// （進了的話，連續 4 份慢檔就讓整條萃取路停手，畫面還會講「避免把雲端額度用光」）。
 		if !isStallError(err) {
+			// 等很久之後才被切斷＝雲端同步入口上限，不是這條路壞了，也不進退避的帳。
+			if waited := time.Since(started); waited >= cloudCutMinWait && !isLocalNetworkErr(err) {
+				return "", "", &cloudCutErr{waited: waited, cause: err}
+			}
 			cloudRoutes.record(url, directNow(), 0, err, retry) // #121
 		}
 		return "", "", cloudCallErr(err)
 	}
 	defer resp.Body.Close()
+	evLog("萃取請求「%s」：雲端回應 HTTP %d，等了 %s", logName, resp.StatusCode, evSec(time.Since(started)))
+	if waited := time.Since(started); waited >= cloudCutMinWait && isGatewayTimeoutStatus(resp.StatusCode) {
+		return "", "", &cloudCutErr{waited: waited, cause: fmt.Errorf("HTTP %d", resp.StatusCode)}
+	}
 	cloudRoutes.record(url, directNow(), resp.StatusCode, nil, retry) // #121：5xx／429 記失敗，2xx 歸零
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	bodyStarted := time.Now()
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	evLog("萃取請求「%s」：回應內容讀完，%d 位元組，讀內容花了 %s（從送出算起共 %s），讀取錯誤：%s",
+		logName, len(body), evSec(time.Since(bodyStarted)), evSec(time.Since(started)), evErr(rerr))
 
 	if resp.StatusCode == http.StatusNotFound {
 		// 舊實例還沒有這條 route ⇒ 講人話，別讓用戶看到裸 404

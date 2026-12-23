@@ -28,7 +28,9 @@ type ManifestEntry struct {
 	// 見 cardslice.go 的 requeueSharedSourceDocs。
 	TripletRev int `json:"triplet_rev,omitempty"`
 	// PassageRev＝這個檔的原稿段落補送到第幾版（0＝沒補過；inkstone/Arcrun#343）。見 passagepush.go。
-	PassageRev int   `json:"passage_rev,omitempty"`
+	PassageRev int `json:"passage_rev,omitempty"`
+	// ConceptRev＝概念卡補送到第幾版（0＝改版前只送了文件卡；inkstone/arcrun-rag#489）。見 conceptpush.go。
+	ConceptRev int   `json:"concept_rev,omitempty"`
 	IngestedAt int64 `json:"ingested_at,omitempty"`
 	// ExtractedBy＝這張卡是誰萃的（"claude"／"gemma"／""＝無萃取器的直送路）。
 	//
@@ -372,7 +374,8 @@ func (m *Manifest) MarkIngestedBy(path, sourceHash string, at int64, extractor s
 	e.IngestedAt = at
 	e.ExtractedBy = extractor
 	e.TripletRev = currentTripletRev
-	e.SentSlices = nil // #399：整份送完（含最後送的第一段＝提交標記），分段記帳完成使命
+	e.ConceptRev = conceptRevision // #489：整份（含每張概念卡）都送完才會走到這裡
+	e.SentSlices = nil             // #399：整份送完（含最後送的第一段＝提交標記），分段記帳完成使命
 	// 成功即清掉失敗狀態（t195）：下次再壞會從第一階退避重新算起。
 	e.FailCount, e.LastFailAt, e.NextRetry = 0, 0, 0
 	e.SlowTries = 0 // #458
@@ -453,7 +456,8 @@ func (m *Manifest) MarkSlow(path string, at int64, waitedSec int) bool {
 	}
 	e.SlowTries++
 	e.LastFailAt = at
-	e.NextRetry = 0
+	// #458：保險上限到了、我們放手，前一發可能還佔著模型（引擎不會取消上游）⇒ 暫不重送，免得疊上去。
+	e.NextRetry = at + int64(slowRetryHold.Seconds())
 	e.LastTookSec = waitedSec
 	e.LastError = slowModelErr(waitedSec)
 	return true
@@ -513,7 +517,7 @@ func (m *Manifest) ShouldRetry(path string, now int64, force bool) bool {
 	}
 	// #458：上次是模型回得太慢 ⇒ 不是失敗，下一輪就接著整理（下一發會等得更久，見 MarkSlow）。
 	if isSlowModelText(e.LastError) {
-		return true
+		return now >= e.NextRetry
 	}
 	// #246 c18745：舊版「檔太大、沒收」的病歷——現行程式會分次讀＋書籤續讀，立刻重排一次
 	// （重撞會記成新的 LastError，不會無限重排）。

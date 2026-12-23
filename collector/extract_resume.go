@@ -30,7 +30,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -238,8 +237,11 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 	processedThisCall := 0
 	for progress.Done < total && processedThisCall < maxChunksPerInvocation {
 		chunk := srcText[progress.ChunkBounds[progress.Done]:progress.ChunkBounds[progress.Done+1]]
-		client := &http.Client{Timeout: slowScaledTimeout(chunkCallTimeout(len(chunk)), slowTries)}
+		client := workersAIHTTP // #458：每段也只送一次、等到有答案（保險上限見 syncWaitCap）
+		chunkStarted := time.Now()
+		evLog("檔 %s：送出第 %d/%d 段（%d 字元）", relPath, progress.Done+1, total, len(chunk))
 		output, legacyCard, callErr := callWorkersAIExtract(client, url, apiKey, pageName, chunk, extractRequestFor(chunk), retry)
+		evLog("檔 %s：第 %d/%d 段回來，等了 %s，結果：%s，回答長度 %d 字元", relPath, progress.Done+1, total, evSec(time.Since(chunkStarted)), evErr(callErr), len(output))
 		if callErr != nil {
 			if strings.TrimSpace(legacyCard) != "" {
 				// 舊雲端不認得 prompt、只會回 legacy markdown——沒辦法把段落併回結構化的卡。

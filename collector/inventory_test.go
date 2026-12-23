@@ -168,8 +168,8 @@ func TestDirectInventory_先於萃取且冪等(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit=%d results=%+v", exit, results)
 	}
-	if len(order) != 3 || order[2] != "00-INDEX" { // #264：內容卡送完後，目錄卡同一輪跟上
-		t.Fatalf("應恰好三個 POST（總覽卡＋內容卡＋目錄卡），got %v", order)
+	if len(order) != 4 || order[3] != "00-INDEX" { // #264：內容卡送完後，目錄卡同一輪跟上；#489：概念卡也上雲
+		t.Fatalf("應恰好四個 POST（總覽卡＋文件卡＋概念卡＋目錄卡），got %v", order)
 	}
 	if !strings.HasPrefix(order[0], "資料夾總覽：") {
 		t.Fatalf("總覽卡必須先送（結構先行），實際順序：%v", order)
@@ -183,7 +183,7 @@ func TestDirectInventory_先於萃取且冪等(t *testing.T) {
 	}
 	// 第二輪：什麼都沒變 → 總覽不重送、也沒有檔案事件
 	results2, _, _ := RunDirectOnce(cfg, false)
-	if len(results2) != 0 || len(order) != 3 {
+	if len(results2) != 0 || len(order) != 4 {
 		t.Fatalf("無變動輪不該重送：results2=%+v order=%v", results2, order)
 	}
 	// 新增一個檔 → 總覽跟著更新（清單多一筆）＋新檔照常萃取。
@@ -194,7 +194,7 @@ func TestDirectInventory_先於萃取且冪等(t *testing.T) {
 	if _, exit3, _ := RunDirectOnce(cfg, false); exit3 != 0 {
 		t.Fatal("第三輪失敗")
 	}
-	if len(order) != 6 || !strings.HasPrefix(order[3], "資料夾總覽：") { // #264：每輪多一張目錄卡
+	if len(order) != 8 || !strings.HasPrefix(order[4], "資料夾總覽：") { // #264：每輪多一張目錄卡
 		t.Fatalf("變動後總覽應更新且仍先送：%v", order)
 	}
 }

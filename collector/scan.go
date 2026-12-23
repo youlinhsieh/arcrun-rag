@@ -153,7 +153,14 @@ type TriggerPayload struct {
 	// 同 `json:"-"`：給本機與 portal 用的，不進 collector-trigger schema。
 	DirStats        map[string]*dirStat `json:"-"`
 	AllExcludedDirs []ExcludedDir       `json:"-"`
+
+	// ScanNotes＝這一輪「哪些檔沒收、為什麼」的逐檔紀錄（inkstone/arcrun-rag#458，只給 app.log 用，不進畫面、不送雲端）。
+	// 上限 maxScanNotes 筆，超過的只反映在 ScanNotesMore。
+	ScanNotes     []string `json:"-"`
+	ScanNotesMore int      `json:"-"`
 }
+
+const maxScanNotes = 60
 
 // dirStat＝一個目錄「這一層直接放的檔案」的分類計數（不含子目錄；子樹合計由畫面自己疊，
 // 存兩套就是同一件事兩份實作，遲早對不起來）。
@@ -346,6 +353,15 @@ func Scan(root string, m *Manifest, opts ScanOptions) (*TriggerPayload, error) {
 	// arcrun-rag#104：被策略擋掉的檔案數。**一定要數出來**——票上的紅線是
 	// 「用戶要知道有 8,000 個檔沒被收，因為它們是程式碼」，不是安靜地少收。
 	excludedByPlan := 0
+	var scanNotes []string // #458：沒收的檔與理由（只給 app.log）
+	scanNotesMore := 0
+	noteSkip := func(rel, why string) {
+		if len(scanNotes) < maxScanNotes {
+			scanNotes = append(scanNotes, rel+"（"+why+"）")
+		} else {
+			scanNotesMore++
+		}
+	}
 	// 整棵剪掉的目錄與理由。**剪掉的重點就是不走進去**，所以這裡記的是目錄不是檔案數
 	// ——使用者要知道的本來就是「哪幾個資料夾沒收、為什麼」。見 ExcludedDir 的說明。
 	var excludedDirs []ExcludedDir
@@ -414,9 +430,13 @@ func Scan(root string, m *Manifest, opts ScanOptions) (*TriggerPayload, error) {
 			return nil
 		}
 		if strings.HasPrefix(name, ".") {
+			if rel, ok := relOf(); ok {
+				noteSkip(rel, "隱藏檔（名稱以點開頭，例如 .gitignore），不收")
+			}
 			return nil
 		}
 		if rel, ok := relOf(); ok && !opts.Plan.KeepsFile(rel) {
+			noteSkip(rel, "收檔策略不收這個位置的檔")
 			excludedByPlan++
 			// #44 線 A：這是「使用者看得到、但我們決定不收」的檔（程式碼多半落在這裡）。
 			// 它**要算進分母**——leo 的規格就是「兩個數字不相等是正常的，差額＝不支援」，
@@ -434,6 +454,9 @@ func Scan(root string, m *Manifest, opts ScanOptions) (*TriggerPayload, error) {
 			return nil
 		}
 		if abs, aerr := filepath.Abs(p); aerr == nil && opts.SkipPaths[abs] {
+			if rel, ok := relOf(); ok {
+				noteSkip(rel, "機器自己的檔，不收")
+			}
 			return nil
 		}
 		// 🔴 2026-08-06 leo：template 的東西不是使用者的知識，一律不收。
@@ -462,6 +485,7 @@ func Scan(root string, m *Manifest, opts ScanOptions) (*TriggerPayload, error) {
 		if rel, rerr := filepath.Rel(root, p); rerr == nil {
 			relSlash := filepath.ToSlash(rel)
 			if TemplateUntouched(relSlash, p) {
+				noteSkip(relSlash, "安裝範本鋪下的空白樣板，不收")
 				s := statOf(relSlash)
 				s.total++
 				s.excluded++
@@ -484,6 +508,9 @@ func Scan(root string, m *Manifest, opts ScanOptions) (*TriggerPayload, error) {
 			}
 		}
 		if !allowedExt[ext] {
+			if rel, ok := relOf(); ok {
+				noteSkip(rel, "副檔名 "+ext+" 目前讀不了")
+			}
 			// G-6.2：**這裡以前是條死巷**——`return nil` 之後這個檔就從世界上消失了。
 			// 現在留個名，讓 direct.go 有東西可以寫進 status.json、App 有東西可以顯示。
 			if docLikeExt[ext] {
@@ -743,6 +770,7 @@ func Scan(root string, m *Manifest, opts ScanOptions) (*TriggerPayload, error) {
 			ne.TwinOriginPending = carry.TwinOriginPending                                      // #209 c10693：漏 carry＝本尊的出處永遠推不上去
 			ne.SentSlices = carry.SentSlices                                                    // #399：漏 carry＝大卡每輪都從頭重寫，永遠送不完
 			ne.ReconCheckedAt, ne.ReconMissing = carry.ReconCheckedAt, carry.ReconMissing       // #442：漏 carry＝每輪重對雲端、缺卡說不出來
+			ne.ConceptRev = carry.ConceptRev                                                    // #489：漏 carry＝補過概念卡的檔每輪重補
 		}
 		newEntries[p] = ne
 	}
@@ -785,5 +813,7 @@ func Scan(root string, m *Manifest, opts ScanOptions) (*TriggerPayload, error) {
 		ExcludedDirCount:  excludedDirCount,
 		DirStats:          dirStats,
 		AllExcludedDirs:   allExcludedDirs,
+		ScanNotes:         scanNotes,
+		ScanNotesMore:     scanNotesMore,
 	}, nil
 }

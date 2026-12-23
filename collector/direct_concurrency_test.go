@@ -72,7 +72,7 @@ func runConcurrencyFixture(t *testing.T, fileConcurrency, nFiles int, delay time
 	})
 	defer restore()
 
-	pathRe := regexp.MustCompile(`"path":"(f\d\d\.md)"`)
+	pathRe := regexp.MustCompile(`"page_name":"[^"·]*","path":"(f\d\d\.md)"`) // 只數文件卡；概念卡（arcrun-rag#489）跟它同一份
 	cypher := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if m := pathRe.FindSubmatch(body); m != nil {
@@ -208,7 +208,7 @@ func TestDirectConcurrency_SecondRoundSendsNothing(t *testing.T) {
 	})
 	defer restore()
 	var cards int32
-	pathRe := regexp.MustCompile(`"path":"f\d\d\.md"`)
+	pathRe := regexp.MustCompile(`"page_name":"[^"·]*","path":"f\d\d\.md"`)
 	cypher := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if pathRe.Match(body) {

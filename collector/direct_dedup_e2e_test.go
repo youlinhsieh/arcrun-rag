@@ -86,8 +86,8 @@ func TestDirectExtractor_FormatDuplicate_ExtractAndUploadOnce(t *testing.T) {
 		t.Fatalf("同內容兩格式應只萃取 1 次，got %d（dedup 沒擋住 loser）", got)
 	}
 	// ② 內容卡只上雲一次（loser 的 .txt 從未送雲端 ⇒ 不燒額度、不重複消化）
-	if got := atomic.LoadInt32(&contentCardPosts); got != 1 {
-		t.Fatalf("同內容兩格式應只上雲 1 張內容卡，got %d", got)
+	if got := atomic.LoadInt32(&contentCardPosts); got != 2 { // 文件卡＋概念卡（arcrun-rag#489）；loser 的 .txt 一張都沒送
+		t.Fatalf("同內容兩格式應只上雲 1 份（文件卡＋概念卡共 2 張），got %d", got)
 	}
 
 	// ③ 留下的是優先序較高的 .md（不是 .txt）；loser 沒有自己的內容 ingest 結果。
@@ -113,7 +113,7 @@ func TestDirectExtractor_FormatDuplicate_ExtractAndUploadOnce(t *testing.T) {
 	if got := atomic.LoadInt32(&extractCalls); got != 1 {
 		t.Fatalf("第二輪不該再萃取，累計 got %d", got)
 	}
-	if got := atomic.LoadInt32(&contentCardPosts); got != 1 {
+	if got := atomic.LoadInt32(&contentCardPosts); got != 2 {
 		t.Fatalf("第二輪不該再上雲，累計 got %d", got)
 	}
 }

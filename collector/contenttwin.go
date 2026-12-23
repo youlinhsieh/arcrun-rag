@@ -269,7 +269,6 @@ func (c *DirectConfig) refreshCanonCard(canon twinRef, origins []SourceOrigin) e
 	if len(rels) == 0 {
 		return nil
 	}
-	multi := docWentThroughResumable(canon.Root, canon.Path)
 	mach := c.machineIdentity()
 	library := c.libraryFor(canon.Root)
 	type fix struct {
@@ -289,7 +288,7 @@ func (c *DirectConfig) refreshCanonCard(canon twinRef, origins []SourceOrigin) e
 		if fixed == string(raw) {
 			continue
 		}
-		if i == 0 || multi {
+		{ // arcrun-rag#489：每張卡都上雲
 			pageName := pageNameOf(canon.Path)
 			if i > 0 {
 				pageName = pageNameOf(rel)
