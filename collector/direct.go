@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -549,6 +550,17 @@ func (c *DirectConfig) postJSON(step callStep, url string, body any) (int, strin
 // postJSONAs＝postJSON，多帶一個 retry：這份內容先前就失敗過。
 // 它只影響「這一發失敗算不算這條路壞了」（`inkstone/arcrun-rag#121`，見 routebackoff.go 檔頭）。
 func (c *DirectConfig) postJSONAs(step callStep, url string, body any, retry bool) (int, string, error) {
+	status, text, err := c.postJSONWide(step, url, body, retry)
+	if len(text) > 1024 {
+		text = text[:1024]
+	}
+	return status, text, err
+}
+
+// postJSONWide＝postJSONAs 但成功（2xx）時回**完整**回應（最多 64KB），不截成 1KB。
+// 🔴 arcrun-rag#492：撤除要從回應裡讀「雲端收掉幾張」，那個數字在 1KB 之後就讀不到、
+// 被當成「雲端沒講」，「0 張」的提醒因此失效。其他呼叫端仍走 postJSONAs（1KB）。
+func (c *DirectConfig) postJSONWide(step callStep, url string, body any, retry bool) (int, string, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return 0, "", err
@@ -639,7 +651,7 @@ func (c *DirectConfig) postJSONAs(step callStep, url string, body any, retry boo
 			raw:      fmt.Sprintf("HTTP %d（工作流自己回報失敗）：%s", resp.StatusCode, strings.TrimSpace(string(snippet))),
 		}
 	}
-	return resp.StatusCode, string(snippet), nil
+	return resp.StatusCode, string(full), nil
 }
 
 // pageNameOf 從相對路徑導出頁名（basename 去副檔名），與 rag_ingest collect_changed 的 pageOf 同語意。
@@ -1568,23 +1580,26 @@ func drainPendingTakedowns(
 	if resultType == "folder_takedown" {
 		step = stepRetire
 	}
-	for _, oldPath := range pending {
+	for _, key := range pending {
+		// 🔴 arcrun-rag#492：同一個 path 可以掛好幾張卡（文件卡＋它的概念卡共用原稿路徑，頁名不同），
+		// 待撤清單的鍵因此可能是「路徑＋頁名」（見 takedownKeyFor）；一般的鍵就是路徑本身。
+		oldPath, _ := splitTakedownKey(key)
 		// #121：下架那條路正在退避 ⇒ 整批停手（清單是持久的，下一輪接著撤）。
 		if note := cfg.routeNote(cfg.triggerURL(cfg.RemovedWF)); note != "" {
 			results = append(results, DirectResult{Type: "info", Status: "skipped", Error: note})
 			break
 		}
-		pageName := m.PendingTakedowns[oldPath]
+		pageName := m.PendingTakedowns[key]
 		paceFor(cfg)
 		res := DirectResult{Type: resultType, Path: oldPath}
 		mach := cfg.machineIdentity()
-		status, snip, perr := cfg.postJSON(step, cfg.triggerURL(cfg.RemovedWF), map[string]any{
+		status, snip, perr := cfg.postJSONWide(step, cfg.triggerURL(cfg.RemovedWF), map[string]any{
 			"page_name":     pageName,
 			"path":          oldPath,
 			"library":       cfg.libraryFor(absRoot),
 			"machine":       mach.ID,
 			"machine_label": mach.Label,
-		})
+		}, false)
 		res.HTTPStatus = status
 		if perr == nil {
 			res.Hits = cloudHitsOf(snip)
@@ -1594,7 +1609,7 @@ func drainPendingTakedowns(
 		}
 		if perr == nil {
 			// #296：走過向量層新路的檔，段落另外刪（卡片那條撤除對它們是零命中）。
-			if n := m.PendingPassageTrims[oldPath]; n > 0 {
+			if n := m.PendingPassageTrims[key]; n > 0 {
 				perr = cfg.trimPassages(cfg.passagePoster(step, oldPath, false), oldPath, pageName, cfg.libraryFor(absRoot), mach.ID, mach.Label, n)
 			}
 		}
@@ -1603,7 +1618,7 @@ func drainPendingTakedowns(
 			exit = 1
 		} else {
 			res.Status = "removed"
-			m.ClearTakedown(oldPath)
+			m.ClearTakedown(key)
 			// 同步清掉本地舊卡（若還存在)——與「removed」分支同一套清理。
 			if cfg.Extractor != "" {
 				cardAbs := filepath.Join(absRoot, filepath.FromSlash(cardRelFor(absRoot, pageName)))
@@ -1626,6 +1641,58 @@ func drainPendingTakedowns(
 			Error: fmt.Sprintf("還有 %d 筆待撤，下一輪接著撤", deferred)})
 	}
 	return results, exit
+}
+
+// takedownKeyFor＝待撤清單的鍵。頁名跟路徑對得上（一檔一卡）就直接用路徑；
+// 同一路徑上另有別的頁名（概念卡）才用「路徑\x1f頁名」，鍵才不撞。
+func takedownKeyFor(oldPath, pageName string) string {
+	if pageName == "" || pageName == pageNameOf(oldPath) {
+		return oldPath
+	}
+	return oldPath + "\x1f" + pageName
+}
+
+func splitTakedownKey(key string) (oldPath, pageName string) {
+	if i := strings.Index(key, "\x1f"); i >= 0 {
+		return key[:i], key[i+1:]
+	}
+	return key, ""
+}
+
+// queueRetireExtras 把「小幫手自己另外送上雲端、不在逐檔帳本裡」的卡也排進撤除（arcrun-rag#492）：
+// 資料夾總覽卡、子資料夾卡、雲端目錄卡，以及每份文件的概念卡。這些只有 manifest／wiki 帳本記得。
+// 沒送過的不排（InventoryHash／FolderCardHashes／WikiIndexHashes 為空就是沒送過）。
+func queueRetireExtras(cfg *DirectConfig, absRoot string, m *Manifest) int {
+	lib := cfg.libraryFor(absRoot)
+	n := 0
+	if m.InventoryHash != "" || m.InventoryFailHash != "" {
+		m.QueueTakedown(inventoryCardPath(lib), inventoryPageName(absRoot))
+		n++
+	}
+	for rel := range m.FolderCardHashes {
+		m.QueueTakedown(folderCardPath(lib, rel), folderCardPageName(absRoot, rel))
+		n++
+	}
+	for name := range m.WikiIndexHashes {
+		m.QueueTakedown(cloudIndexCardPath(lib, name), name)
+		n++
+	}
+	wm := loadWikiManifest(absRoot)
+	for _, d := range wm.Docs {
+		if len(d.Cards) < 2 {
+			continue
+		}
+		libPath := path.Join(nodeFromKey(d.Node), filepath.ToSlash(d.Path))
+		for ci, c := range d.Cards {
+			if ci == 0 {
+				continue // 第一張是文件卡，逐檔那條已經排了
+			}
+			pn := pageNameOf(c)
+			m.QueueTakedown(takedownKeyFor(libPath, pn), pn)
+			n++
+		}
+	}
+	return n
 }
 
 // retireNoLedgerNote＝收回時本機沒有帳本的那句白話（只進結果與 status.json 的 warning，不另畫畫面）。
@@ -1765,6 +1832,8 @@ func retireRootOnce(cfg *DirectConfig, root string, dryRun bool) (
 		}
 		evLog("資料夾 %s 收回：帳本共 %d 筆，排進撤除 %d 筆（蓋過章 %d、送過但沒蓋章 %d），沒送過所以不撤 %d 筆",
 			absRoot, len(m.Entries), queued+maybe, queued, maybe, never)
+		extras := queueRetireExtras(cfg, absRoot, m)
+		evLog("資料夾 %s 收回：另排進小幫手自己送的總覽卡／資料夾卡／目錄卡／概念卡 %d 張", absRoot, extras)
 		m.Entries = map[string]*ManifestEntry{}
 		if serr := m.Save(absManifest); serr != nil {
 			return []DirectResult{{Type: "folder_takedown", Path: root, Status: "failed",

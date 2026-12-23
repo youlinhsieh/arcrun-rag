@@ -131,3 +131,25 @@ func TestCloudHitsOf(t *testing.T) {
 		}
 	}
 }
+
+// 雲端回應超過 1KB 時，「雲端收掉幾張」仍要讀得到（postJSON 會截 1KB，撤除改走完整回應）。
+func TestRetire492_HitsReadBeyond1KB(t *testing.T) {
+	big := strings.Repeat("x", 3000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"note":"` + big + `","dead_count":0}}`))
+	}))
+	defer srv.Close()
+	cfg := &DirectConfig{CypherURL: srv.URL, Namespace: "demo", APIKey: "demo", RemovedWF: "rag_takedown_direct"}
+	_, snip, err := cfg.postJSONWide(stepTakedown, cfg.triggerURL(cfg.RemovedWF), map[string]any{"page_name": "a", "path": "a.md"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := cloudHitsOf(snip); h == nil || *h != 0 {
+		t.Fatalf("回應 >1KB 也要讀得出 dead_count:0，實得 %v", h)
+	}
+	// 其他呼叫端仍是 1KB
+	_, short, _ := cfg.postJSON(stepTakedown, cfg.triggerURL(cfg.RemovedWF), map[string]any{"page_name": "a", "path": "a.md"})
+	if len(short) > 1024 {
+		t.Fatalf("postJSON 不該變長：%d", len(short))
+	}
+}
