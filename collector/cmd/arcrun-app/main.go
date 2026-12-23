@@ -59,6 +59,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == collectorModeFlag {
 		os.Exit(collector.Run(os.Args[2:]))
 	}
+	// 確認視窗也是同一支執行檔換身分（confirmwin.go，#491）：同樣不能碰托盤、單一實例鎖。
+	if len(os.Args) > 1 && os.Args[1] == confirmModeFlag {
+		os.Exit(runConfirmWindow(os.Stdin, os.Stdout))
+	}
 
 	// 🔴 inkstone/arcrun-rag#387：先留啟動紀錄、並讓 panic 也留下堆疊（見 bootlog.go）。
 	//    放在 collector 分派之後——子行程模式有自己的 log，不要把每輪同步都寫成一次「啟動」。
