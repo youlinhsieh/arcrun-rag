@@ -140,17 +140,17 @@ func main() {
 			// 🔴 #418：Dock icon 一直在（托盤＋Dock 都有）、視窗可原生全螢幕。詳見 dock_darwin.go。
 			//    （以前這裡 hideDockIcon() 切成 Accessory——正是綠色按鈕進不了全螢幕的真因。）
 			prepareDockAndFullscreen(app)
-			fixTaskbarIcon() // #429：Wails 只設小圖、不設大圖 ⇒ Windows 工作列顯示代替圖；這裡補上大圖（非 Windows 為 no-op）
+			fixTaskbarIcon()            // #429：Wails 只設小圖、不設大圖 ⇒ Windows 工作列顯示代替圖；這裡補上大圖（非 Windows 為 no-op）
 			resizeToScreenFraction(ctx) // 視窗＝螢幕 70%，置中（leo 08-06 照 Google Drive）
 			ensureWindowOnScreen()      // #418 第 8 則：置中後仍不在任何螢幕上（實撞 x:-1308）就拉回主螢幕
 			repairSavedEndpoints()
-			startSupervisor()           // 🔴 daemon 本體：不啟動就不會同步
+			startSupervisor() // 🔴 daemon 本體：不啟動就不會同步
 			// 🔴 背景自動檢查更新（每 24 小時）：定義了卻從沒被呼叫，小幫手因此從不自己下載新版，
 			//    leo 的 Mac 在 0.18.117 上 prod 後停在 0.18.116 約 43 小時（inkstone/arcrun-collector#1）。
 			startUpdateWatcher()
-			startLatestWatcher() // 「最新版本」的數字（latest.go）
+			startLatestWatcher()   // 「最新版本」的數字（latest.go）
 			app.initNativeNotify() // #436：系統通知（Mac／Windows 通知中心），背景備妥、失敗不影響同步
-			app.startStatusLoop() // 托盤面板與 Portal 底部列的狀態，每 2 秒一次
+			app.startStatusLoop()  // 托盤面板與 Portal 底部列的狀態，每 2 秒一次
 			// 🔴 托盤必須在**主執行緒**建立（NSStatusItem 會 new NSWindow）。
 			//    OnStartup 不是主執行緒 ⇒ 直接呼叫會炸
 			//    「NSWindow should only be instantiated on the main thread!」（實測）。
@@ -182,10 +182,10 @@ func main() {
 			return true // true＝攔下關閉（按 × 只是收起來）
 		},
 		// 每次頁面載入完成（內嵌連線畫面、Portal）都會進來：Portal 載入後注入橋並補一份狀態快照。
-		OnDomReady:        func(ctx wailsCtx) { appLog("畫面載入完成（OnDomReady）"); app.onDomReady() },
+		OnDomReady: func(ctx wailsCtx) { appLog("畫面載入完成（OnDomReady）"); app.onDomReady() },
 		// 第一道門：只有這些來源的網頁能呼叫 HelperBridge（第二道是 bridgeSecret 暗號）。
 		BindingsAllowedOrigins: bindOrigins,
-		HideWindowOnClose: true,
+		HideWindowOnClose:      true,
 		// Dock icon 一直在（#418，推翻 07-24／08-06 的「Dock 不出現」）：Info.plist 已不含 LSUIElement，
 		// 視窗全螢幕旗標與「點 Dock 叫回視窗」在 OnStartup 的 prepareDockAndFullscreen 處理。
 		// 🔴 #418：只綁 HelperBridge 一個物件（一個方法 Post），**不綁 App**——

@@ -20,9 +20,9 @@ import (
 
 type shellState struct {
 	mu          sync.Mutex
-	curIdx      int  // 視窗目前載入的 Portal 屬於哪個帳號（0＝第一個）
-	localScreen bool // true＝視窗停在本機連線畫面（此時才接受 loader:* 訊息）
-	connectIdx  int  // 連線畫面要重新連線的帳號（-1＝新增）
+	curIdx      int    // 視窗目前載入的 Portal 屬於哪個帳號（0＝第一個）
+	localScreen bool   // true＝視窗停在本機連線畫面（此時才接受 loader:* 訊息）
+	connectIdx  int    // 連線畫面要重新連線的帳號（-1＝新增）
 	bindOrigins string // 啟動時交給 Wails 的 BindingsAllowedOrigins（見 bindingOrigins）
 	lastSent    string
 	lastSentAt  time.Time
