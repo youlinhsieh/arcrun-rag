@@ -1391,6 +1391,11 @@ func (a *App) RemoveFolder(accIdx int, path string, takedown, cleanupLocal bool)
 				len(res.Failed), res.Failed[0].Rel, res.Failed[0].Error)
 		}
 	}
+	if takedown && syncPaused() {
+		// 🔴 arcrun-rag#492：暫停中同步引擎不在跑，收回要等按「繼續」才會送出。
+		//    以前 log 只有「使用者暫停中，同步引擎先不啟動」，看不出收回被擱著。
+		appLog("使用者暫停中：資料夾 %s 的雲端收回已排進待辦（retiring_folders），要等按「繼續」引擎起來才會送出", path)
+	}
 	if takedown {
 		// 不必等下一輪輪詢——使用者剛按下按鈕，他期待「現在就開始」。
 		// 沿用既有的 sync-now 訊號檔，不新發明一套 IPC。

@@ -670,6 +670,10 @@ type DirectResult struct {
 	//    證據改放這裡給檢修孔／log 用，**不畫在使用者畫面上**。
 	//    少了它，「不嚇人」就會變成「查不到出了什麼事」——leo 2026-09-10 抱怨的正是後者。
 	Detail string `json:"detail,omitempty"`
+	// Hits＝撤除那一發，雲端自己回報「收掉了幾張卡」（arcrun-rag#492）。nil＝雲端沒講或看不懂。
+	// 🔴 Arcrun#180 的老病：雲端回 success:true、count:0，小幫手把它當成功。
+	//    現在 0 也照實記下來，收回結束時拿來對帳，不再靜默。
+	Hits *int `json:"cloud_hits,omitempty"`
 }
 
 // emptyProbeMaxBytes＝多大以下的檔才去讀內容判斷「是不是空白」（#201）。
@@ -1125,7 +1129,10 @@ func RunDirectOnce(cfg *DirectConfig, dryRun bool) ([]DirectResult, int, *Trigge
 			if e != 0 {
 				exit = e
 			}
-			rs := RetiringStatus{Remaining: remaining, Done: done}
+			rs := RetiringStatus{Remaining: remaining, Done: done, Warning: retireWarning(r, done)}
+			if rs.Warning != "" {
+				evLog("資料夾 %s 收回對帳提醒：%s", root, rs.Warning)
+			}
 			for _, x := range r {
 				if x.Status == "failed" && x.Error != "" {
 					rs.LastError = shortError(x.Error) // 最後一筆失敗的真因——不然畫面只會說「還在收回」
@@ -1571,7 +1578,7 @@ func drainPendingTakedowns(
 		paceFor(cfg)
 		res := DirectResult{Type: resultType, Path: oldPath}
 		mach := cfg.machineIdentity()
-		status, _, perr := cfg.postJSON(step, cfg.triggerURL(cfg.RemovedWF), map[string]any{
+		status, snip, perr := cfg.postJSON(step, cfg.triggerURL(cfg.RemovedWF), map[string]any{
 			"page_name":     pageName,
 			"path":          oldPath,
 			"library":       cfg.libraryFor(absRoot),
@@ -1579,6 +1586,12 @@ func drainPendingTakedowns(
 			"machine_label": mach.Label,
 		})
 		res.HTTPStatus = status
+		if perr == nil {
+			res.Hits = cloudHitsOf(snip)
+			evLog("撤除 %s：雲端回 HTTP %d，雲端回報收掉 %s", oldPath, status, evHits(res.Hits))
+		} else {
+			evLog("撤除 %s 失敗：%s", oldPath, evErr(perr))
+		}
 		if perr == nil {
 			// #296：走過向量層新路的檔，段落另外刪（卡片那條撤除對它們是零命中）。
 			if n := m.PendingPassageTrims[oldPath]; n > 0 {
@@ -1615,6 +1628,70 @@ func drainPendingTakedowns(
 	return results, exit
 }
 
+// retireNoLedgerNote＝收回時本機沒有帳本的那句白話（只進結果與 status.json 的 warning，不另畫畫面）。
+const retireNoLedgerNote = "本機找不到這個資料夾的同步紀錄，所以沒有送出任何收回；雲端若還留著它的資料，需要另外確認"
+
+// triedToUpload＝這一筆「曾經試著送上雲端、但沒蓋章」（失敗過／逾時過／慢模型等待過）。
+func triedToUpload(e *ManifestEntry) bool {
+	return e != nil && (e.FailCount > 0 || e.SlowTries > 0 || strings.TrimSpace(e.LastError) != "")
+}
+
+// cloudHitsOf 從撤除回應挖出「雲端說它收掉幾張卡」。認 count／dead_count，外層或 data 內層皆可。
+// 看不懂（不是 JSON、沒有這兩個欄位）回 nil——不猜。
+func cloudHitsOf(body string) *int {
+	var env map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(body)), &env); err != nil {
+		return nil
+	}
+	pick := func(m map[string]any) *int {
+		for _, k := range []string{"dead_count", "count"} {
+			if v, ok := m[k].(float64); ok {
+				n := int(v)
+				return &n
+			}
+		}
+		return nil
+	}
+	if n := pick(env); n != nil {
+		return n
+	}
+	if d, ok := env["data"].(map[string]any); ok {
+		return pick(d)
+	}
+	return nil
+}
+
+func evHits(h *int) string {
+	if h == nil {
+		return "（雲端沒講）"
+	}
+	return fmt.Sprintf("%d 張", *h)
+}
+
+// retireWarning 收回一輪結束後的對帳：只講事實，不改畫面文案（arcrun-rag#492）。
+// 回空字串＝沒有要提醒的。
+func retireWarning(r []DirectResult, done bool) string {
+	removed, zero, known := 0, 0, 0
+	for _, x := range r {
+		if x.Type == "folder_takedown" && x.Status == "skipped" && x.Error == retireNoLedgerNote {
+			return retireNoLedgerNote
+		}
+		if x.Type == "folder_takedown" && x.Status == "removed" {
+			removed++
+			if x.Hits != nil {
+				known++
+				if *x.Hits == 0 {
+					zero++
+				}
+			}
+		}
+	}
+	if done && removed > 0 && known == removed && zero == removed {
+		return fmt.Sprintf("雲端回報這 %d 筆一張卡都沒找到（可能本來就沒有，也可能對不上）；請到雲端確認這個資料夾是否已不在", removed)
+	}
+	return ""
+}
+
 // retireRootOnce 對「使用者已經按下移除並收回、但雲端還沒撤乾淨」的資料夾跑一輪撤除
 // （arcrun-rag#46）。回傳結果、exit 建議、還剩幾筆沒撤成功、以及這個根是不是已經收乾淨。
 //
@@ -1644,7 +1721,12 @@ func retireRootOnce(cfg *DirectConfig, root string, dryRun bool) (
 
 	// 沒有帳本＝這個根從來沒同步過（或已經收乾淨了）⇒ 雲端沒有它的東西，直接算完成。
 	if _, serr := os.Stat(absManifest); errors.Is(serr, os.ErrNotExist) {
-		return nil, 0, 0, true
+		// 🔴 arcrun-rag#492：「算完成」不等於「雲端沒東西」——帳本不見（換版／搬路徑／重裝清掉）
+		//    時我們根本不知道雲端有什麼，卻一發都沒送就宣告收乾淨，畫面與 log 都沒有一句話。
+		//    照舊算完成（沒有清單就撤不了），但要明講「沒送」，讓人知道該去雲端確認。
+		evLog("資料夾 %s 收回：本機找不到它的同步帳本（%s），沒有任何檔案清單可撤，一發都沒送給雲端", absRoot, filepath.Base(absManifest))
+		return []DirectResult{{Type: "folder_takedown", Path: root, Status: "skipped",
+			Error: retireNoLedgerNote}}, 0, 0, true
 	}
 	m, err := LoadManifest(absManifest, absRoot)
 	if err != nil {
@@ -1661,11 +1743,28 @@ func retireRootOnce(cfg *DirectConfig, root string, dryRun bool) (
 	// 清空 entries 讓這一步天然冪等：下一輪回來時 entries 已空、只剩沒送成功的待辦，
 	// 不會把已經撤掉的又排一次。
 	if len(m.Entries) > 0 && !dryRun {
+		queued, maybe, never := 0, 0, 0
 		for path, e := range m.Entries {
-			if e != nil && strings.TrimSpace(e.IngestedHash) != "" {
+			if e == nil {
+				continue
+			}
+			switch {
+			case strings.TrimSpace(e.IngestedHash) != "":
 				m.QueueTakedownOf(path, pageNameOf(path), e)
+				queued++
+			case triedToUpload(e):
+				// 🔴 arcrun-rag#492：送過、沒蓋章（逾時／慢模型／失敗退避）≠ 雲端沒有。
+				//    雲端可能在小幫手放棄等待之後才把卡寫完（leo 的 slow-llm-test 就是慢模型逾時），
+				//    只撤「蓋過章」的會把這些孤兒永遠留在雲端。多撤一發的代價是一次零命中，
+				//    少撤的代價是用戶以為收回了、雲端卻還在。
+				m.QueueTakedownOf(path, pageNameOf(path), e)
+				maybe++
+			default:
+				never++
 			}
 		}
+		evLog("資料夾 %s 收回：帳本共 %d 筆，排進撤除 %d 筆（蓋過章 %d、送過但沒蓋章 %d），沒送過所以不撤 %d 筆",
+			absRoot, len(m.Entries), queued+maybe, queued, maybe, never)
 		m.Entries = map[string]*ManifestEntry{}
 		if serr := m.Save(absManifest); serr != nil {
 			return []DirectResult{{Type: "folder_takedown", Path: root, Status: "failed",
@@ -1673,7 +1772,7 @@ func retireRootOnce(cfg *DirectConfig, root string, dryRun bool) (
 		}
 	} else if dryRun {
 		for path, e := range m.Entries {
-			if e != nil && strings.TrimSpace(e.IngestedHash) != "" {
+			if e != nil && (strings.TrimSpace(e.IngestedHash) != "" || triedToUpload(e)) {
 				m.QueueTakedownOf(path, pageNameOf(path), e)
 			}
 		}
