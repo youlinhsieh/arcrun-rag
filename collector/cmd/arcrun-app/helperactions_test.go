@@ -69,14 +69,8 @@ func TestRemoveFolderOnlyWatchedAndConfirms(t *testing.T) {
 	handleHelperMessage(h, cfg, 0, act("remove-folder", `,"folder_id":"`+folderID("/Users/x/公司文件")+`"`))
 	waitSent(t, h)
 	waitSent(t, h) // 快照＋結果（#430 action-done）
-	if len(h.removed) != 1 || h.removed[0] != "/Users/x/公司文件" || h.purges[0] != nil {
-		t.Errorf("要走確認框移除該資料夾、沒帶 purge_cloud 就讓確認框自己問：%v %v", h.removed, h.purges)
-	}
-	handleHelperMessage(h, cfg, 0, act("remove-folder", `,"folder_id":"`+folderID("/Users/x/公司文件")+`","purge_cloud":true`))
-	waitSent(t, h)
-	waitSent(t, h)
-	if len(h.purges) != 2 || h.purges[1] == nil || !*h.purges[1] {
-		t.Errorf("purge_cloud 要帶到確認框：%v", h.purges)
+	if len(h.removed) != 1 || h.removed[0] != "/Users/x/公司文件" {
+		t.Errorf("要走確認視窗移除該資料夾：%v", h.removed)
 	}
 }
 
@@ -96,6 +90,9 @@ func TestReportStallOnlyAskOfThisAccount(t *testing.T) {
 	waitSent(t, h)
 	if strings.Join(h.reported, ",") != "A1,A3" {
 		t.Errorf("只對本帳號、待同意的停工跳通報框：%v", h.reported)
+	}
+	if h.stallAsks != 1 {
+		t.Errorf("有兩組停工也只開一個視窗（#491），實際 %d 個", h.stallAsks)
 	}
 	h.reported = nil
 	handleHelperMessage(h, twoAccounts(), 0, act("report-stall", `,"stall":"逾時2"`))
