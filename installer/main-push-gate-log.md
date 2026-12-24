@@ -1018,3 +1018,5 @@
 | 2026-12-24 02:30:35 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag | tmp/s779p-prod-alone | ✅ 放行 | 目標不是 main／master |
 | 2026-12-24 01:18:23 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag-bundles-staging | main | ✅ 放行 | 機械檢查（stage）：fast-forward 409bc06→HEAD，6 個檔有變、沒有刪檔、.gitignore 沒變短 |
 | 2026-12-24 01:24:42 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag | tmp/s779p-prod-alone | ✅ 放行 | 目標不是 main／master |
+| 2026-12-24 04:52:13 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag-bundles-staging | main | ✅ 放行 | 機械檢查（stage）：fast-forward 978181f→HEAD，6 個檔有變、沒有刪檔、.gitignore 沒變短 |
+| 2026-12-24 06:11:35 | 51a01bfa2665bd7bc3fd080dc40cf3e1.artifacts.cloudflare.net/git/inkstoneco/arcrun-rag | tmp/s779-alone | ✅ 放行 | 目標不是 main／master |

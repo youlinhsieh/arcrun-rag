@@ -875,3 +875,5 @@
 | 2026-12-24 02:48:11 | stage | bundle 1.4.486；daemon 0.18.142；installer 1.0.144 | ✅ 放行 | — |
 | 2026-12-24 01:15:56 | stage | bundle 1.4.485；daemon 0.18.142；installer 1.0.144 | ✅ 放行 | — |
 | 2026-12-24 01:25:09 | stage | bundle 1.4.485；daemon 0.18.142；installer 1.0.144 | ✅ 放行 | — |
+| 2026-12-24 04:49:50 | stage | bundle 1.4.488；daemon 0.18.142；installer 1.0.143 | ✅ 放行 | — |
+| 2026-12-24 06:12:04 | stage | bundle 1.4.488；daemon 0.18.142；installer 1.0.143 | ✅ 放行 | — |
