@@ -29,6 +29,10 @@ type fakeBudget506 struct {
 	// mode：legacy＝舊引擎只會回 502「AI 沒有回傳內容」；code＝新引擎帶 code=output_length
 	mode string
 	ctx  int // >0：主機的 context（token），請求估算超過就回 400「超過 context」
+	// 大前真機 04-long.md：模型有回、HTTP 200，但 JSON 陣列元素間漏逗號。
+	// brokenAbove>0：請求超過這麼多位元組就回壞 JSON；brokenMark：含此記號的段永遠回壞 JSON。
+	brokenAbove int
+	brokenMark  string
 }
 
 func (f *fakeBudget506) server(t *testing.T) *httptest.Server {
@@ -59,6 +63,11 @@ func (f *fakeBudget506) server(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"error": "request exceeds the available context size (" + strconv.Itoa(f.ctx) + " tokens), try increasing it",
 			})
+			return
+		}
+		if (f.brokenAbove > 0 && len(rq.Text) > f.brokenAbove) || (f.brokenMark != "" && strings.Contains(rq.Text, f.brokenMark)) {
+			bad := strings.Replace(cardFixture("報銷規則", "財務部"), `"tags":["測試"],"summary"`, `"tags":["測試" "第二個"],"summary"`, 1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "output": bad})
 			return
 		}
 		exhausted := (f.badMark != "" && strings.Contains(rq.Text, f.badMark)) ||
@@ -191,5 +200,36 @@ func TestExtractBudget506_小context切到裝得下(t *testing.T) {
 				t.Errorf("超過 context 的請求送了 %d 次，應該最多試出一兩次就記住", over)
 			}
 		})
+	}
+}
+
+// 大前真機 04-long.md：模型回的 JSON 壞掉（HTTP 200）不能整份停在第 1 段——切小重送做完。
+func TestExtractBudget506_JSON壞掉切小重送(t *testing.T) {
+	f := &fakeBudget506{budget: 1 << 30, brokenAbove: 4000}
+	_, cards, err := run506(t, f, doc506(60_000, 0))
+	if !finishedOrInProgress506(err) {
+		t.Fatalf("JSON 壞掉應切小做完，實際失敗：%v", err)
+	}
+	if len(cards) == 0 {
+		t.Fatalf("應該有卡")
+	}
+}
+
+// 某一段永遠回壞 JSON：其餘段都有卡，缺的那段標明，不整份停住。
+func TestExtractBudget506_某段永遠壞JSON其餘照做(t *testing.T) {
+	f := &fakeBudget506{budget: 1 << 30, brokenMark: "<<永遠想太久>>"}
+	root, cards, err := run506(t, f, doc506(60_000, 300))
+	if !finishedOrInProgress506(err) {
+		t.Fatalf("其餘段做完就該交卡：%v", err)
+	}
+	if len(cards) == 0 {
+		t.Fatalf("其餘段應該有卡")
+	}
+	hub, rerr := os.ReadFile(filepath.Join(root, filepath.FromSlash(cards[0])))
+	if rerr != nil {
+		t.Fatalf("讀不到文件卡：%v", rerr)
+	}
+	if !strings.Contains(string(hub), "沒讀到") {
+		t.Errorf("文件卡要標明哪一段沒讀到：\n%s", hub)
 	}
 }
