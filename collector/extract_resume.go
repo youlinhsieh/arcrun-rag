@@ -227,6 +227,7 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 
 	progress := loadExtractProgress(absRoot, node, nodeKey, base)
 	if progress == nil || progress.SourceHash != srcHash {
+		probeExtractContext(url, apiKey) // #495：先問一次模型實際 context，段長才照它算
 		// 新檔，或內容變了（使用者改過）⇒ 書籤作廢，從頭切段重讀。
 		chunks := chunkForWorkersAI(srcText, extractStartBytes(url))
 		bounds := make([]int, 0, len(chunks)+1)
