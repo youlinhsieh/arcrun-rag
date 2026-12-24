@@ -39,6 +39,10 @@ func bigTableLikeText(records int) string {
 func segmentConceptHandler(t *testing.T, hits *int32, quotaExhaustAfter int32) http.HandlerFunc {
 	t.Helper()
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet { // 小幫手開讀前問一次 extract-context（#495），不算萃取請求
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		n := atomic.AddInt32(hits, 1)
 		if quotaExhaustAfter > 0 && n > quotaExhaustAfter {
 			w.WriteHeader(http.StatusBadGateway)
@@ -129,6 +133,10 @@ func TestExtractResumable_第一段就撞額度時不寫書籤(t *testing.T) {
 	// 額度已經是 0，連第一段都打不過去）。
 	var hits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet { // 開讀前問 extract-context（#495），不算萃取請求
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		atomic.AddInt32(&hits, 1)
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{

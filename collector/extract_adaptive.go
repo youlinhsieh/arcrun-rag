@@ -17,6 +17,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -133,11 +135,14 @@ func splitWorthy(err error) (string, bool) {
 	s := err.Error()
 	low := strings.ToLower(s)
 	switch {
+	case isOutputBudgetErr(err):
+		// #506／#495：模型把輸出額度想光，或這段超過它的 context——等再久、原樣再送都一樣，只有切小有機會。
+		return "模型輸出額度用光或超過 context", true
 	case strings.Contains(s, "3046") || strings.Contains(low, "request timeout"):
 		return "模型逾時（3046）", true
 	case strings.Contains(s, "HTTP 504") || strings.Contains(s, "HTTP 524"):
 		return "閘道逾時（" + firstHTTP(s) + "）", true
-	case strings.Contains(s, "HTTP 502") && !strings.Contains(s, "沒有回傳內容") && !strings.Contains(s, "沒有照契約"):
+	case strings.Contains(s, "HTTP 502"):
 		return "雲端回 HTTP 502", true
 	case strings.Contains(low, "connection reset") || strings.Contains(low, "unexpected eof") ||
 		strings.Contains(low, "eof") || strings.Contains(low, "connection closed") || strings.Contains(low, "broken pipe"):
@@ -180,4 +185,84 @@ func halveChunk(s string) (string, string) {
 		}
 	}
 	return s[:best], s[best:]
+}
+
+// isOutputBudgetErr：這個錯是不是「這一段的內容把模型撐爆了」——輸出額度被思考吃光（引擎回 code=output_length，
+// 舊引擎只回 502「AI 沒有回傳內容」／「沒有照契約回 JSON」），或這段超過模型的 context。
+// 這類錯切小有機會好，切到最小還不行就只能跳過這一段（見 extract_resume.go）；
+// 逾時、斷線不算：那是暫時的，之後還要再試，不能當成「這段讀不了」。
+func isOutputBudgetErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	low := strings.ToLower(s)
+	switch {
+	case strings.Contains(s, "code=output_length"),
+		strings.Contains(s, "沒有回傳內容"), strings.Contains(s, "沒有照契約"),
+		strings.Contains(low, "finish_reason=length"):
+		return true
+	}
+	return contextLimitFromErr(s) > 0 || isContextOverflowText(low)
+}
+
+var contextWords = []string{"context length", "context size", "context window", "n_ctx", "maximum context", "context_length_exceeded", "上下文長度", "超過 context"}
+
+func isContextOverflowText(low string) bool {
+	for _, w := range contextWords {
+		if strings.Contains(low, w) {
+			return true
+		}
+	}
+	return false
+}
+
+var ctxNumRe = regexp.MustCompile(`(\d{3,7})\s*(?:tokens?|token)`)
+
+// contextLimitFromErr：從「超過 context」類的錯誤文字裡讀出主機實際的 context（token）。讀不到回 0。
+// llama.cpp／Lemonade／OpenAI 的說法不同（"available context size (8192 tokens)"、
+// "maximum context length is 8192 tokens"），所以只認「context 字樣附近的數字＋tokens」。
+func contextLimitFromErr(s string) int {
+	low := strings.ToLower(s)
+	if !isContextOverflowText(low) {
+		return 0
+	}
+	best := 0
+	for _, m := range ctxNumRe.FindAllStringSubmatch(low, -1) {
+		n, _ := strconv.Atoi(m[1])
+		// 錯誤文字常同時寫「你送了 N tokens」與「上限 M tokens」，上限是比較小的那個
+		if n >= 256 && (best == 0 || n < best) {
+			best = n
+		}
+	}
+	return best
+}
+
+// bytesForContext：模型 context 為 ctxTokens 時，每段原文最多送多少位元組。
+// 扣掉指示（約 1200 token）與要留給回答的長度（至少 1024 token、至少 1/4 context），
+// 剩下的 token 以每 token 2 位元組估（中文 UTF-8 約每字 3 位元組、每字約 1.5 token，偏保守）。
+// 結果夾在 [extractMinChunkBytes, extractDefaultStartBytes]：context 大不會把段拉長（段長由逾時機制收斂）。
+func bytesForContext(ctxTokens int) int {
+	reserve := ctxTokens / 4
+	if reserve < 1024 {
+		reserve = 1024
+	}
+	usable := ctxTokens - 1200 - reserve
+	n := usable * 2
+	if n < extractMinChunkBytes {
+		n = extractMinChunkBytes
+	}
+	if n > extractDefaultStartBytes {
+		n = extractDefaultStartBytes
+	}
+	return n
+}
+
+// rememberExtractContext：知道這個知識庫背後模型的實際 context（引擎回報的 context_tokens，或從錯誤文字讀到）
+// ⇒ 記下對應的段長（只往小記）。ctxTokens<=0 ＝ 不知道，什麼都不記，維持保守的預設段長。
+func rememberExtractContext(url string, ctxTokens int) {
+	if ctxTokens <= 0 {
+		return
+	}
+	rememberExtractSize(url, bytesForContext(ctxTokens))
 }
