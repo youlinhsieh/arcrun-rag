@@ -49,6 +49,11 @@ func TestPortalReachable(t *testing.T) {
 	if !portalReachable(srv.URL) {
 		t.Error("有 HTTP 回應（401）應算連得上")
 	}
+	nf := httptest.NewServer(http.NotFoundHandler())
+	defer nf.Close()
+	if portalReachable(nf.URL) {
+		t.Error("404 不是 Portal 頁面，不算連得上（#507）")
+	}
 	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	u := dead.URL
 	dead.Close()
