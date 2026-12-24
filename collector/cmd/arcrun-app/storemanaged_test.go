@@ -121,6 +121,7 @@ func TestStoreManaged_BackgroundWatcherAndPrepareAreOff(t *testing.T) {
 
 func TestNotPackaged_SelfUpdateUnchanged(t *testing.T) {
 	asPackage(t, false)
+	asExeOnProd(t, false) // 非 msix 且不走 prod exe 的 Store 橋（#507：Windows CI 上 channel=prod，第二道判準會讓這條誤紅）
 	var hits int32
 	manifestServer(t, &hits)
 
