@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -15,10 +14,7 @@ import (
 // 用 --dry-run：collector 掃到 added 事件後回報 status="planned" 就收手，
 // 不會真的打雲端（沒有真的知識庫可以打），也不寫 manifest。
 func TestDefaultLibraryEndToEndDryRun(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "arcrun-app-e2e")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("編不出執行檔：%v\n%s", err, out)
-	}
+	bin := buildTestBinary(t, "arcrun-app-e2e")
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -36,7 +32,10 @@ func TestDefaultLibraryEndToEndDryRun(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command(bin, collectorModeFlag, "direct", "--once", "--dry-run", "--config", configPath())
 		cmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home)
-		out, _ := cmd.CombinedOutput() // 非零結束碼也要看輸出，不提前判死
+		out, err := cmd.CombinedOutput()
+		if err != nil && len(out) == 0 {
+			t.Fatalf("執行檔根本沒跑起來（#507：Windows 缺 .exe 就是這種假象）：%v", err)
+		}
 		t.Logf("=== %s ===\n%s", label, out)
 		return string(out)
 	}

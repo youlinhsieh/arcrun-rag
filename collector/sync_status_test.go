@@ -145,7 +145,7 @@ func TestLoadSyncStatusMissingFile(t *testing.T) {
 // TestStatusFilePath：依 manifest 路徑回傳同目錄 status.json。
 func TestStatusFilePath(t *testing.T) {
 	got := StatusFilePath("/home/leo/.arcrun-rag/manifest.json")
-	want := "/home/leo/.arcrun-rag/status.json"
+	want := filepath.Join("/home/leo/.arcrun-rag", "status.json") // #507：Windows 分隔字元是反斜線
 	if got != want {
 		t.Errorf("StatusFilePath=%q want=%q", got, want)
 	}
@@ -154,7 +154,7 @@ func TestStatusFilePath(t *testing.T) {
 // TestSyncNowSignalPath：依 manifest 路徑回傳同目錄 sync-now（t98）。
 func TestSyncNowSignalPath(t *testing.T) {
 	got := SyncNowSignalPath("/home/leo/.arcrun-rag/manifest.json")
-	want := "/home/leo/.arcrun-rag/sync-now"
+	want := filepath.Join("/home/leo/.arcrun-rag", "sync-now")
 	if got != want {
 		t.Errorf("SyncNowSignalPath=%q want=%q", got, want)
 	}
@@ -290,9 +290,9 @@ func TestSkipMessagesAlwaysExplainThemselves(t *testing.T) {
 	slow := g.strike("slow.example", stepIngestCard, 60*time.Second)
 
 	for name, msg := range map[string]string{
-		"第一次逾時":   first,
+		"第一次逾時":        first,
 		"跳閘（貼在被跳過的檔上）": tripped,
-		"回得太慢":    slow,
+		"回得太慢":         slow,
 	} {
 		if msg == "" {
 			t.Fatalf("%s：訊息是空的", name)

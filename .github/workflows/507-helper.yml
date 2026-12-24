@@ -53,6 +53,13 @@ jobs:
         working-directory: collector
         env: { CGO_ENABLED: '0' }
         run: pwsh -NoProfile -File "$env:GITHUB_WORKSPACE\ci\507-helper\gotest.ps1" collector . -count=1 -run 'SyncNow|ShouldRetry'
+      - name: 釋放 80 埠給情境 A 的假 Portal（#507：x64 runner 的 http.sys/IIS 佔著 80，綁不到就整串連帶紅；ARM 沒佔所以過）
+        shell: pwsh
+        run: |
+          Stop-Service W3SVC -Force -ErrorAction SilentlyContinue
+          net stop http /y 2>$null
+          Get-NetTCPConnection -LocalPort 80 -ErrorAction SilentlyContinue | Format-Table -AutoSize
+          Write-Output "80 埠釋放步驟完成（上面沒列出連線＝空著）"
       - name: 真視窗三種情境（A 網頁與 API 不同位址＋舊設定、B 404、C 斷網）：app.log 斷言＋截圖
         id: scenarios
         continue-on-error: true

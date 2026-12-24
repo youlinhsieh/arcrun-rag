@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -20,10 +19,7 @@ import (
 func TestFreshInstallCollectorStarts(t *testing.T) {
 	// 🔴 先編再改 HOME：把 HOME 指到暫存目錄後才 `go build`，Go 會把**唯讀的**模組快取
 	//    寫進那個目錄，測試結束清不掉（實撞：TempDir RemoveAll permission denied）。
-	bin := filepath.Join(t.TempDir(), "arcrun-app-test")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("編不出執行檔：%v\n%s", err, out)
-	}
+	bin := buildTestBinary(t, "arcrun-app-test")
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)

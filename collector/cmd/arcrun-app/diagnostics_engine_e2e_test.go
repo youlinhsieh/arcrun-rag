@@ -19,7 +19,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,10 +34,7 @@ func TestDiagnosticsEngine_ReflectsRealSupervisorLifecycle(t *testing.T) {
 
 	// 🔴 先編再改 HOME（同 freshinstall_e2e_test.go 的教訓：Go 模組快取會寫進 HOME，
 	//    先改 HOME 再 build 會把唯讀快取寫進暫存目錄，測試結束清不掉）。
-	bin := filepath.Join(t.TempDir(), "arcrun-app-test")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("編不出執行檔：%v\n%s", err, out)
-	}
+	bin := buildTestBinary(t, "arcrun-app-test")
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -58,7 +54,8 @@ func TestDiagnosticsEngine_ReflectsRealSupervisorLifecycle(t *testing.T) {
 	cfg := &directConfig{
 		Manifest: filepath.Join(home, ".arcrun-rag", "manifest.json"),
 		Accounts: []accountCfg{{
-			CypherURL: "https://example.invalid.test", Namespace: "test", APIKey: "test",
+			// #507：本機立即拒絕，探測快速失敗；example.invalid.test 的 DNS 在 Windows CI 慢到第一輪超過 15 秒
+			CypherURL: "http://127.0.0.1:9", Namespace: "test", APIKey: "test",
 			WatchFolders: []string{watchDir},
 		}},
 	}
@@ -72,14 +69,14 @@ func TestDiagnosticsEngine_ReflectsRealSupervisorLifecycle(t *testing.T) {
 	sup.Start()
 
 	// ── 情境一：等到子行程真的活著、心跳過至少一輪 ──
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for {
 		s := loadSyncStatus()
 		if collectorAlive() && s.LastSync != "" {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("等 15 秒子行程都沒完成第一輪心跳（alive=%v, LastSync=%q）", collectorAlive(), s.LastSync)
+			t.Fatalf("等 60 秒子行程都沒完成第一輪心跳（alive=%v, LastSync=%q）", collectorAlive(), s.LastSync)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
