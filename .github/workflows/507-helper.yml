@@ -43,12 +43,29 @@ jobs:
         shell: pwsh
         working-directory: collector/cmd/arcrun-app
         env: { CGO_ENABLED: '0' }
-        run: go test . -count=1 -timeout 20m -v 2>&1 | Select-String -Pattern '^(--- FAIL|FAIL|ok|PASS$|panic)' 
+        run: |
+          go test . -count=1 -timeout 20m -v *> "$env:RUNNER_TEMP\go1.txt"
+          $code = $LASTEXITCODE
+          $lines = Get-Content "$env:RUNNER_TEMP\go1.txt"
+          $lines | Select-String -Pattern '^(--- FAIL|FAIL|ok|PASS$|panic)' | ForEach-Object { $_.Line }
+          if ($code -ne 0) {
+            $tail = ($lines | Select-String -Pattern 'FAIL|panic|Error|error|expected|want|got|_test.go' | Select-Object -First 40 | ForEach-Object { $_.Line }) -join "%0A"
+            Write-Output "::error title=go test 失敗（arcrun-app）::$tail"
+          }
+          exit $code
       - name: 滿 8 次停下來的檔按「立刻同步」會重跑（collector 測試）
         shell: pwsh
         working-directory: collector
         env: { CGO_ENABLED: '0' }
-        run: go test . -count=1 -v -run 'SyncNow|ShouldRetry'
+        run: |
+          go test . -count=1 -v -run 'SyncNow|ShouldRetry' *> "$env:RUNNER_TEMP\go2.txt"
+          $code = $LASTEXITCODE
+          Get-Content "$env:RUNNER_TEMP\go2.txt" | Select-Object -Last 30
+          if ($code -ne 0) {
+            $tail = (Get-Content "$env:RUNNER_TEMP\go2.txt" | Select-Object -Last 30) -join "%0A"
+            Write-Output "::error title=go test 失敗（collector）::$tail"
+          }
+          exit $code
       - name: 真視窗三種情境（A 網頁與 API 不同位址＋舊設定、B 404、C 斷網）：app.log 斷言＋截圖
         shell: pwsh
         run: node ci/507-helper/run.mjs "$PWD\collector\cmd\arcrun-app\build\bin\arcrun-app-amd64_arm64-installer.exe" "$PWD\ci-out"
