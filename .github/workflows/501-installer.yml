@@ -1,0 +1,48 @@
+# 小幫手 0.18.152 的「安裝檔本身」在真的 Windows（x64 與 ARM）上跑一次：現場編 x64＋ARM 合一安裝檔，靜默安裝、打開、用預設設定從零做出知識卡（假雲端）。
+# 只用假雲端與假模型；沒有任何金鑰、不上傳任何產物、不發佈任何東西。手動觸發。
+name: installer-501
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/501-installer-probe']
+permissions: { contents: read }
+jobs:
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: 裝 NSIS 與 wails
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
+          "$(go env GOPATH)\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: 編 x64 與 ARM64、包安裝檔
+        shell: pwsh
+        working-directory: collector/cmd/arcrun-app
+        env: { CGO_ENABLED: '0' }
+        run: |
+          $ld = "-X main.version=v0.18.152 -X arcrun-rag/collector.version=v0.18.152"
+          wails build -platform windows/amd64 -nsis -ldflags "$ld"
+          wails build -platform windows/arm64 -o arcrun-app-arm64.exe -ldflags "$ld"
+          Push-Location build/windows/installer
+          makensis '-DARG_WAILS_AMD64_BINARY=..\..\bin\arcrun-app.exe' '-DARG_WAILS_ARM64_BINARY=..\..\bin\arcrun-app-arm64.exe' project.nsi
+          Pop-Location
+          Get-ChildItem build/bin | Select-Object Name, Length
+      - name: 反向對照（只含 amd64 的舊安裝檔，ARM 版 Windows 應該裝不起來）
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: node ci/501-installer/run.mjs "$PWD\collector\cmd\arcrun-app\build\bin\arcrun-app-amd64-installer.exe" --expect-fail
+      - name: 合一安裝檔：靜默安裝、打開、做出知識卡
+        shell: pwsh
+        run: node ci/501-installer/run.mjs "$PWD\collector\cmd\arcrun-app\build\bin\arcrun-app-amd64_arm64-installer.exe"
