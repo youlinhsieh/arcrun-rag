@@ -1,10 +1,10 @@
-# 小幫手 0.18.152 的「安裝檔本身」在真的 Windows（x64 與 ARM）上跑一次：現場編 x64＋ARM 合一安裝檔，靜默安裝、打開、用預設設定從零做出知識卡（假雲端）。
+# 小幫手 0.18.153 的「安裝檔本身」＋「移除資料夾只問一次」測試在真的 Windows（x64 與 ARM）上跑一次：現場編 x64＋ARM 合一安裝檔，靜默安裝、打開、用預設設定從零做出知識卡（假雲端）。
 # 只用假雲端與假模型；沒有任何金鑰、不上傳任何產物、不發佈任何東西。手動觸發。
 name: installer-501
 on:
   workflow_dispatch:
   push:
-    branches: ['claude/501-installer-probe']
+    branches: ['claude/501-installer-probe', 'claude/491-492-0.18.153']
 permissions: { contents: read }
 jobs:
   installer:
@@ -32,7 +32,7 @@ jobs:
         working-directory: collector/cmd/arcrun-app
         env: { CGO_ENABLED: '0' }
         run: |
-          $ld = "-X main.version=v0.18.152 -X arcrun-rag/collector.version=v0.18.152"
+          $ld = "-X main.version=v0.18.153 -X arcrun-rag/collector.version=v0.18.153"
           wails build -platform windows/amd64 -nsis -ldflags "$ld"
           wails build -platform windows/arm64 -o arcrun-app-arm64.exe -ldflags "$ld"
           Push-Location build/windows/installer
@@ -46,3 +46,13 @@ jobs:
       - name: 合一安裝檔：靜默安裝、打開、做出知識卡
         shell: pwsh
         run: node ci/501-installer/run.mjs "$PWD\collector\cmd\arcrun-app\build\bin\arcrun-app-amd64_arm64-installer.exe"
+      - name: 移除資料夾只跳一個視窗（在真 Windows 上跑 Go 測試：不勾留雲端、勾了收乾淨、取消不動、斷網照勾選收、自己的檔不動、網頁不算同意）
+        shell: pwsh
+        working-directory: collector/cmd/arcrun-app
+        env: { CGO_ENABLED: '0' }
+        run: go test . -count=1 -v -run 'TestRemoveFolder|TestPortalPurgeCloudIsNotConsent|TestRemoveAccountUsesSameWindow|TestConfirm|TestRunConfirmProcess|TestNoSystemYesNoDialog|Cleanup|Takedown'
+      - name: 收回後雲端不留卡、呼叫刪庫登記（collector 測試）
+        shell: pwsh
+        working-directory: collector
+        env: { CGO_ENABLED: '0' }
+        run: go test . -count=1 -v -run 'Unregister|Retire|Takedown|Cards489|Repro492|Cleanup'
