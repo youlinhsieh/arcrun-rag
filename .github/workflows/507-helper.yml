@@ -4,7 +4,7 @@ name: helper-507
 on:
   workflow_dispatch:
   push:
-    branches: ['claude/507-508-delivery']
+    branches: ['claude/507-508-delivery', 'claude/507-ci-annotate']
 permissions: { contents: read }
 jobs:
   helper:
