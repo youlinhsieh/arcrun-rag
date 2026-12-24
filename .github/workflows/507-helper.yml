@@ -1,0 +1,61 @@
+# 小幫手 0.18.154（#507 開到打得開的 Portal＋#508 底部狀態列由小幫手自己畫）在真的 Windows（x64 與 ARM）上跑一次。
+# 只用本機假伺服器與假帳號；沒有任何金鑰、不發佈任何東西。截圖與 log 只含假資料，當工作產物留 7 天。
+name: helper-507
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/507-508-delivery']
+permissions: { contents: read }
+jobs:
+  helper:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: 裝 NSIS 與 wails
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
+          "$(go env GOPATH)\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: 編 x64 與 ARM64、包安裝檔（版號寫死 v0.18.154）
+        shell: pwsh
+        working-directory: collector/cmd/arcrun-app
+        env: { CGO_ENABLED: '0' }
+        run: |
+          $ld = "-X main.version=v0.18.154 -X arcrun-rag/collector.version=v0.18.154"
+          wails build -platform windows/amd64 -nsis -ldflags "$ld"
+          wails build -platform windows/arm64 -o arcrun-app-arm64.exe -ldflags "$ld"
+          Push-Location build/windows/installer
+          makensis '-DARG_WAILS_AMD64_BINARY=..\..\bin\arcrun-app.exe' '-DARG_WAILS_ARM64_BINARY=..\..\bin\arcrun-app-arm64.exe' project.nsi
+          Pop-Location
+          Get-ChildItem build/bin | Select-Object Name, Length
+      - name: 真 Windows 上跑小幫手測試（連線找 Portal、404 不算連得上、舊設定自動找回、離線畫面重新連線、底部列注入與前門 origin、橋的白名單）
+        shell: pwsh
+        working-directory: collector/cmd/arcrun-app
+        env: { CGO_ENABLED: '0' }
+        run: go test . -count=1 -timeout 20m -v 2>&1 | Select-String -Pattern '^(--- FAIL|FAIL|ok|PASS$|panic)' 
+      - name: 滿 8 次停下來的檔按「立刻同步」會重跑（collector 測試）
+        shell: pwsh
+        working-directory: collector
+        env: { CGO_ENABLED: '0' }
+        run: go test . -count=1 -v -run 'SyncNow|ShouldRetry'
+      - name: 真視窗三種情境（A 網頁與 API 不同位址＋舊設定、B 404、C 斷網）：app.log 斷言＋截圖
+        shell: pwsh
+        run: node ci/507-helper/run.mjs "$PWD\collector\cmd\arcrun-app\build\bin\arcrun-app-amd64_arm64-installer.exe" "$PWD\ci-out"
+      - name: 留下截圖與 app.log（只含假資料）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: helper-507-${{ matrix.os }}
+          path: ci-out
+          retention-days: 7

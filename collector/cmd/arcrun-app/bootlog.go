@@ -20,6 +20,10 @@ func bootTrace() {
 	exe, _ := os.Executable()
 	appLog("──── 啟動 Arcrun %s（%s/%s，go %s）", version, runtime.GOOS, runtime.GOARCH, runtime.Version())
 	appLog("執行檔：%s；Microsoft Store 套件內＝%v；pid %d", exe, updatesManagedByStore(), os.Getpid())
+	if updatesManagedByStore() && !packageIdentity() {
+		// 「套件內＝true」不一定是商店套件：正式版 Windows 的 exe 一律照規則交給商店更新（arcrun-collector#3）。
+		appLog("說明：這不是商店套件，是直接安裝的版本；正式版的規則是交給 Microsoft Store 更新，所以這個版本不會自己檢查更新")
+	}
 	if v := webview2Version(); v != "" {
 		appLog("WebView2：%s", v)
 	}
