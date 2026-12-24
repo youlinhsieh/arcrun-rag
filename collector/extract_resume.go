@@ -263,6 +263,18 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 		evLog("檔 %s：送出第 %d/%d 段（%d 字元）", relPath, progress.Done+1, total, len(chunk))
 		output, legacyCard, callErr := callWorkersAIExtract(client, url, apiKey, pageName, chunk, extractRequestFor(chunk), retry)
 		evLog("檔 %s：第 %d/%d 段回來，等了 %s，結果：%s，回答長度 %d 字元", relPath, progress.Done+1, total, evSec(time.Since(chunkStarted)), evErr(callErr), len(output))
+		// inkstone/arcrun-rag#506（大前真機 04-long.md）：模型有回、但 JSON 壞掉（例如陣列漏逗號）解析不了 ⇒
+		// 跟「額度用光」同一類：不整份停在這一段，走下面同一套切小重送／最小段跳過。
+		var parsedEx *DocExtract
+		if callErr == nil && strings.TrimSpace(output) != "" {
+			ex0, perr0 := parseWikiExtractJSON(output)
+			if perr0 != nil {
+				evLog("檔 %s：第 %d/%d 段模型回答解析失敗：%s", relPath, progress.Done+1, total, evErr(perr0))
+				callErr = perr0
+			} else {
+				parsedEx = ex0
+			}
+		}
 		if callErr != nil && len(chunk) > extractMinChunkBytes {
 			if why, split := splitWorthy(callErr); split {
 				// 0.18.150（#487）：逾時／斷線 ⇒ 這一段對半切小再送，不原樣重送。
@@ -338,14 +350,7 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 			}
 			continue
 		}
-		ex, perr := parseWikiExtractJSON(output)
-		if perr != nil {
-			if progress.Done > 0 {
-				stopErr = perr
-				break // 保住已有進度，這段下一輪重試
-			}
-			return nil, fmt.Errorf("整理第 %d／%d 段時：%w", progress.Done+1, total, perr)
-		}
+		ex := parsedEx // 上面已解析過；解析失敗的早就走切小／跳過（callErr）
 		mergeDocExtract(&progress.Merged, ex)
 		progress.Done++
 		processedThisCall++

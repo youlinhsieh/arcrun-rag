@@ -200,6 +200,7 @@ func isOutputBudgetErr(err error) bool {
 	switch {
 	case strings.Contains(s, "code=output_length"),
 		strings.Contains(s, "沒有回傳內容"), strings.Contains(s, "沒有照契約"),
+		strings.Contains(s, "萃取 JSON 解析失敗"), // #506：模型回的 JSON 壞掉，切小重送有機會過
 		strings.Contains(low, "finish_reason=length"):
 		return true
 	}

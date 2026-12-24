@@ -236,6 +236,14 @@ func extractWithWorkersAIWait(cypherURL, apiKey, absRoot, relPath string, origin
 		ex, perr := parseWikiExtractJSON(output)
 		if perr != nil {
 			evLog("檔 %s：模型回答解析失敗：%s", relPath, evErr(perr))
+			if why, split := splitWorthy(perr); split && len(srcText) > extractMinChunkBytes {
+				// inkstone/arcrun-rag#506：JSON 壞掉不整份停住，改成切小段再送（同額度用光那一套）。
+				rememberExtractSize(url, len(srcText)/2)
+				evLog("檔 %s：整份 %d 字元的回答 JSON 壞掉（%s），改成切小段再送", relPath, len(srcText), why)
+				end()
+				cards, rerr := extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText, origin, retry, slowTries, readRep.VerbatimSections(), notes...)
+				return withPendingImagePages(cards, rerr, pendingImagePages, totalImagePages)
+			}
 			return nil, perr
 		}
 		ex.Unreadable = notes                    // #253：圖片表等讀不到的部分，文件卡明講；#294：沒萃的機敏值也在這裡講
