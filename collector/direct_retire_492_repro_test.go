@@ -17,6 +17,10 @@ import (
 
 func fakeCloud(hits *int32, body string) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete { // Arcrun#778：收完後的刪庫登記不算「撤卡」的發數
+			w.WriteHeader(200)
+			return
+		}
 		atomic.AddInt32(hits, 1)
 		w.WriteHeader(200)
 		_, _ = w.Write([]byte(body))

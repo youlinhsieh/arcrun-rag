@@ -1873,6 +1873,8 @@ func retireRootOnce(cfg *DirectConfig, root string, dryRun bool) (
 		// 就算留著也只是個空檔，不會讓資料復活）。
 		_ = os.Remove(absManifest)
 		done = true
+		// Arcrun#778：卡都收光了，順手請雲端把庫在 Portal 的登記也拿掉；任何結果都不影響收回。
+		evLog("資料夾 %s 收回：%s", absRoot, cfg.unregisterLibrary(cfg.libraryFor(absRoot)))
 	}
 	return results, exit, remaining, done
 }
