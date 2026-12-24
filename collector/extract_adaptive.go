@@ -200,7 +200,8 @@ func isOutputBudgetErr(err error) bool {
 	switch {
 	case strings.Contains(s, "code=output_length"),
 		strings.Contains(s, "沒有回傳內容"), strings.Contains(s, "沒有照契約"),
-		strings.Contains(s, "萃取 JSON 解析失敗"), // #506：模型回的 JSON 壞掉，切小重送有機會過
+		strings.Contains(s, "萃取 JSON 解析失敗"),                   // #506：模型回的 JSON 壞掉，重問一次還壞才切小
+		strings.Contains(s, "code=ai_output_not_json_object"), // 引擎修不好 JSON 的固定代碼（#506）
 		strings.Contains(low, "finish_reason=length"):
 		return true
 	}
@@ -266,4 +267,17 @@ func rememberExtractContext(url string, ctxTokens int) {
 		return
 	}
 	rememberExtractSize(url, bytesForContext(ctxTokens))
+}
+
+// isJSONBrokenErr：模型有回、但回答的 JSON 語法壞掉（引擎修不好回固定代碼，或小幫手自己解析失敗）。
+// #506 規格：這種先重問一次（同段原樣），同一種原因兩次都不行才切小——不能一壞就切，
+// 段太大沒有證據；被截斷（output_length）不在此列，那種直接切小。
+func isJSONBrokenErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	return strings.Contains(s, "萃取 JSON 解析失敗") ||
+		strings.Contains(s, "code=ai_output_not_json_object") ||
+		strings.Contains(s, "模型輸出裡找不到 JSON 物件")
 }

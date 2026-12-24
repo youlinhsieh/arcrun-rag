@@ -29,6 +29,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -130,7 +131,10 @@ type extractProgress struct {
 	Merged DocExtract `json:"merged"`
 	// Skipped＝切到最小還是讀不了的段（模型每次都把輸出額度用光，#506）：不卡住後面的段，
 	// 最後在文件卡明講缺哪一段。只記「內容撐爆模型」這一類，逾時／斷線是暫時的、不在此列。
-	Skipped   []skippedSegment `json:"skipped,omitempty"`
+	Skipped []skippedSegment `json:"skipped,omitempty"`
+	// Pending＝下一輪要補的缺段（#506）：第一輪全部段落跑完但有 Skipped 時，
+	// 這份檔不算完成；下一輪只重送 Pending 這幾段，已完成的段不重做。
+	Pending   []skippedSegment `json:"pending,omitempty"`
 	UpdatedAt string           `json:"updated_at"`
 }
 
@@ -145,7 +149,7 @@ type skippedSegment struct {
 func (p *extractProgress) skippedNotes(total int) []string {
 	var out []string
 	for _, s := range p.Skipped {
-		out = append(out, fmt.Sprintf("第 %d／%d 段（原文約第 %d～%d 個位元組）沒讀到：模型每次都在這段把輸出額度用光，已切到最小（%s）；其餘段都有整理",
+		out = append(out, fmt.Sprintf("第 %d／%d 段（原文約第 %d～%d 個位元組）沒讀到：已切到最小還是失敗（%s）；其餘段都有整理，這份檔還不算完成，下一輪只補這幾段",
 			s.Index, total, s.Start, s.End, s.Why))
 	}
 	return out
@@ -240,6 +244,11 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 		progress = &extractProgress{SourceHash: srcHash, ChunkBounds: bounds, Done: 0, Merged: DocExtract{}}
 	}
 	total := progress.total()
+	if progress.Done >= total && total > 0 && len(progress.Skipped) > 0 && len(progress.Pending) == 0 {
+		// #506：上一輪跑完所有段但有缺段 ⇒ 這一輪只補缺段。
+		progress.Pending = append([]skippedSegment{}, progress.Skipped...)
+		evLog("檔 %s：上一輪有 %d 段沒讀到，這一輪只補這幾段（其餘 %d 段已完成、不重做）", relPath, len(progress.Pending), total)
+	}
 	if total <= 0 {
 		return nil, fmt.Errorf("這份檔切不出任何段落（內容可能是空的）")
 	}
@@ -256,34 +265,68 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 	// 和「這輪一段都沒前進」——後者見迴圈後面的說明。
 	var stopErr error
 	processedThisCall := 0
-	for progress.Done < total && processedThisCall < maxChunksPerInvocation {
-		chunk := srcText[progress.ChunkBounds[progress.Done]:progress.ChunkBounds[progress.Done+1]]
+	retrySucceeded := 0 // 這一輪補缺段成功幾段（全失敗要走退避，不能無限重打）
+	retryRound := progress.Done >= total && len(progress.Pending) > 0
+	for (progress.Done < total || len(progress.Pending) > 0) && processedThisCall < maxChunksPerInvocation {
+		retrying := progress.Done >= total // 補缺段模式：只送 Pending[0] 這一段
+		segIndex := progress.Done + 1
+		var chunk string
+		if retrying {
+			seg := progress.Pending[0]
+			segIndex = seg.Index
+			chunk = srcText[seg.Start:seg.End]
+		} else {
+			chunk = srcText[progress.ChunkBounds[progress.Done]:progress.ChunkBounds[progress.Done+1]]
+		}
 		client := workersAIHTTP // #458：每段也只送一次、等到有答案（保險上限見 syncWaitCap）
 		chunkStarted := time.Now()
-		evLog("檔 %s：送出第 %d/%d 段（%d 字元）", relPath, progress.Done+1, total, len(chunk))
+		evLog("檔 %s：送出第 %d/%d 段（%d 字元）", relPath, segIndex, total, len(chunk))
 		output, legacyCard, callErr := callWorkersAIExtract(client, url, apiKey, pageName, chunk, extractRequestFor(chunk), retry)
-		evLog("檔 %s：第 %d/%d 段回來，等了 %s，結果：%s，回答長度 %d 字元", relPath, progress.Done+1, total, evSec(time.Since(chunkStarted)), evErr(callErr), len(output))
+		evLog("檔 %s：第 %d/%d 段回來，等了 %s，結果：%s，回答長度 %d 字元", relPath, segIndex, total, evSec(time.Since(chunkStarted)), evErr(callErr), len(output))
 		// inkstone/arcrun-rag#506（大前真機 04-long.md）：模型有回、但 JSON 壞掉（例如陣列漏逗號）解析不了 ⇒
 		// 跟「額度用光」同一類：不整份停在這一段，走下面同一套切小重送／最小段跳過。
 		var parsedEx *DocExtract
-		if callErr == nil && strings.TrimSpace(output) != "" {
-			ex0, perr0 := parseWikiExtractJSON(output)
-			if perr0 != nil {
-				evLog("檔 %s：第 %d/%d 段模型回答解析失敗：%s", relPath, progress.Done+1, total, evErr(perr0))
-				callErr = perr0
-			} else {
-				parsedEx = ex0
+		parseOutput := func() {
+			parsedEx = nil
+			if callErr == nil && strings.TrimSpace(output) != "" {
+				ex0, perr0 := parseWikiExtractJSON(output)
+				if perr0 != nil {
+					logJSONBroken(relPath, segIndex, total, output, perr0)
+					callErr = perr0
+				} else {
+					parsedEx = ex0
+				}
 			}
+		}
+		parseOutput()
+		if isJSONBrokenErr(callErr) {
+			// #506 規格：JSON 語法壞掉先重問一次（引擎已先修、修不好才走到這裡）；
+			// 同一種原因兩次都不行，才走下面的切小。截斷（output_length）不重問、直接切。
+			evLog("檔 %s：第 %d/%d 段 JSON 壞掉，先原樣重問一次（還壞才切小）", relPath, segIndex, total)
+			output, legacyCard, callErr = callWorkersAIExtract(client, url, apiKey, pageName, chunk, extractRequestFor(chunk), retry)
+			evLog("檔 %s：第 %d/%d 段重問回來，結果：%s，回答長度 %d 字元", relPath, segIndex, total, evErr(callErr), len(output))
+			parseOutput()
 		}
 		if callErr != nil && len(chunk) > extractMinChunkBytes {
 			if why, split := splitWorthy(callErr); split {
 				// 0.18.150（#487）：逾時／斷線 ⇒ 這一段對半切小再送，不原樣重送。
 				// 切點存進書籤：重試只補沒做完的段，已完成的不重做。
 				a, _ := halveChunk(chunk)
+				if len(a) > 0 && len(a) < len(chunk) && retrying {
+					seg := progress.Pending[0]
+					mid := seg.Start + len(a)
+					progress.Pending = append([]skippedSegment{
+						{Index: seg.Index, Start: seg.Start, End: mid, Why: why},
+						{Index: seg.Index, Start: mid, End: seg.End, Why: why},
+					}, progress.Pending[1:]...)
+					_ = saveExtractProgress(absRoot, node, nodeKey, base, progress)
+					evLog("檔 %s：補第 %d 段（%d 字元）還是失敗，原因：%s ⇒ 對半切成 %d＋%d 字元先送前半", relPath, segIndex, len(chunk), why, len(a), len(chunk)-len(a))
+					continue
+				}
 				if len(a) > 0 && len(a) < len(chunk) {
 					start := progress.ChunkBounds[progress.Done]
 					nb := append([]int{}, progress.ChunkBounds[:progress.Done+1]...)
-					if isOutputBudgetErr(callErr) {
+					if isOutputBudgetErr(callErr) && !isJSONBrokenErr(callErr) {
 						// #506／#495：額度想光或超過 context ⇒ 後面還沒送的段也是同一個長度，會一段一段重蹈覆轍
 						// （實測 31 段每段都先失敗一次）。這一段對半，其餘剩下的整段用新長度重切。
 						rest := chunkForWorkersAI(srcText[start:], len(a))
@@ -310,10 +353,16 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 			// #506：切到最小還是把模型的輸出額度（或 context）撐爆 ⇒ 這一段先跳過，做完其他段，
 			// 最後在文件卡講明缺哪一段；不原樣重送、也不讓一段卡住整份。
 			why, _ := splitWorthy(callErr)
-			start, end := progress.ChunkBounds[progress.Done], progress.ChunkBounds[progress.Done+1]
-			progress.Skipped = append(progress.Skipped, skippedSegment{Index: progress.Done + 1, Start: start, End: end, Why: why})
-			evLog("檔 %s：第 %d/%d 段（%d 字元）已是最小還是失敗（%s）⇒ 先跳過這一段，繼續下一段", relPath, progress.Done+1, total, len(chunk), why)
-			progress.Done++
+			if retrying {
+				// 補缺段還是失敗：留在 Skipped，下一輪再補；這一輪先放下（全失敗走退避，見迴圈後）。
+				evLog("檔 %s：補第 %d/%d 段（%d 字元）已是最小還是失敗（%s）⇒ 這一輪先放下，下一輪再補", relPath, segIndex, total, len(chunk), why)
+				progress.Pending = progress.Pending[1:]
+			} else {
+				start, end := progress.ChunkBounds[progress.Done], progress.ChunkBounds[progress.Done+1]
+				progress.Skipped = append(progress.Skipped, skippedSegment{Index: segIndex, Start: start, End: end, Why: why})
+				evLog("檔 %s：第 %d/%d 段（%d 字元）已是最小還是失敗（%s）⇒ 先跳過這一段，繼續下一段（整份不算完成，下一輪只補缺段）", relPath, segIndex, total, len(chunk), why)
+				progress.Done++
+			}
 			processedThisCall++
 			if err := saveExtractProgress(absRoot, node, nodeKey, base, progress); err != nil {
 				return nil, fmt.Errorf("書籤存檔失敗：%w", err)
@@ -331,7 +380,7 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 				quotaErr = callErr
 				break // 額度用完：停在這裡，已完成的段落照樣算數，下一輪接著讀
 			}
-			if progress.Done > 0 {
+			if progress.Done > 0 || retrying {
 				// 已經有部分進度：這一段暫時失敗（多半是暫時性網路/上游錯誤），
 				// 不要把之前的進度也賠進去——停在這裡，下一輪從同一段重試。
 				stopErr = callErr
@@ -343,7 +392,13 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 		}
 		if strings.TrimSpace(output) == "" {
 			// 這一段沒有可萃內容，合法：直接算完成、繼續下一段。
-			progress.Done++
+			if retrying {
+				progress.removeSkipped(progress.Pending[0])
+				progress.Pending = progress.Pending[1:]
+				retrySucceeded++
+			} else {
+				progress.Done++
+			}
 			processedThisCall++
 			if err := saveExtractProgress(absRoot, node, nodeKey, base, progress); err != nil {
 				return nil, fmt.Errorf("書籤存檔失敗：%w", err)
@@ -352,7 +407,14 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 		}
 		ex := parsedEx // 上面已解析過；解析失敗的早就走切小／跳過（callErr）
 		mergeDocExtract(&progress.Merged, ex)
-		progress.Done++
+		if retrying {
+			progress.removeSkipped(progress.Pending[0])
+			progress.Pending = progress.Pending[1:]
+			retrySucceeded++
+			evLog("檔 %s：第 %d 段補上了（還剩 %d 段缺）", relPath, segIndex, len(progress.Skipped))
+		} else {
+			progress.Done++
+		}
 		processedThisCall++
 		// 每完成一段就存一次書籤：daemon 中途被關掉／斷網也不會把這段的進度弄丟。
 		if err := saveExtractProgress(absRoot, node, nodeKey, base, progress); err != nil {
@@ -370,12 +432,21 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 			progress.Done+1, total, progress.Done, stopErr)
 	}
 
-	complete := progress.Done >= total
-	if complete && len(progress.Skipped) >= total {
-		// 每一段都讀不了：沒有任何卡可交。清書籤，讓下一輪（換了模型或改了設定之後）從頭來，
-		// 不要留一份「全部完成」的書籤把它永遠鎖死。
-		clearExtractProgress(absRoot, node, nodeKey, base)
-		return nil, fmt.Errorf("每一段都超過模型的輸出額度或 context，一段也沒讀到（共 %d 段）", total)
+	complete := progress.Done >= total && len(progress.Pending) == 0 && len(progress.Skipped) == 0
+	if progress.Done >= total && len(progress.Skipped) >= total && len(progress.Pending) == 0 {
+		// 每一段都讀不了：沒有任何卡可交。書籤留著（缺段下一輪只補缺段），
+		// 回錯誤走退避，不要留一份「全部完成」的書籤把它永遠鎖死、也不要無限重打。
+		return nil, fmt.Errorf("每一段都讀不了，一段也沒讀到（共 %d 段）；下一輪只補這些缺段", total)
+	}
+	if progress.Done >= total && len(progress.Pending) == 0 && len(progress.Skipped) > 0 && processedThisCall > 0 && retrySucceeded == 0 && stopErr == nil && !quotaHit {
+		// 這一輪是補缺段、而且一段都沒補上 ⇒ 回錯誤走 MarkFailed 退避（1m→…→8 次暫停），
+		// 不然下一輪掃描立刻又重打同一批缺段。書籤與缺段紀錄都留著。
+		// （第一輪剛跑完、缺段還沒補過時 processedThisCall 含正常段，不走這裡——
+		// 判別靠 retrySucceeded 與 Pending 已清空且 Skipped 還在；第一輪結束時 Pending 本來就空，
+		// 所以再加一個條件：這一輪開始時就在補缺段。見 retryRound。）
+		if retryRound {
+			return nil, fmt.Errorf("這份檔還有 %d 段沒讀到，這一輪補也沒補上，之後再補（其餘段都有整理）", len(progress.Skipped))
+		}
 	}
 	if progress.Done == 0 {
 		// 這輪一段都沒有成功過（多半是一開始就撞額度）——沒有東西可以組卡，
@@ -397,7 +468,7 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 	// 的既有設計不變；概念卡數量隨著讀的進度增加，之前完成的段落卡內容不會因為
 	// 這一輪而改變（mergeConcept 對同名概念取聯集，不同名概念純累加）。
 	merged.Unreadable = append(append([]string{}, unreadable...), progress.skippedNotes(total)...) // #253＋#506：讀不到的部分，文件卡明講
-	merged.Verbatim = verbatim     // #253：文字層的表逐字存進文件卡
+	merged.Verbatim = verbatim                                                                     // #253：文字層的表逐字存進文件卡
 	cards, berr := BuildWikiDoc(absRoot, relPath, srcText, &merged, origin, time.Now())
 	if berr != nil {
 		return nil, berr
@@ -415,8 +486,15 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 	}
 
 	percent := progress.Done * 100 / total
+	if len(progress.Skipped) > 0 && total > 0 {
+		percent = (total - len(progress.Skipped)) * 100 / total
+	}
 	note := fmt.Sprintf("這份檔比較大，已經整理了 %d/%d 段（%d%%），明天/額度恢復後接著讀",
 		progress.Done, total, percent)
+	if progress.Done >= total && len(progress.Skipped) > 0 {
+		note = fmt.Sprintf("這份檔有 %d 段沒讀到（其餘 %d 段都有整理），還不算完成；下一輪只補這幾段",
+			len(progress.Skipped), total-len(progress.Skipped))
+	}
 	if quotaHit {
 		note = fmt.Sprintf("這份檔比較大，今天的額度整理到第 %d/%d 段（%d%%），額度明天恢復後接著讀",
 			progress.Done, total, percent)
@@ -463,4 +541,48 @@ func ClearExtractProgress(absRoot, relPath string) {
 	node, base := docNodeAndPath(absRoot, relPath)
 	nodeKey := nodeKeyOf(node)
 	clearExtractProgress(absRoot, node, nodeKey, base)
+}
+
+// removeSkipped：缺段補上後，把對應的 Skipped 紀錄拿掉（範圍相同或被包含都算補上）。
+func (p *extractProgress) removeSkipped(seg skippedSegment) {
+	out := p.Skipped[:0]
+	for _, s := range p.Skipped {
+		if s.Start >= seg.Start && s.End <= seg.End {
+			continue
+		}
+		out = append(out, s)
+	}
+	p.Skipped = out
+}
+
+// logJSONBroken：#506 診斷——app.log 記壞的種類、回答長度、錯誤位置前後各 200 字。
+// finish_reason／輸出 token 由引擎在錯誤回應裡帶（見 extract_workersai.go 的診斷欄位），
+// 這裡是小幫手自己解析失敗的那一半（HTTP 200 但 JSON 壞）。只寫本機 app.log，不進卡、不上雲。
+func logJSONBroken(relPath string, seg, total int, output string, err error) {
+	kind := "json_syntax"
+	offset := -1
+	var synErr *json.SyntaxError
+	if errors.As(err, &synErr) {
+		offset = int(synErr.Offset)
+	}
+	snippet := ""
+	if offset > 0 {
+		lo := offset - 200
+		if lo < 0 {
+			lo = 0
+		}
+		hi := offset + 200
+		if hi > len(output) {
+			hi = len(output)
+		}
+		if lo < hi {
+			snippet = output[lo:hi]
+		}
+	} else if len(output) > 400 {
+		snippet = output[:400]
+	} else {
+		snippet = output
+	}
+	evLog("檔 %s：第 %d/%d 段 JSON 壞掉 kind=%s 回答長度=%d 錯誤位置=%d 前後200字=%q 錯誤=%s",
+		relPath, seg, total, kind, len(output), offset, snippet, evErr(err))
 }

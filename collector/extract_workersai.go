@@ -235,7 +235,20 @@ func extractWithWorkersAIWait(cypherURL, apiKey, absRoot, relPath string, origin
 	if strings.TrimSpace(output) != "" {
 		ex, perr := parseWikiExtractJSON(output)
 		if perr != nil {
-			evLog("檔 %s：模型回答解析失敗：%s", relPath, evErr(perr))
+			logJSONBroken(relPath, 1, 1, output, perr)
+			// #506：JSON 壞掉先原樣重問一次，還壞才切小（同分段路徑）。
+			evLog("檔 %s：JSON 壞掉，先原樣重問一次（還壞才切小）", relPath)
+			output, legacyCard, err = callWorkersAIExtract(client, url, apiKey, pageName, srcText, extractRequestFor(srcText), retry)
+			if err == nil && strings.TrimSpace(output) != "" {
+				ex, perr = parseWikiExtractJSON(output)
+				if perr != nil {
+					logJSONBroken(relPath, 1, 1, output, perr)
+				}
+			} else if err != nil {
+				perr = err
+			}
+		}
+		if perr != nil {
 			if why, split := splitWorthy(perr); split && len(srcText) > extractMinChunkBytes {
 				// inkstone/arcrun-rag#506：JSON 壞掉不整份停住，改成切小段再送（同額度用光那一套）。
 				rememberExtractSize(url, len(srcText)/2)
@@ -374,9 +387,27 @@ func postWorkersAIExtract(client *http.Client, url, apiKey string, retry bool, p
 			Error         string `json:"error"`
 			Code          string `json:"code"`           // 引擎的明確代碼：output_length＝模型把輸出額度用光（#506）
 			ContextTokens int    `json:"context_tokens"` // 引擎讀到的模型實際 context（#526／#495）；沒有就是 0
+			// #506 診斷：壞的種類、finish_reason、回答長度、輸出 token、錯誤位置前後各 200 字。
+			// 只進本機 app.log（evLog），不進卡、不回傳給使用者畫面。
+			Diag *struct {
+				Kind         string `json:"kind"`
+				FinishReason string `json:"finish_reason"`
+				AnswerLength int    `json:"answer_length"`
+				OutputTokens *int   `json:"output_tokens"`
+				ErrorOffset  int    `json:"error_offset"`
+				Snippet      string `json:"snippet"`
+			} `json:"diag"`
 		}
 		_ = json.Unmarshal(body, &e)
 		rememberExtractContext(url, e.ContextTokens)
+		if e.Diag != nil {
+			tok := "unknown"
+			if e.Diag.OutputTokens != nil {
+				tok = fmt.Sprintf("%d", *e.Diag.OutputTokens)
+			}
+			evLog("萃取診斷 kind=%s finish_reason=%s 回答長度=%d 輸出token=%s 錯誤位置=%d 前後200字=%q",
+				e.Diag.Kind, e.Diag.FinishReason, e.Diag.AnswerLength, tok, e.Diag.ErrorOffset, e.Diag.Snippet)
+		}
 		if e.Error != "" {
 			if e.Code != "" {
 				return "", "", fmt.Errorf("雲端萃取失敗（HTTP %d）：%s [code=%s]", resp.StatusCode, e.Error, e.Code)
@@ -391,6 +422,9 @@ func postWorkersAIExtract(client *http.Client, url, apiKey string, retry bool, p
 		Card    string `json:"card"`
 		Output  string `json:"output"` // #134：新雲端在 prompt 模式回模型原文
 		Error   string `json:"error"`
+		// #506：引擎修過 JSON 語法／模型停筆原因（舊引擎沒有這兩欄，忽略即可）
+		JSONRepaired bool   `json:"json_repaired"`
+		FinishReason string `json:"finish_reason"`
 		// 引擎讀到的模型實際 context（#526／#495）：段長照它算；舊引擎不回，維持保守預設。
 		ContextTokens int `json:"context_tokens"`
 	}
@@ -398,6 +432,9 @@ func postWorkersAIExtract(client *http.Client, url, apiKey string, retry bool, p
 		return "", "", fmt.Errorf("雲端回應解析失敗：%w", err)
 	}
 	rememberExtractContext(url, parsed.ContextTokens)
+	if parsed.JSONRepaired {
+		evLog("萃取診斷 kind=json_repaired finish_reason=%s 回答長度=%d（引擎修好 JSON 語法後回成功）", parsed.FinishReason, len(parsed.Output))
+	}
 	if !parsed.Success || (strings.TrimSpace(parsed.Card) == "" && strings.TrimSpace(parsed.Output) == "") {
 		if parsed.Error != "" {
 			return "", "", fmt.Errorf("雲端萃取失敗：%s", parsed.Error)

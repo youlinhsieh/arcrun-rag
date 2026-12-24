@@ -22,7 +22,7 @@ import (
 type fakeBudget506 struct {
 	mu       sync.Mutex
 	lens     []int
-	badHits  int // 含 badMark 的請求次數
+	badHits  int     // 含 badMark 的請求次數
 	thinkPer float64 // 每個位元組要花多少 token 想，思考＋回答超過 budget 就想光
 	budget   int
 	badMark  string // 文字裡有這個記號的那一段永遠想光
@@ -33,6 +33,9 @@ type fakeBudget506 struct {
 	// brokenAbove>0：請求超過這麼多位元組就回壞 JSON；brokenMark：含此記號的段永遠回壞 JSON。
 	brokenAbove int
 	brokenMark  string
+	// brokenTimes>0：只有前 N 發回壞 JSON（驗「先重問一次、不要一壞就切小」）
+	brokenTimes int
+	seen        int
 }
 
 func (f *fakeBudget506) server(t *testing.T) *httptest.Server {
@@ -52,6 +55,8 @@ func (f *fakeBudget506) server(t *testing.T) *httptest.Server {
 		}
 		_ = json.Unmarshal(b, &rq)
 		f.mu.Lock()
+		f.seen++
+		seenNow := f.seen
 		f.lens = append(f.lens, len(rq.Text))
 		if f.badMark != "" && strings.Contains(rq.Text, f.badMark) {
 			f.badHits++
@@ -65,7 +70,7 @@ func (f *fakeBudget506) server(t *testing.T) *httptest.Server {
 			})
 			return
 		}
-		if (f.brokenAbove > 0 && len(rq.Text) > f.brokenAbove) || (f.brokenMark != "" && strings.Contains(rq.Text, f.brokenMark)) {
+		if (f.brokenTimes > 0 && seenNow <= f.brokenTimes) || (f.brokenAbove > 0 && len(rq.Text) > f.brokenAbove) || (f.brokenMark != "" && strings.Contains(rq.Text, f.brokenMark)) {
 			bad := strings.Replace(cardFixture("報銷規則", "財務部"), `"tags":["測試"],"summary"`, `"tags":["測試" "第二個"],"summary"`, 1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "output": bad})
 			return
@@ -231,5 +236,75 @@ func TestExtractBudget506_某段永遠壞JSON其餘照做(t *testing.T) {
 	}
 	if !strings.Contains(string(hub), "沒讀到") {
 		t.Errorf("文件卡要標明哪一段沒讀到：\n%s", hub)
+	}
+}
+
+// #506 規格：JSON 壞掉先原樣重問一次，不要一壞就切小（段太大沒有證據）。
+func TestExtractBudget506_JSON壞掉先重問一次不切小(t *testing.T) {
+	f := &fakeBudget506{budget: 1 << 30, brokenTimes: 2} // 第 1 發是探測（空文字），第 2 發才是第一段
+	_, cards, err := run506(t, f, doc506(60_000, 0))
+	if err != nil {
+		t.Fatalf("重問一次就該做完：%v", err)
+	}
+	if len(cards) == 0 {
+		t.Fatalf("應該有卡")
+	}
+	if len(f.lens) < 3 || f.lens[1] != f.lens[2] {
+		t.Fatalf("第一段應該原樣重問（第 2、3 發長度相同），實際 lens=%v", f.lens)
+	}
+}
+
+// #506 規格：有缺段時這份檔不算完成；下一輪只補缺段，已完成的段不重做。
+func TestExtractBudget506_缺段下一輪只補缺段(t *testing.T) {
+	f := &fakeBudget506{budget: 1 << 30, brokenMark: "<<永遠想太久>>"}
+	prep487(t)
+	resetExtractSizeForTest()
+	t.Cleanup(resetExtractSizeForTest)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "手冊.md"), []byte(doc506(60_000, 300)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := f.server(t)
+	t.Cleanup(srv.Close)
+	url := workersAIExtractURL(srv.URL)
+	cards, err := extractWithWorkersAI(url, "k", root, "手冊.md", testOrigin(), false)
+	if err == nil {
+		t.Fatalf("有缺段時不該算完成（err=nil）")
+	}
+	if _, partial := asExtractInProgress(err); !partial {
+		t.Fatalf("有缺段應回 extractInProgress，實際：%v", err)
+	}
+	if len(cards) == 0 {
+		t.Fatalf("其餘段應該有卡")
+	}
+	// 模型修好了（不再回壞 JSON）：下一輪只補缺段
+	f.mu.Lock()
+	f.brokenMark = ""
+	f.lens = nil
+	f.mu.Unlock()
+	cards2, err := extractWithWorkersAI(url, "k", root, "手冊.md", testOrigin(), false)
+	if err != nil {
+		t.Fatalf("補完缺段應算完成：%v", err)
+	}
+	if len(cards2) == 0 {
+		t.Fatalf("補完後應該有卡")
+	}
+	f.mu.Lock()
+	lens := append([]int{}, f.lens...)
+	f.mu.Unlock()
+	if len(lens) == 0 || len(lens) > 3 {
+		t.Fatalf("下一輪只該補缺段（少數幾發），實際 %d 發 lens=%v", len(lens), lens)
+	}
+	for _, n := range lens {
+		if n > 4000 {
+			t.Fatalf("補缺段不該重送大段，實際 lens=%v", lens)
+		}
+	}
+	hub, rerr := os.ReadFile(filepath.Join(root, filepath.FromSlash(cards2[0])))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if strings.Contains(string(hub), "沒讀到") {
+		t.Errorf("補完後文件卡不該再標沒讀到：\n%s", hub)
 	}
 }
