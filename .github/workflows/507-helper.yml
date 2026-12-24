@@ -4,7 +4,7 @@ name: helper-507
 on:
   workflow_dispatch:
   push:
-    branches: ['claude/507-508-delivery']
+    branches: ['claude/507-508-delivery', 'claude/507-ci-annotate']
 permissions: { contents: read }
 jobs:
   helper:
@@ -40,16 +40,22 @@ jobs:
           Pop-Location
           Get-ChildItem build/bin | Select-Object Name, Length
       - name: 真 Windows 上跑小幫手測試（連線找 Portal、404 不算連得上、舊設定自動找回、離線畫面重新連線、底部列注入與前門 origin、橋的白名單）
+        id: gotest_app
+        continue-on-error: true
         shell: pwsh
         working-directory: collector/cmd/arcrun-app
         env: { CGO_ENABLED: '0' }
-        run: go test . -count=1 -timeout 20m -v 2>&1 | Select-String -Pattern '^(--- FAIL|FAIL|ok|PASS$|panic)' 
+        run: pwsh -NoProfile -File "$env:GITHUB_WORKSPACE\ci\507-helper\gotest.ps1" arcrun-app . -count=1 -timeout 20m
       - name: 滿 8 次停下來的檔按「立刻同步」會重跑（collector 測試）
+        id: gotest_collector
+        continue-on-error: true
         shell: pwsh
         working-directory: collector
         env: { CGO_ENABLED: '0' }
-        run: go test . -count=1 -v -run 'SyncNow|ShouldRetry'
+        run: pwsh -NoProfile -File "$env:GITHUB_WORKSPACE\ci\507-helper\gotest.ps1" collector . -count=1 -run 'SyncNow|ShouldRetry'
       - name: 真視窗三種情境（A 網頁與 API 不同位址＋舊設定、B 404、C 斷網）：app.log 斷言＋截圖
+        id: scenarios
+        continue-on-error: true
         shell: pwsh
         run: node ci/507-helper/run.mjs "$PWD\collector\cmd\arcrun-app\build\bin\arcrun-app-amd64_arm64-installer.exe" "$PWD\ci-out"
       - name: 留下截圖與 app.log（只含假資料）
@@ -59,3 +65,10 @@ jobs:
           name: helper-507-${{ matrix.os }}
           path: ci-out
           retention-days: 7
+      - name: 總結（任何一步沒過就紅）
+        if: always()
+        shell: pwsh
+        run: |
+          $r = "arcrun-app go test=${{ steps.gotest_app.outcome }}；collector go test=${{ steps.gotest_collector.outcome }}；真視窗三情境=${{ steps.scenarios.outcome }}"
+          Write-Output $r
+          if ("${{ steps.gotest_app.outcome }}" -ne "success" -or "${{ steps.gotest_collector.outcome }}" -ne "success" -or "${{ steps.scenarios.outcome }}" -ne "success") { Write-Output "::error title=helper-507 沒全過::$r"; exit 1 }

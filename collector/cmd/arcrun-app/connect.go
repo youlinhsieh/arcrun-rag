@@ -93,6 +93,8 @@ func fetchConfigByLogin(portalURL, email, password string) (*daemonConfigResp, e
 		}
 	}
 	if out == nil {
+		// 只記位址與狀態碼（不記帳密、不記回應內容），讓 app.log 看得出是對方回了非 JSON 還是別的（inkstone/arcrun-rag#507）。
+		appLog("連線失敗：%s/portal/daemon/config 回 HTTP %d，不是設定資料（JSON）", reached, status)
 		return nil, errors.New("這個網址不像是 Arcrun RAG 知識庫，請再確認一次")
 	}
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
