@@ -127,6 +127,7 @@ func (a *App) handleLoaderMessage(raw string) bool {
 		URL      string `json:"url"`
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Idx      int    `json:"idx"`
 	}
 	if json.Unmarshal([]byte(raw), &m) != nil || !strings.HasPrefix(m.Type, "loader:") {
 		return false
@@ -147,6 +148,7 @@ func (a *App) handleLoaderMessage(raw string) bool {
 			// #418 第 8 則：目前帳號連不上就換下一個連得上的；全都連不上 ⇒ 離線畫面（自動重試）。
 			// #402（正式版 0.18.137 緊急）：同時先把舊的租戶金鑰背景換成 dk1，並優先開「登入票備妥」的帳號；
 			// 沒有可用憑證的帳號不再丟用戶到 Portal 登入頁（打密碼只會被拒），改開預填好網址與 email 的連線畫面。
+			healPortalURLs() // #507：存的網頁位址打不開（404）就自動找回正確的，帳號與資料夾不動
 			if cfg, _ := loadCfg(); cfg != nil {
 				i, rank, ranks := pickLoginAccount(cfg, t.Idx, portalReachable, func(i int) bool {
 					inactive, transient := prepareKey(cfg, i)
@@ -166,6 +168,9 @@ func (a *App) handleLoaderMessage(raw string) bool {
 				switch {
 				case i < 0:
 					appLog("所有知識庫都連不上，顯示離線畫面並自動重試")
+					a.shell.mu.Lock()
+					a.shell.localScreen = true // 離線畫面是本機畫面：「重新連線」才收得到
+					a.shell.mu.Unlock()
 					a.sendLoader(startTarget{Screen: "offline", Idx: t.Idx})
 					return true
 				case ranks[i] >= rankNoKey:
@@ -197,6 +202,19 @@ func (a *App) handleLoaderMessage(raw string) bool {
 			a.shell.mu.Unlock()
 		}
 		a.sendLoader(t)
+	case "loader:reconnect":
+		// #507：打不開 Portal 時，小幫手自己的畫面也能重新連線（不必重裝、資料夾不動）。
+		cfg, _ := loadCfg()
+		idx := m.Idx
+		if cfg == nil || idx < 0 || idx >= len(cfg.Accounts) {
+			idx = 0
+		}
+		t := computeStartTarget(cfg, true, idx, idx, a.GetChannel().DefaultConnect)
+		t.Notice = "打不開這個知識庫的網頁。請填瀏覽器網址列裡的那個網址。"
+		a.shell.mu.Lock()
+		a.shell.localScreen, a.shell.connectIdx = true, idx
+		a.shell.mu.Unlock()
+		a.sendLoader(t)
 	case "loader:connect":
 		if err := a.Connect(strings.TrimSpace(m.URL), strings.TrimSpace(m.Email), m.Password); err != nil {
 			a.sendLoader(map[string]any{"error": err.Error()})
@@ -218,6 +236,16 @@ func (a *App) handleLoaderMessage(raw string) bool {
 		}
 		a.shell.mu.Unlock()
 		t := a.resolveStartTarget()
+		if t.URL != "" && !portalReachable(strings.SplitN(t.URL, "?", 2)[0]) {
+			// #507：連上雲端了，但這個網頁位址打不開：在連線畫面講清楚，不丟用戶去看 404。
+			a.shell.mu.Lock()
+			a.shell.localScreen, a.shell.connectIdx = true, maxInt(idx, 0)
+			a.shell.mu.Unlock()
+			t = computeStartTarget(cfg, true, maxInt(idx, 0), maxInt(idx, 0), a.GetChannel().DefaultConnect)
+			t.Notice = "已連上，但打不開這個知識庫的網頁。請填瀏覽器網址列裡的那個網址。"
+			a.sendLoader(t)
+			return true
+		}
 		if !covered {
 			// 這個知識庫的網頁網址不在啟動時放行的名單裡（自訂網址的私有雲）：
 			// 照常載入 Portal，但上傳狀態列要重開小幫手一次才接得上——老實講，不假裝已經好了。

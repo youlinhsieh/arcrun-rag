@@ -22,7 +22,10 @@ window.__loaderRecv = (t) => {
     $('connect').hidden = true;
     $('msg').hidden = false;
     $('msg').textContent = '目前連不上知識庫，10 秒後自動重試。';
-    setTimeout(() => post({ type: 'loader:hello' }), 10000);
+    $('re').hidden = false;
+    $('re').onclick = () => post({ type: 'loader:reconnect', idx: t.idx });
+    clearTimeout(window.__retry);
+    window.__retry = setTimeout(() => post({ type: 'loader:hello' }), 10000);
     return;
   }
   if (t.url) {
@@ -31,6 +34,7 @@ window.__loaderRecv = (t) => {
       ? '已連上。這個知識庫的網址需要重開一次 Arcrun，上傳狀態列才會接上。'
       : '正在打開…';
     $('connect').hidden = true;
+    $('re').hidden = true;
     location.replace(t.url);
   }
 };
@@ -38,6 +42,8 @@ window.__loaderRecv = (t) => {
 function showErr(m) { const e = $('err'); e.textContent = m; e.hidden = !m; }
 
 function showConnect(t) {
+  clearTimeout(window.__retry);
+  $('re').hidden = true;
   $('msg').hidden = true;
   const re = t.idx >= 0 && t.reconnectTo;
   $('title').textContent = re ? '「' + (t.name || '這個知識庫') + '」需要重新連線一次' : '連線';

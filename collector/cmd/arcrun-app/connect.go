@@ -210,23 +210,28 @@ func (a *App) Connect(portalURL, email, password string) error {
 	if err != nil {
 		return err
 	}
+	// 用戶貼的是網頁網址、而實際連到的 API 是另一個位址（私有雲網頁與 API 不同埠）⇒ 記下網頁網址，
+	// 「開啟知識庫網頁」才開得對（inkstone/arcrun-rag#389）。貼的就是 API 位址時不知道網頁在哪，留空。
+	webURL := ""
+	if typed, err := normalizePortalURL(portalURL); err == nil && typed != r.reached {
+		webURL = typed
+	}
+	// #507：貼的就是 API 位址、或網頁在別的位址（大前：網頁 :443、API :8443）時，不能直接拿 API 位址加 /portal/。
+	// 逐一問候選位址的 /portal/，打得開的才存；都打不開就不存（不存一個會變 404 的位址），連線後由視窗老實講。
+	// 要連網，所以放在設定檔的鎖外面做。
+	if p, ok := resolvePortalURL(r.Config.CypherURL, portalURL, webURL, probePortalOrigin); ok {
+		webURL = p
+	} else if webURL != "" {
+		webURL = ""
+	}
 	// 🔴 #487：網路那段（換設定）已經做完；讀→改→寫在 updateCfg 鎖內做，不蓋掉同時發生的別的修改。
 	return updateCfgOpt("連線知識庫帳號", true, func(cfg *directConfig) (bool, error) {
-		// 用戶貼的是網頁網址、而實際連到的 API 是另一個位址（私有雲網頁與 API 不同埠）⇒ 記下網頁網址，
-		// 「開啟知識庫網頁」才開得對（inkstone/arcrun-rag#389）。貼的就是 API 位址時不知道網頁在哪，留空。
-		webURL := ""
-		if typed, err := normalizePortalURL(portalURL); err == nil && typed != r.reached {
-			webURL = typed
-		}
-
 		newHost := hostOf(r.Config.CypherURL)
 		for i := range cfg.Accounts {
 			if hostOf(cfg.Accounts[i].CypherURL) == newHost {
 				// 同一個實例＝更新連線資訊，**保留既有 watch_folders**（改密碼不該清掉資料夾）
 				cfg.Accounts[i].CypherURL = r.Config.CypherURL
-				if webURL != "" {
-					cfg.Accounts[i].PortalURL = webURL
-				}
+				cfg.Accounts[i].PortalURL = webURL // 找到新的就換，沒有（雲端規則就打得開，或都打不開）就清掉舊的壞位址
 				cfg.Accounts[i].Namespace = r.Config.Namespace
 				cfg.Accounts[i].APIKey = r.Config.Namespace
 				if r.Config.KbdbKey != "" { // 舊雲端不回這欄：不要把已存的憑證洗成空
