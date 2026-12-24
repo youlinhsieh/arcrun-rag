@@ -135,7 +135,7 @@ import { requireNoUnmergedFixes } from './unmerged-fix-gate.mjs';
 import { branchTip, setBranchTip, checkSourcePin } from './source-pin.mjs';
 import { readLedger, recordShipment, resolveSignedVersion, ensureSourceAt, checkSignedBuild, LEDGER_FILE } from './release-ledger.mjs';
 import { checkSourceNotOlder } from './source-regression-gate.mjs';
-import { checkStageQueue } from './stage-queue-gate.mjs';
+import { checkStageQueue, offMainFromEnv, offMainNote } from './stage-queue-gate.mjs';
 // 被簽的引擎版當初在 stage 帶的小幫手版號候選（inkstone/arcrun-rag#471）：stage 通道最新已發佈的那一版。
 function signedDaemonCandidates() {
   try {
@@ -183,7 +183,8 @@ import { githubSlugOf, httpsUrlOf, probeGithubPush, pushProbeError } from './git
 import { releaseForgeApi } from './release-forge.mjs';
 
 import { pruneStrayDaemon, pendingPushBytes, describePushFailure, formatMB } from './bundle-push-scope.mjs';
-import { inspectPortal, publishInspected, decidePortalSync, portalNeedsSignoff } from './portal-pack-sync.mjs';
+import { inspectPortal, publishInspected, decidePortalSync, portalNeedsSignoff, liveSupersedesEmbedded } from './portal-pack-sync.mjs';
+import { readMarketLedger } from './market-line.mjs';
 import { planShipmentVersions, checkShipmentArmed } from './ship-signoff-plan.mjs';
 import { requireStations, arcrunWorkflows, STATIONS_REL } from './ship-stations.mjs';
 import { assertWorkflowsExist, checkLive, describeChecks, runWorkflow, fillInstanceNamespaces, maskNamespace } from './ship-arcrun.mjs';
@@ -1363,9 +1364,15 @@ const STEPS = [
       liveHealthUrl: process.env.STAGE_QUEUE_LIVE_URL || T.stageQueue.liveHealthUrl,
       discard: process.env.STAGE_QUEUE_DISCARD_LIVE || '',
       allowBranchOnMain: T.stageQueue.allowBranchOnMain === true,
+      // #494：單獨班（來源不是 main 後代）要明講四樣（STAGE_OFF_MAIN_*）才放行。只有這一處開；checkProdQueueNow 不傳。
+      offMain: offMainFromEnv(), allowOffMain: true,
     });
-    if (!q.ok) throw new Error(q.message);
-    ctx.stageQueue = { status: q.status, live: q.live || null, carried: q.carried || null, discarded: q.discarded || null };
+    if (!q.ok) {
+      throw new Error(q.message + (q.status === 'not-on-main'
+        ? `\n     → 刻意單獨出一班（inkstone/arcrun-rag#494）：STAGE_OFF_MAIN_SOURCE=<來源 sha 前 7 碼以上> STAGE_OFF_MAIN_BRANCH=<分支名> STAGE_OFF_MAIN_BEHIND=<少 main 幾筆：git rev-list --count 來源..origin/main> STAGE_OFF_MAIN_REASON=<說明理由的票留言>（會寫進出貨報告）`
+        : ''));
+    }
+    ctx.stageQueue = { status: q.status, live: q.live || null, carried: q.carried || null, discarded: q.discarded || null, offMain: q.offMain || null };
     lines.push(q.message);
   }
 
@@ -2239,7 +2246,10 @@ const STEPS = [
   //   不一樣＋stage 班車 ⇒ 記下，deploy 站順手把這一版的畫面包上架。
   if (T.market) {
     const insp = await inspectPortal({ T, source: ctx.arcrunRepo });
-    const decision = decidePortalSync({ live: insp.live, uiFingerprint: insp.info.ui_fingerprint, needSign: portalNeedsSignoff(TARGET_NAME, T) });
+    const decision0 = decidePortalSync({ live: insp.live, uiFingerprint: insp.info.ui_fingerprint, needSign: portalNeedsSignoff(TARGET_NAME, T) });
+    // inkstone/arcrun-rag#494：線上畫面包已是這版內嵌畫面的後繼（後來另簽另上架）⇒ 維持線上，不擋、不翻回舊畫面。
+    const superseded = decision0 !== 'same' ? liveSupersedesEmbedded({ repo: ctx.arcrunRepo, live: insp.live, uiFingerprint: insp.info.ui_fingerprint, ledger: readMarketLedger(REPO_ROOT) }) : null;
+    const decision = superseded ? 'superseded-keep' : decision0;
     if (decision === 'blocked') {
       // inkstone/arcrun-rag#438：整班（引擎＋畫面包）一次問完，缺幾個一次列齊，不要等 leo 簽完引擎才發現畫面包也要簽
       if (T.requiresArm && CONFIRM && ctx.armTicketResolved) {
@@ -2255,8 +2265,14 @@ const STEPS = [
         + `不先換畫面包就出，舊畫面包會把這一版的新畫面蓋回去（inkstone/arcrun-rag#406）。\n`
         + `       先跑：node installer/scripts/ship-portal.mjs --target ${TARGET_NAME} --confirm --ticket <簽核單> --floor ${release}（簽的是畫面包版號 ${insp.version}），再重跑本出貨。`);
     }
-    ctx.portalSync = { decision, inspected: insp };
+    // inkstone/arcrun-rag#494：正式放行的單獨班（來源不在 main 上）不動畫面包。
+    //   它的內嵌畫面比線上畫面包舊；上架會把別條線已上架的畫面蓋掉（畫面包閘本來就會擋）。
+    //   單獨班只為了驗它自己那一件，畫面維持線上那一包。
+    const soloKeep = decision === 'publish' && !!(ctx.stageQueue && ctx.stageQueue.offMain);
+    ctx.portalSync = { decision: soloKeep ? 'solo-keep' : decision, inspected: insp };
     detail.push(decision === 'same' ? `畫面包 ${insp.live.version} 與這一版內嵌畫面同一份 ⇒ 不動`
+      : superseded ? `畫面包維持線上 ${insp.live.version}：它是這版內嵌畫面（${superseded.embeddedPack}）的後繼——來源 ${superseded.embeddedSource.slice(0, 7)} 是線上 ${superseded.liveSource.slice(0, 7)} 的祖先，已另外簽過、上架過（inkstone/arcrun-rag#494）`
+      : soloKeep ? `⚠️ 單獨班不動畫面包：線上 ${insp.live ? insp.live.version : '無'} 維持原樣（這版內嵌 ${insp.version} 較舊，不上架，免得蓋掉別條線的畫面；inkstone/arcrun-rag#494）`
       : `畫面包與這一版內嵌畫面不同（線上 ${insp.live ? insp.live.version : '無'}、這版 ${insp.version}）⇒ deploy 站會順手上架`);
   }
 
@@ -3719,7 +3735,7 @@ const STEPS = [
   try {
     r = await recordStageShipment({
       repo: ctx.arcrunRepo, headSha: ctx.arcrunHeadSha, version: ctx.release, by, sessionUrl,
-      note: `arcrun-rag 出貨線 --target ${TARGET_NAME}｜來源 Arcrun@${String(ctx.arcrunHeadSha || '').slice(0, 7)}${q.status ? `｜佇列閘 ${q.status}` : ''}${q.sourceRegressionDiscard ? `｜退版放行：丟 ${String(q.sourceRegressionDiscard.sha).slice(0, 7)}，理由 ${q.sourceRegressionDiscard.reason}` : ''}`,
+      note: `arcrun-rag 出貨線 --target ${TARGET_NAME}｜來源 Arcrun@${String(ctx.arcrunHeadSha || '').slice(0, 7)}${q.status ? `｜佇列閘 ${q.status}` : ''}${q.offMain ? `｜${offMainNote(q.offMain)}` : ''}${q.sourceRegressionDiscard ? `｜退版放行：丟 ${String(q.sourceRegressionDiscard.sha).slice(0, 7)}，理由 ${q.sourceRegressionDiscard.reason}` : ''}`,
       discarded: q.discarded || null,
       fetchImpl: forge.fetchImpl, token: ticketToken('ahub'),
       workdir: join(homedir(), '.arcrun-ship', 'stage-record'),

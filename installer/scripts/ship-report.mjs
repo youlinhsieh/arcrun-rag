@@ -144,6 +144,11 @@ function slimQueue(q) {
     carriedTickets: (q.carried && q.carried.tickets) || [],
     carriedCommits: slim(q.carried && q.carried.commits),
     ...(q.discarded ? { discarded: { sha: String(q.discarded.sha).slice(0, 12), tickets: q.discarded.tickets || [], commits: slim(q.discarded.commits), note: q.discarded.note || null } } : {}),
+    // 單獨班放行（#494）：誰、少 main 幾筆、為什麼，進帳本才查得到
+    ...(q.offMain ? { offMain: {
+      source: String(q.offMain.source).slice(0, 12), branch: q.offMain.branch, main: String(q.offMain.main).slice(0, 12),
+      behind: q.offMain.behind, ahead: q.offMain.ahead, reason: q.offMain.reason, aheadTickets: q.offMain.aheadTickets || [],
+    } } : {}),
   };
 }
 
@@ -222,8 +227,12 @@ export function renderComparisonTable(repoRoot, release, { targets = ['stage', '
     if (!q) continue;
     lines.push('');
     lines.push(`🧾 ${t} 佇列：上一顆（線上當時）＝${q.live || '(無)'}；這版多帶 ${q.carriedCommits.length} 筆，票：${q.carriedTickets.join(' ') || '（commit 訊息沒寫票號）'}`);
+    if (q.offMain) {
+      const o = q.offMain;
+      lines.push(`⚠️ ${t} 這版是**正式放行的單獨班**：來源 ${o.source}（分支 ${o.branch}）不在 main ${o.main} 上，少 main ${o.behind} 筆、多 ${o.ahead} 筆（票：${o.aheadTickets.join(' ') || '無'}）；理由出處：${o.reason}`);
+    }
     if (q.discarded) {
-      lines.push(`⚠️ ${t} 這版**明講丟掉**線上 ${q.discarded.sha}（不在 main）：被蓋掉的票 ${q.discarded.tickets.join(' ') || '無'}，共 ${q.discarded.commits.length} 筆${q.discarded.note ? `（${q.discarded.note}）` : ''}`);
+      lines.push(`⚠️ ${t} 這版**明講丟掉**線上 ${q.discarded.sha}${q.offMain ? '' : '（不在 main）'}：被蓋掉的票 ${q.discarded.tickets.join(' ') || '無'}，共 ${q.discarded.commits.length} 筆${q.discarded.note ? `（${q.discarded.note}）` : ''}`);
     }
   }
   lines.push('');
