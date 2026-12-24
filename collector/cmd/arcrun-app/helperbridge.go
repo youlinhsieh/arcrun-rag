@@ -14,7 +14,7 @@ package main
 // 🔴 安全：
 //   ① Wails 只綁定 HelperBridge 一個物件、一個方法（Post），**不綁 App**——Portal 呼叫不到 RemoveAccount 之類。
 //   ② Wails 的來源檢查（BindingsAllowedOrigins，見 main.go）只是第一道；第二道是**每次啟動隨機產生的暗號**
-//      （bridgeSecret）：只在載入完成後注入給「origin 完全等於某個已連帳號 Portal」的頁面，
+//      （bridgeSecret）：只在載入完成後注入給「origin 完全等於某個已連帳號 Portal」或小幫手自己內嵌前門頁（#508）的頁面，
 //      訊息沒帶對暗號一律丟掉——所以視窗被帶去別的 workers.dev 網站也呼叫不動橋、拿不到憑證。
 //   ③ 動作白名單：pick-folder／open-folder／retry／connect-account，以及 v1.1（#418 第 17 則）
 //      open-logs／open-errors／report-stall／remove-folder／restart-update／folder-tree，
@@ -534,11 +534,20 @@ func openInFileManager(path string) error {
 // onMessage 註冊時會立刻補送最近一份 helper-status，所以晚註冊也不會漏掉快照。
 // allowed＝已連帳號的 Portal origin；視窗被帶去別的網站時什麼都不注入。
 func helperInjectJS(allowed []string, secret string) string {
+	return helperInjectJSWithFront(allowed, []string{}, secret)
+}
+
+// helperInjectJSWithFront 與 helperInjectJS 相同，另外放行 front（小幫手自己內嵌的前門頁的 origin，見 frontDoorOrigins）。
+// 🔴 #508：底部列要在 Portal 還沒載入、Portal 回 404 時也畫得出來，所以前門頁也要有橋；
+//
+//	視窗若被帶去別的網站（不在 allowed 也不在 front），照舊什麼都不注入。
+func helperInjectJSWithFront(allowed, front []string, secret string) string {
 	ao, _ := json.Marshal(allowed)
+	fo, _ := json.Marshal(front)
 	so, _ := json.Marshal(secret)
 	return `(function(){
-var ALLOWED=` + string(ao) + `,SECRET=` + string(so) + `;
-if(ALLOWED.indexOf(location.origin)<0)return;
+var ALLOWED=` + string(ao) + `,FRONT=` + string(fo) + `,SECRET=` + string(so) + `;
+if(ALLOWED.indexOf(location.origin)<0&&FRONT.indexOf(location.origin)<0)return;
 if(window.__arcrunHelper&&window.__arcrunHelper._v===1){window.dispatchEvent(new CustomEvent('arcrun:helper-ready'));return;}
 var native=null;
 if(window.chrome&&window.chrome.webview&&window.chrome.webview.postMessage){native=function(m){window.chrome.webview.postMessage(m);};}

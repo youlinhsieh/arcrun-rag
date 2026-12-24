@@ -315,7 +315,8 @@ func (a *App) onDomReady() {
 			}(cfg)
 		}
 	}
-	runtime.WindowExecJS(a.ctx, helperInjectJS(allowedPortalOrigins(cfg.Accounts), bridgeSecret))
+	// #508：橋＋底部列（Shadow DOM）。前門頁（視窗一開、Portal 還沒載入）與 Portal 404 頁都會被注入。
+	runtime.WindowExecJS(a.ctx, helperInjectJSWithFront(allowedPortalOrigins(cfg.Accounts), frontDoorOrigins, bridgeSecret)+nativeBarScript)
 	a.pushStatus(true)
 }
 
