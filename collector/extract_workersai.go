@@ -363,10 +363,16 @@ func postWorkersAIExtract(client *http.Client, url, apiKey string, retry bool, p
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var e struct {
-			Error string `json:"error"`
+			Error         string `json:"error"`
+			Code          string `json:"code"`           // 引擎的明確代碼：output_length＝模型把輸出額度用光（#506）
+			ContextTokens int    `json:"context_tokens"` // 引擎讀到的模型實際 context（#526／#495）；沒有就是 0
 		}
 		_ = json.Unmarshal(body, &e)
+		rememberExtractContext(url, e.ContextTokens)
 		if e.Error != "" {
+			if e.Code != "" {
+				return "", "", fmt.Errorf("雲端萃取失敗（HTTP %d）：%s [code=%s]", resp.StatusCode, e.Error, e.Code)
+			}
 			return "", "", fmt.Errorf("雲端萃取失敗（HTTP %d）：%s", resp.StatusCode, e.Error)
 		}
 		return "", "", fmt.Errorf("雲端萃取失敗（HTTP %d）：%.200s", resp.StatusCode, string(body))
@@ -377,10 +383,13 @@ func postWorkersAIExtract(client *http.Client, url, apiKey string, retry bool, p
 		Card    string `json:"card"`
 		Output  string `json:"output"` // #134：新雲端在 prompt 模式回模型原文
 		Error   string `json:"error"`
+		// 引擎讀到的模型實際 context（#526／#495）：段長照它算；舊引擎不回，維持保守預設。
+		ContextTokens int `json:"context_tokens"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return "", "", fmt.Errorf("雲端回應解析失敗：%w", err)
 	}
+	rememberExtractContext(url, parsed.ContextTokens)
 	if !parsed.Success || (strings.TrimSpace(parsed.Card) == "" && strings.TrimSpace(parsed.Output) == "") {
 		if parsed.Error != "" {
 			return "", "", fmt.Errorf("雲端萃取失敗：%s", parsed.Error)

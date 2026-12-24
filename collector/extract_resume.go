@@ -127,8 +127,28 @@ type extractProgress struct {
 	// Done＝已經完成整理（且已併進 Merged）的段數，下一段從這裡開始。
 	Done int `json:"done"`
 	// Merged＝累積到目前為止的萃取結果（跨段合併，見 extract_chunk.go mergeDocExtract）。
-	Merged    DocExtract `json:"merged"`
-	UpdatedAt string     `json:"updated_at"`
+	Merged DocExtract `json:"merged"`
+	// Skipped＝切到最小還是讀不了的段（模型每次都把輸出額度用光，#506）：不卡住後面的段，
+	// 最後在文件卡明講缺哪一段。只記「內容撐爆模型」這一類，逾時／斷線是暫時的、不在此列。
+	Skipped   []skippedSegment `json:"skipped,omitempty"`
+	UpdatedAt string           `json:"updated_at"`
+}
+
+type skippedSegment struct {
+	Index int    `json:"index"` // 第幾段（1 起算，記下時的段號；跳過之前的段界不會再變）
+	Start int    `json:"start"` // 原稿位元組起點
+	End   int    `json:"end"`
+	Why   string `json:"why"`
+}
+
+// skippedNotes：文件卡「讀不到的部分」要講的話。
+func (p *extractProgress) skippedNotes(total int) []string {
+	var out []string
+	for _, s := range p.Skipped {
+		out = append(out, fmt.Sprintf("第 %d／%d 段（原文約第 %d～%d 個位元組）沒讀到：模型每次都在這段把輸出額度用光，已切到最小（%s）；其餘段都有整理",
+			s.Index, total, s.Start, s.End, s.Why))
+	}
+	return out
 }
 
 func (p *extractProgress) total() int {
@@ -248,19 +268,44 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 				// 切點存進書籤：重試只補沒做完的段，已完成的不重做。
 				a, _ := halveChunk(chunk)
 				if len(a) > 0 && len(a) < len(chunk) {
-					mid := progress.ChunkBounds[progress.Done] + len(a)
+					start := progress.ChunkBounds[progress.Done]
 					nb := append([]int{}, progress.ChunkBounds[:progress.Done+1]...)
-					nb = append(nb, mid)
-					nb = append(nb, progress.ChunkBounds[progress.Done+1:]...)
+					if isOutputBudgetErr(callErr) {
+						// #506／#495：額度想光或超過 context ⇒ 後面還沒送的段也是同一個長度，會一段一段重蹈覆轍
+						// （實測 31 段每段都先失敗一次）。這一段對半，其餘剩下的整段用新長度重切。
+						rest := chunkForWorkersAI(srcText[start:], len(a))
+						off := start
+						for _, c := range rest {
+							off += len(c)
+							nb = append(nb, off)
+						}
+					} else {
+						nb = append(nb, start+len(a))
+						nb = append(nb, progress.ChunkBounds[progress.Done+1:]...)
+					}
 					progress.ChunkBounds = nb
 					rememberExtractSize(url, len(a))
 					_ = saveExtractProgress(absRoot, node, nodeKey, base, progress)
 					evLog("檔 %s：第 %d/%d 段（%d 字元）失敗，原因：%s，已等 %s ⇒ 對半切成 %d＋%d 字元，現在共 %d 段，先送前半",
-						relPath, progress.Done+1, total, len(chunk), why, evSec(time.Since(chunkStarted)), len(a), len(chunk)-len(a), total+1)
-					total++
+						relPath, progress.Done+1, total, len(chunk), why, evSec(time.Since(chunkStarted)), len(a), len(chunk)-len(a), progress.total())
+					total = progress.total()
 					continue
 				}
 			}
+		}
+		if callErr != nil && len(chunk) <= extractMinChunkBytes && isOutputBudgetErr(callErr) {
+			// #506：切到最小還是把模型的輸出額度（或 context）撐爆 ⇒ 這一段先跳過，做完其他段，
+			// 最後在文件卡講明缺哪一段；不原樣重送、也不讓一段卡住整份。
+			why, _ := splitWorthy(callErr)
+			start, end := progress.ChunkBounds[progress.Done], progress.ChunkBounds[progress.Done+1]
+			progress.Skipped = append(progress.Skipped, skippedSegment{Index: progress.Done + 1, Start: start, End: end, Why: why})
+			evLog("檔 %s：第 %d/%d 段（%d 字元）已是最小還是失敗（%s）⇒ 先跳過這一段，繼續下一段", relPath, progress.Done+1, total, len(chunk), why)
+			progress.Done++
+			processedThisCall++
+			if err := saveExtractProgress(absRoot, node, nodeKey, base, progress); err != nil {
+				return nil, fmt.Errorf("書籤存檔失敗：%w", err)
+			}
+			continue
 		}
 		if callErr != nil {
 			if strings.TrimSpace(legacyCard) != "" {
@@ -320,6 +365,12 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 	}
 
 	complete := progress.Done >= total
+	if complete && len(progress.Skipped) >= total {
+		// 每一段都讀不了：沒有任何卡可交。清書籤，讓下一輪（換了模型或改了設定之後）從頭來，
+		// 不要留一份「全部完成」的書籤把它永遠鎖死。
+		clearExtractProgress(absRoot, node, nodeKey, base)
+		return nil, fmt.Errorf("每一段都超過模型的輸出額度或 context，一段也沒讀到（共 %d 段）", total)
+	}
 	if progress.Done == 0 {
 		// 這輪一段都沒有成功過（多半是一開始就撞額度）——沒有東西可以組卡，
 		// 照原本的「額度用完」錯誤路徑走，讓既有的帳號冷卻/使用者訊息機制接手。
@@ -339,7 +390,7 @@ func extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText string
 	// 一檔一份文件卡（hub）＋累積到現在的概念卡——「一檔一張文件卡、page_name 跟原稿走」
 	// 的既有設計不變；概念卡數量隨著讀的進度增加，之前完成的段落卡內容不會因為
 	// 這一輪而改變（mergeConcept 對同名概念取聯集，不同名概念純累加）。
-	merged.Unreadable = unreadable // #253：轉檔層盤點出的讀不到部分，文件卡明講
+	merged.Unreadable = append(append([]string{}, unreadable...), progress.skippedNotes(total)...) // #253＋#506：讀不到的部分，文件卡明講
 	merged.Verbatim = verbatim     // #253：文字層的表逐字存進文件卡
 	cards, berr := BuildWikiDoc(absRoot, relPath, srcText, &merged, origin, time.Now())
 	if berr != nil {
