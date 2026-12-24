@@ -16,7 +16,7 @@ mkdirSync(outDir, { recursive: true });
 const ps = (c) => spawnSync('powershell', ['-NoProfile', '-Command', c], { encoding: 'utf8' }).stdout.trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
-const check = (ok, fact) => { console.log(`${ok ? 'PASS' : 'FAIL'}　${fact}`); if (!ok) failed++; };
+const check = (ok, fact) => { console.log(`${ok ? 'PASS' : 'FAIL'}　${fact}`); if (!ok) { failed++; console.log(`::error title=真視窗情境沒過::${fact.replace(/[\r\n]+/g, ' ').slice(0, 900)}`); } };
 
 // ── 安裝 ──
 const r = spawnSync(setup, ['/S'], { timeout: 300000 });
