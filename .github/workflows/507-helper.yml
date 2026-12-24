@@ -65,6 +65,17 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: node ci/507-helper/run.mjs "$PWD\collector\cmd\arcrun-app\build\bin\arcrun-app-amd64_arm64-installer.exe" "$PWD\ci-out"
+      - name: 留下小幫手執行檔（交付 zip 用，x64＋ARM64 免安裝版）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: helper-507-bin-${{ matrix.os }}
+          path: |
+            collector/cmd/arcrun-app/build/bin/arcrun-app.exe
+            collector/cmd/arcrun-app/build/bin/arcrun-app-arm64.exe
+            collector/cmd/arcrun-app/build/bin/arcrun-app-amd64_arm64-installer.exe
+          retention-days: 7
+          if-no-files-found: warn
       - name: 留下截圖與 app.log（只含假資料）
         if: always()
         uses: actions/upload-artifact@v4
