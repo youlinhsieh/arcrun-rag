@@ -1,0 +1,128 @@
+# 一般人版出貨打包（inkstone/arcrun-rag#501）：GitHub Actions 同時打 Mac dmg 與 Windows msix。
+# 版號由 collector/CHANGELOG.md 機械產生（daemon-version.py），不手打。
+# 簽章素材走 repo secrets（Leo 親手放，見 #501 留言清單）：
+#   APPLE_DEVID_KEY_B64 / APPLE_DEVID_CER_B64 / APPLE_NOTARY_P8_B64（Mac 簽章＋公證）
+#   MS_STORE_IDENTITY_NAME / MS_STORE_PUBLISHER / MS_STORE_PUBLISHER_DISPLAY（Store Identity 三值）
+# 沒放 secrets 時照樣打包驗流程，但產物明講不能當正式版（dmg 未公證、msix Identity 佔位）。
+name: release-501
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/501-release-ci']
+permissions: { contents: read }
+jobs:
+  mac:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: 裝 wails
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: 放 Apple 簽章素材（有 secrets 才放）
+        env:
+          KEY_B64: ${{ secrets.APPLE_DEVID_KEY_B64 }}
+          CER_B64: ${{ secrets.APPLE_DEVID_CER_B64 }}
+          P8_B64: ${{ secrets.APPLE_NOTARY_P8_B64 }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            mkdir -p "$RUNNER_TEMP/apple-secrets"
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/apple-secrets/devid-application.key"
+            echo "$CER_B64" | base64 -d > "$RUNNER_TEMP/apple-secrets/developerID_application.cer"
+            echo "$P8_B64" | base64 -d > "$RUNNER_TEMP/apple-secrets/AuthKey_64LA3HB5BL.p8"
+            echo "APPLE_SECRETS_DIR=$RUNNER_TEMP/apple-secrets" >> "$GITHUB_ENV"
+            echo "簽章素材已就位"
+          else
+            echo "::warning::沒有 Apple 簽章 secrets，這顆 dmg 未公證、不能當正式版"
+          fi
+      - name: 打 dmg（universal）
+        working-directory: collector/cmd/arcrun-app
+        run: |
+          bash build-dmg.sh
+          ls -la dist/
+          if [ -n "${APPLE_SECRETS_DIR:-}" ]; then
+            REQUIRE_NOTARIZE=1 bash sign-mac.sh dmg dist/Arcrun-*.dmg
+          fi
+          shasum -a 256 dist/Arcrun-*.dmg
+      - name: 留下 dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-mac-dmg
+          path: collector/cmd/arcrun-app/dist/Arcrun-*.dmg
+          retention-days: 14
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: 裝 wails
+        shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
+          "$(go env GOPATH)\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: 編 x64 與 ARM64 exe
+        shell: pwsh
+        working-directory: collector/cmd/arcrun-app
+        env: { CGO_ENABLED: '0' }
+        run: |
+          $ver = python daemon-version.py --stamp
+          Write-Output "版本 $ver"
+          $ld = "-X main.version=$ver -X arcrun-rag/collector.version=$ver"
+          wails build -platform windows/amd64 -ldflags "$ld"
+          wails build -platform windows/arm64 -o arcrun-app-arm64.exe -ldflags "$ld"
+          Get-ChildItem build/bin | Select-Object Name, Length
+      - name: 打 msix（x64＋arm64，MakeAppx）
+        shell: pwsh
+        working-directory: collector/cmd/arcrun-app
+        env:
+          IDENTITY_NAME: ${{ secrets.MS_STORE_IDENTITY_NAME }}
+          PUBLISHER: ${{ secrets.MS_STORE_PUBLISHER }}
+          PUBLISHER_DISPLAY: ${{ secrets.MS_STORE_PUBLISHER_DISPLAY }}
+        run: |
+          $ver = (python daemon-version.py --stamp) -replace '^v',''
+          $parts = $ver.Split('.')
+          $msixVer = "$($parts[0]).$($parts[1]).$($parts[2]).0"
+          if (-not $env:IDENTITY_NAME) {
+            Write-Output "::warning::沒有 Store Identity secrets，msix 用佔位值、不能送審"
+            $env:IDENTITY_NAME = "PLACEHOLDER.ArcrunRAG"; $env:PUBLISHER = "CN=PLACEHOLDER"; $env:PUBLISHER_DISPLAY = "PLACEHOLDER"
+          }
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Write-Output "MakeAppx: $($makeappx.FullName)；msix 版本 $msixVer"
+          foreach ($arch in @(@{n='x64';exe='build/bin/arcrun-app.exe'}, @{n='arm64';exe='build/bin/arcrun-app-arm64.exe'})) {
+            $root = "dist-msix-$($arch.n)/root"
+            New-Item -ItemType Directory -Force "$root/Assets" | Out-Null
+            Copy-Item $arch.exe "$root/Arcrun.exe"
+            Copy-Item assets/store/*.png "$root/Assets/"
+            $manifest = @"
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
+  <Identity Name="$env:IDENTITY_NAME" Publisher="$env:PUBLISHER" Version="$msixVer" ProcessorArchitecture="$($arch.n)" />
+  <Properties><DisplayName>Arcrun</DisplayName><PublisherDisplayName>$env:PUBLISHER_DISPLAY</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo></Properties>
+  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22631.0" /></Dependencies>
+  <Resources><Resource Language="zh-TW" /><Resource Language="en-US" /></Resources>
+  <Applications><Application Id="Arcrun" Executable="Arcrun.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="Arcrun" Description="把你選的資料夾變成可以問問題的知識庫，檔案留在自己電腦裡。" BackgroundColor="#17181A" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png"><uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square71x71Logo="Assets\Square71x71Logo.png" Square310x310Logo="Assets\Square310x310Logo.png" /></uap:VisualElements></Application></Applications>
+  <Capabilities><rescap:Capability Name="runFullTrust" /><Capability Name="internetClient" /></Capabilities>
+</Package>
+"@
+            Set-Content "$root/AppxManifest.xml" $manifest -Encoding utf8
+            & $makeappx.FullName pack /d $root /p "dist-msix-$($arch.n)/Arcrun-$ver-$($arch.n).msix" /o
+            if ($LASTEXITCODE -ne 0) { throw "MakeAppx $($arch.n) 失敗" }
+          }
+          Get-ChildItem dist-msix-*/*.msix | Select-Object Name, Length
+      - name: 留下 msix
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-msix
+          path: collector/cmd/arcrun-app/dist-msix-*/*.msix
+          retention-days: 14
+          if-no-files-found: error

@@ -683,6 +683,146 @@ function queueKitSync(env, ctx, email, subscribe) {
   return p;
 }
 
+
+// ═══════════ inkstone/arcrun-rag#465：客服回信（support@arcrun.dev 寄出，接在原信後面）═══════════
+//
+// 流程：來信 → support-mail 開票（#462）→ 主聊天擬回信、驗收 → leo21c 工作流 support_reply_mail
+//   → 打這裡 → 從 support@arcrun.dev 寄出。
+// 🔴 這是**要驗身份**的入口：沒帶 `Authorization: Bearer <金鑰>` 或金鑰不對 → 401，不寄。
+//   金鑰只放 Worker Secret `SUPPORT_REPLY_KEY`（與 leo21c credential `support_reply_key` 同一個值），不進 git。
+//   沒設金鑰＝入口關閉（503），不會退化成誰都能打。
+// 收件人兩種給法（二擇一）：
+//   - `ticket`（建議）：票號，例如 `inkstone/arcrun-rag#12`。地址由 support-mail 收信時寫進 KV（`sm:<票號>`），
+//     所以收件地址不必進票、也不必進工作流輸入。同時帶回原信 Message-ID，信接在同一串。
+//   - `to`：直接給一個信箱（票號對不到、或手動補寄時用）；這時要接串就自己帶 `in_reply_to`。
+// 與 D62 代寄不同：那條要回頭問呼叫方的實例；這條呼叫方就是我們自己的工作流，靠金鑰驗身份。
+const SUPPORT_REPLY_MAX_PER_HOUR = 60;
+const SUPPORT_REPLY_BODY_MAX = 20000;
+const MSGID_RE = /^<[^<>\s]{1,200}>$/;
+
+async function timingSafeEqualStr(a, b) {
+  const [ha, hb] = await Promise.all([sha256Hex(String(a)), sha256Hex(String(b))]);
+  let d = 0;
+  for (let i = 0; i < ha.length; i++) d |= ha.charCodeAt(i) ^ hb.charCodeAt(i);
+  return d === 0;
+}
+
+/** 純文字回信 MIME：From support、帶 In-Reply-To／References（接在原信後面）。 */
+function buildSupportReplyMime({ from, to, subject, text, inReplyTo, references, domain }) {
+  const lines = [
+    `From: Arcrun Support <${from}>`,
+    `To: ${to}`,
+    `Reply-To: ${from}`,
+    `Subject: =?utf-8?B?${b64utf8(subject)}?=`,
+    `Message-ID: <${crypto.randomUUID()}@${domain}>`,
+    `Date: ${new Date().toUTCString()}`,
+  ];
+  if (inReplyTo) lines.push(`In-Reply-To: ${inReplyTo}`);
+  if (references) lines.push(`References: ${references}`);
+  lines.push(
+    `MIME-Version: 1.0`,
+    `Content-Type: text/plain; charset=utf-8`,
+    `Content-Transfer-Encoding: base64`,
+    ``,
+    wrap76(b64utf8(text)),
+    ``,
+  );
+  return lines.join("\r\n");
+}
+
+/** 主旨：沒給就接原信的；原信有 Re: 就不重複加。 */
+function replySubject(given, original) {
+  const g = String(given || "").trim();
+  if (g) return g;
+  const o = String(original || "").trim();
+  if (!o) return "Re: 你的來信";
+  return /^\s*(re|回覆)\s*[:：]/i.test(o) ? o : `Re: ${o}`;
+}
+
+async function handleSupportReply(env, request) {
+  // 1) 先驗身份（任何其他事之前）。沒設金鑰＝關閉。
+  if (!env.SUPPORT_REPLY_KEY) return json({ ok: false, error: "客服回信入口沒有啟用。", code: "not_configured" }, 503);
+  const auth = request.headers.get("authorization") || "";
+  const m = /^Bearer\s+(\S+)$/i.exec(auth);
+  if (!m || !(await timingSafeEqualStr(m[1], env.SUPPORT_REPLY_KEY))) {
+    return json({ ok: false, error: "沒有權限。" }, 401);
+  }
+  // 2) 身份對了才計次（擋住金鑰外洩後的灌信）
+  if (await relayQuotaExceeded(env, "support-reply", SUPPORT_REPLY_MAX_PER_HOUR)) {
+    return json({ ok: false, error: "客服回信每小時次數已達上限。" }, 429);
+  }
+  let p;
+  try {
+    p = await request.json();
+  } catch {
+    return json({ ok: false, error: "請用 JSON 格式送出。" }, 400);
+  }
+  // 工作流沒給的選填欄位可能以字面 `{{input.x}}` 送來：當作沒給
+  for (const k of Object.keys(p || {})) {
+    if (typeof p[k] === "string" && /^\s*\{\{[^{}]*\}\}\s*$/.test(p[k])) p[k] = "";
+  }
+  const text = String(p.body == null ? "" : p.body).replace(/\r\n?/g, "\n").trim();
+  if (!text) return json({ ok: false, error: "body 不可空白。" }, 400);
+  if (text.length > SUPPORT_REPLY_BODY_MAX) return json({ ok: false, error: "body 太長。" }, 400);
+  const noCtl = (v) => !/[\r\n\0]/.test(String(v || ""));
+
+  // 3) 決定收件人與要接的信
+  let to = "";
+  let inReplyTo = String(p.in_reply_to || "").trim();
+  let references = "";
+  let origSubject = "";
+  const ticketRef = String(p.ticket || "").trim();
+  if (ticketRef) {
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d{1,9}$/.test(ticketRef)) {
+      return json({ ok: false, error: "ticket 格式要像 inkstone/arcrun-rag#12。" }, 400);
+    }
+    const rec = await env.SIGNUPS.get(`sm:${ticketRef}`, "json");
+    if (!rec || !rec.to) return json({ ok: false, error: "這張票沒有回信對照紀錄（過期或不是來信開的票）。", code: "ticket_unmapped" }, 404);
+    to = rec.to;
+    if (!inReplyTo) inReplyTo = rec.message_id || "";
+    references = rec.references || "";
+    origSubject = rec.subject || "";
+  } else {
+    to = normalizeEmail(p.to);
+  }
+  if (!EMAIL_RE.test(to) || !noCtl(to)) return json({ ok: false, error: "收件人格式不正確。" }, 400);
+  if (inReplyTo && (!MSGID_RE.test(inReplyTo) || !noCtl(inReplyTo))) return json({ ok: false, error: "in_reply_to 要是 <…> 的 Message-ID。" }, 400);
+  if (inReplyTo && !references) references = inReplyTo;
+  if (inReplyTo && references && !references.includes(inReplyTo)) references = `${references} ${inReplyTo}`;
+  const subject = replySubject(p.subject, origSubject);
+  if (!noCtl(subject) || subject.length > 300) return json({ ok: false, error: "主旨不可含換行、長度上限 300。" }, 400);
+
+  if (env.EMAIL_ENABLED !== "true") {
+    return json({ ok: false, error: "這台 landing 沒有啟用寄信（EMAIL_ENABLED != true）。", code: "email_disabled" }, 503);
+  }
+  const from = env.SUPPORT_REPLY_FROM || "support@arcrun.dev";
+  const domain = from.split("@")[1] || "arcrun.dev";
+  let messageId = "";
+  try {
+    const { EmailMessage } = await import("cloudflare:email");
+    const raw = buildSupportReplyMime({ from, to, subject, text, inReplyTo, references, domain });
+    // 🔴 Message-ID 以 send() 回的為準：CF Email Service 把 Message-ID 當平台表頭、寄出時一律換成它自己產生的
+    //   （developers.cloudflare.com/email-service/reference/headers/）。12-17 stage 實撞：我們回報自己寫的 UUID，
+    //   第 2 封的 In-Reply-To 指向一個收件匣裡不存在的 ID，Gmail 因此沒把它串在第 1 封後面（inkstone/arcrun-rag#465 第 8 則）。
+    const res = await env.SEND_EMAIL.send(new EmailMessage(from, to, raw));
+    messageId = sentMessageId(res, domain);
+  } catch (e) {
+    return json({ ok: false, error: `寄信失敗：${e && e.message ? e.message : String(e)}` }, 502);
+  }
+  // 回應不回吐收件地址（執行紀錄與票都不需要它）
+  // message_id 是我們寄出那封的 ID：寫在票上，使用者再回信時才對得回這一串
+  // message_id 為 null＝CF 沒回 ID（舊版 binding）；這時不拿自己寫的頂替，免得下一封接到不存在的信上
+  return json({ ok: true, from, message_id: messageId || null, threaded: !!inReplyTo, in_reply_to: inReplyTo || null, to_domain: to.split("@")[1] });
+}
+
+/** send() 回的 { messageId } → `<…>` 形式（CF 有時不帶角括號、有時不帶網域）。拿不到就回 ""。 */
+export function sentMessageId(res, domain) {
+  const v = String((res && (res.messageId || res.message_id)) || "").trim();
+  if (!v || /[\s<>]/.test(v.replace(/^<|>$/g, ""))) return "";
+  const bare = v.replace(/^<|>$/g, "");
+  return `<${bare.includes("@") ? bare : `${bare}@${domain}`}>`;
+}
+
 async function handleRequestCode(env, request, ctx) {
   if (await rateLimited(env, request)) {
     return json({ ok: false, error: "請求太頻繁，請一分鐘後再試。" }, 429);
@@ -867,6 +1007,12 @@ export default {
       const page = usecasePage(pathname, { installBase: installBase(env), docsBase: docsBase(env) });
       if (page) return htmlPage(withXnav(page, env));
     }
+    // inkstone/arcrun-rag#465：客服回信（要驗身份，見 handleSupportReply）
+    if (pathname === "/api/support-reply") {
+      if (request.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
+      return handleSupportReply(env, request);
+    }
+
     // Microsoft Store 上架必備兩頁（政策 10.5.1：Win32 產品「一律」要有隱私政策網址，
     // 不是「有蒐集個資才要」）。送審時貼的就是這兩個網址。詳 docs/store-submission.md。
     if (pathname === "/privacy" && (request.method === "GET" || request.method === "HEAD")) {

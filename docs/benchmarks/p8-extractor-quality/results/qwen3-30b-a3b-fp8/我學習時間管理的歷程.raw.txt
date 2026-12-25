@@ -1,0 +1,30 @@
+
+
+# 我學習時間管理的歷程  
+## 一句話定義  
+透過整合第四代時間管理與GTD方法，結合工具實踐目標導向的任務規劃。  
+## 要點  
+- 2週完成《把時間留給最重要的事》，理解時間無法管理，能管理的是工作  
+- 以「目標」評斷「應做」工作，需從一生使命出發  
+- Franklin Quest提出「價值觀」與「角色」（如兒子、員工）對應任務  
+- 使用輕重緩急分類（A/B/C/D級），目標讓所有事情為B級  
+- GTD提出4個概念：Next Step（2分鐘內處理）、Context（環境限制任務）、Project（複雜工作）、Someday（長期目標）  
+- 5年間每年從美國郵購Franklin Planner，後轉用Doit.im（免費跨平台工具）  
+- 2017年Doit.im關閉後，改用Todoist，支援輕重緩急、子任務與Google Calendar同步  
+- 透過「角色」作為Tag，整合第四代時間管理與GTD方法  
+- 台灣時間管理工具市場小，多數軟體非收費即功能不全  
+- 使用Trello管理專案但缺乏優先級觀念，Any.do過於簡單難以處理複雜任務  
+## 關鍵實體  
+- **Seiwert** — 《把時間留給最重要的事》作者，提出第四代時間管理理念  
+- **Franklin Quest** — 提出「價值觀」與「角色」任務分類的時間管理系統  
+- **GTD** — David Allen提出的時間管理方法，包含Next Step、Context等概念  
+- **Doit.im** — 杭州開發的免費任務管理工具，支援跨平台與Tag分類  
+- **Todoist** — 現用任務管理工具，支援輕重緩急與自動同步日曆  
+## 關聯  
+- Seiwert >> 提出第四代時間管理 >> Franklin Quest  
+- Franklin Quest >> 整合價值觀與角色 >> 任務分類  
+- GTD >> 整合角色與輕重緩急 >> Doit.im  
+- Doit.im >> 支援跨平台與Tag分類 >> Todoist  
+- Franklin Quest >> 被Steven Covey併購 >> Franklin Covey  
+- GTD >> 提出Context概念 >> 環境限制任務管理  
+- Todoist >> 支援子任務與同步 >> 專案管理效能提升

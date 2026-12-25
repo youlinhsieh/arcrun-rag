@@ -1,0 +1,71 @@
+# P8 短板齊平：免金鑰路萃取模型實測（2026-08-09）
+
+- **這份文件回答什麼**
+	- P8（`system-dev/docs/3-specs/pending-changes.md`，leo 08-08 裁決通過）留下的最大不確定：
+		- 「換便宜模型」的萃取品質到底堪不堪用——規格原文標著「**品質未實測**」
+		- 免金鑰路（Workers AI）「一天能處理幾個檔」的**實測值**（不是算式）
+- **怎麼測的（可複驗）**
+	- 材料＝leo 真實筆記 8 篇（`~/Documents/KB`，4,243 篇 md 的庫）：長文章／短文／技術教學／故事觀點／中英混寫／Logseq 巢狀 journal 各型態；每篇 sha256 前 12 碼記在 `results/metrics.json`
+	- prompt／參數＝production 同一份契約（cypher-executor `portal.ts` `/portal/daemon/extract`：同 prompt、`max_tokens 2048`、`temperature 0.2`），淨化邏輯也照抄（取最後一個 `# 頁名` 起）
+	- 計量＝Cloudflare 回應原生的 `usage.neurons`（**實際扣的額度**，不是換算）
+	- 重跑＝`node run-benchmark.mjs`（youlin 帳號；紅線：測試一律 youlin）
+- **結果（8 篇平均；「檔/日」＝免費層 10,000 neurons ÷ 每檔實測 neurons）**
+	- `llama-4-scout`（現役 baseline）
+		- 84.0 neurons/檔 ⇒ **119 檔/日**；格式合規 8/8；三元組平均 5.0 條可解析
+		- 註：盤點時用「2,000 tokens/檔」估的是 95 n/檔＝105 檔/日；實測真筆記平均更長，數量級一致
+	- `qwen3-30b-a3b-fp8` ✅ **本次換上的**
+		- 43.1 neurons/檔 ⇒ **232 檔/日**（翻倍）；格式合規 8/8；三元組平均 7.6 條全可解析、實體一致性 0.58（都優於 scout）；無 think 漏出；延遲 8.8s（scout 6.7s，可接受）
+		- 逐張人工抽讀：要點更豐富、人名實體（劉必榮、查理·蒙格）抓得住——品質不降反升
+	- `granite-4.0-h-micro`（規格點名的最便宜候選）❌ **實測否決**
+		- 11.7 neurons/檔 ⇒ 858 檔/日（吞吐最好）
+		- 但品質不合格：**5/8 缺整段**（沒有「關聯」段）、三元組近乎全滅（平均 0.8 條）、把模板佔位符「實體名」原樣抄進卡片
+		- 對一個靠三元組建知識圖譜的產品，這不是降級是斷肢
+	- `glm-4.7-flash` ❌：3/8 空卡、格式合規 0/8、延遲 49s、實耗 neurons 反而跟 scout 一樣貴（thinking 燒 token）
+	- `llama-3.2-3b` ❌：367 檔/日但三元組平均 2.2 條，圖譜品質明顯降級
+- **誠實結論：這條路能不能達標？**
+	- 目標（leo 定調）＝「個人幾千篇筆記初次匯入不撞牆」
+	- **免金鑰路在 CF 免費層上，物理上撐不起『幾千篇當天匯入』**——換最好的模型也只到 232 檔/日；當天吃完 3,000 篇需要 ~130,000 neurons，免費層只有 10,000，**差 13 倍**。品質合格的模型裡沒有任何一個做得到，這不是調校問題，是額度天花板
+	- 但「不撞牆」≠「當天全部做完」——P8 自己給的解法就是**消化節奏**：
+		- 3,000 篇初匯：qwen3-30b ⇒ **約 13 天**背景消化完（scout 要 26 天）；期間**新寫的筆記優先、馬上能查**（direct_pacing.go 的 mtime 新到舊排序，08-07 已做）
+		- 日常增量（一天十幾篇）：232 檔/日**綽綽有餘**
+	- 更快的出口（給要「當天」的人）：自帶 Gemini 金鑰（現況 1,000 檔/日，CP 關 2 搬 D1 後 10,000/日）／付費 CF（$5/月，neurons 變計量制無日上限）／ollama 地端（P2，零雲端額度）
+- **本次一併修好的撞牆體驗（Toyota 那半）**
+	- 病：quota.go 08-07 就把 leo 的三句話（成就／出口／保證）寫進 status.json，**但 App 畫面從來沒接**——Evan 撞額度只看到「送不上去」，把額度用完讀成「這個 AI 沒效」
+	- 修（本 repo）：
+		- `app.go`＋`main.js`：首頁新增額度卡——「今天已經幫你整理了 105 份 🎉／明天早上 8:00 會自動恢復、會接著跑／還有 N 份排隊中，你不用重丟／可以換一個模型，或升級 Cloudflare」；過期快照不顯示（電腦闔蓋一夜後不說謊）
+		- `progress.go`：三句話文案本身不含「額度」字樣，原本會被歸類成「其他」——補識別字，讓「送不上去」的展開正確顯示「今天的 AI 額度用完了」
+	- 驗證：Go 測試全綠（三句話→分類、佈線三案）；瀏覽器實載 dist（非 curl）深淺兩主題截圖 `quota-card-{light,dark}.png`、console 零錯誤
+- **檔案地圖**
+	- `run-benchmark.mjs` — 可重跑的實測腳本
+	- `results/metrics.json` — 40 筆原始計量（neurons／tokens／延遲／機械評分）
+	- `results/<model>/<筆記>.md` — 每張萃出的卡原文，可逐張對讀
+	- `quota-card-light.png`／`quota-card-dark.png` — 撞牆畫面實證
+- **模型切換落點**（`matrix/arcrun` repo）
+	- ~~`cypher-executor/src/routes/portal.ts` `/portal/daemon/extract`：scout → qwen3-30b~~
+	- 🔴 **leo 08-09 否決換模型（已 revert `894d9ab`）**：「不需要換模型，要調整每個 CF 數字搭配」——現役仍是 scout，本檔上方 qwen3 數字留作紀錄，不作為行動依據
+
+## 第二輪（2026-08-09）：資源搭配實測——真正最短的板不是 neurons，是 KV
+
+- **這一段回答什麼**
+	- leo 08-09 指令「調整每個 CF 數字搭配」：各免費層資源要在差不多的工作量一起見底，不能一種先死、其餘閒置
+	- 逐資源實測「一張卡到底消耗多少」（不是官方數字換算），找出誰在白燒
+- **發現一：EXEC_CONTEXT KV 是隱形最短板（已修）**
+	- 病：工作流引擎每個節點（含 FOREACH 每一圈）把輸出 put 進 EXEC_CONTEXT KV，但全 codebase 唯一讀點是 PIPE 邊——rag 系工作流全走 ON_SUCCESS/對每個，**沒有任何 PIPE 邊** ⇒ 一張卡 15 次 put（4 固定節點＋5 blocks＋6 triplets）全是寫了沒人讀的
+	- 換算：KV 免費層 1,000 write/日 ÷ 15 ≈ **66 檔/日**——比 neurons 板（119 檔/日）更短，且**免金鑰路與 Gemini 路都吃這條**；§3.8.2 原盤點只算到 execution-logger 那 1 筆，漏了這 15 筆
+	- 修法（`matrix/arcrun` commit `8eb1004`）：節點輸出寫 KV 前檢查「該節點有 PIPE 出邊」才寫；PIPE 工作流（含「完成後」/未知詞預設 PIPE）行為不變
+	- 實測（youlin stage，同構測試卡 5 blocks＋6 triplets）：
+		- 修前 run `rag_ingest_card-1786208572245` 留 6 個 node key（15 put）
+		- 修後同形狀執行 EXEC_CONTEXT **零 key**、修後 30 分鐘窗口**全部 9 個 namespace 的 KV write ops＝0**（GraphQL analytics）
+		- blocks/triplets 照樣寫入（KBDB record id 全數回傳），聊天/檢索（rag_chat）與 portal 登入頁（瀏覽器實開＋頁內 fetch 401「email 或密碼錯誤」）皆正常
+	- 品質：本輪完全沒碰模型與 prompt（extract 端點實測 200、卡片四段俱全、關聯可解析）——萃取品質即第一輪 benchmark 的 scout 數字，未變
+- **發現二：D1 的真實單卡成本比 §3.8.2 估算大 ~70 倍（未修，下一塊板）**
+	- 實測（同一張卡，兩個乾淨分鐘一致）：**寫 ~721 rows/卡**（原估 ~10）、**讀 ~43,500 rows/卡**（現庫規模約數百筆記錄時）
+	- 換算：D1 寫 100,000/日 ÷ 721 ≈ **139 檔/日**；D1 讀 5,000,000/日 ÷ 43,500 ≈ **115 檔/日**
+	- ⚠️ 讀量會**隨庫長大而線性增加**（upsert 前置的 `records/by-template/triplet?limit=500` 是掃全庫式查詢）⇒ 幾千卡規模時 D1 讀會重新變成最短板；正解方向＝KBDB 補「按 source_uri/page_name 過濾」的 API（自家 API 缺能力→補 API），寫入端的 ~721 rows 疑似 FTS/索引放大，需 KBDB 側查證——皆為後續工作，本輪不動 KBDB
+- **修後的板（免金鑰路，現庫規模）**
+	- neurons **119 檔/日**（scout 不動）｜D1 讀 **~115**｜D1 寫 **~139**｜KV **不再構成板**（單卡 0 write）｜requests **~3,000+**
+	- ⇒ 三塊主板（119/115/139）**已大致齊平**——沒有一種資源在其他資源見底前先死；再抬天花板就是 P8 既有結論：消化節奏＋自帶金鑰/付費 CF/ollama 出口
+- **修後的板（自帶 Gemini 路）**
+	- KV 板拆除後換 D1 當板：**~115-139 檔/日**（不是 §3.8.2 估的搬 D1 後 10,000——那個估算的 rows/卡 差了 70 倍）；要到千級需先解 D1 讀寫放大
+- **順手修正**：08-08 deploy-all 重部把 youlin 的 `[ai]` binding 洗掉（`/portal/daemon/extract` 501）——本輪以 `KEEP_AI=true` 重部復原（實測 501→200）
+- **觀察到但不動的浪費**：telemetry 每節點對 `arcrun-kbdb-create-block.{sub}.workers.dev` 白打一發（self-hosted 24 worker 清單裡沒有這顆）——不吃每日額度（打不到 worker），但每節點多燒 1 subrequest＋延遲，候選清理項

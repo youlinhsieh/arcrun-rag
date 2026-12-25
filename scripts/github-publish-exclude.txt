@@ -1,0 +1,34 @@
+# GitHub 公開 mirror 排除清單（publish-github.sh 用）
+# 一行一個路徑（相對 repo 根），# 開頭為註解。改這份檔就能調整公開範圍。
+
+# 內部 LLM wiki / SDD
+system-dev
+docs/3-specs
+
+# 內部 AI 開發規範與 hooks
+.claude
+CLAUDE.md
+AGENTS.md
+
+# 內部運營文件（CF 帳號資產盤點 / account id / namespace id / 私人 email）
+docs/manual/uncle6-deploy-record.md
+docs/manual/uncle6-deploy-inventory.md
+docs/manual/PACKAGE-STAGING.md
+# （install/redeploy-demo-cypher.sh 已於 2026-08-08 刪除——示範站退場，見 CLAUDE.md）
+
+# 商業規劃（指南 docs/demo 改由 sanitize 遮蔽後公開）
+docs/1-vision
+docs/deck
+
+# 內部實測證據（P8 模型品質實測：輸入是 leo 的真實筆記，萃出的卡片＝個人內容，不公開）
+docs/benchmarks
+
+# 本 publish 管線自身（公開端不需要）
+scripts/publish-github.sh
+scripts/github-publish-exclude.txt
+scripts/github-publish-sanitize.py
+# 2026-08-11（arcrun-rag#73）：測資裡故意寫了 rag-demo.arcrun.dev 當「這句話要被擋下來」的
+# 反例，本身不是文件——若不排除，這份測試檔會被自己定義的規則擋下（自己絆自己）。
+# 注意：其他 *.test.mjs（如 verify-docs.test.mjs）沒有這個問題，維持現狀不排除，
+# 不擴大排除範圍到「所有測試檔」——只排除真的會自己絆自己的這一個。
+scripts/github-publish-sanitize.test.mjs

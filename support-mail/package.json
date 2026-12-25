@@ -1,0 +1,9 @@
+{
+  "name": "arcrun-support-mail",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "support@arcrun.dev 來信：照舊轉 Gmail，同時在 AHub 開一張 user 票（inkstone/arcrun-rag#462）",
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "dependencies": { "postal-mime": "^2.4.0" }
+}

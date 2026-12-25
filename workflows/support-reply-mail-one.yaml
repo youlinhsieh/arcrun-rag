@@ -1,0 +1,48 @@
+# support_reply_mail — 客服回信（inkstone/arcrun-rag#465）：從 support@arcrun.dev 寄出，接在用戶原信後面
+#
+# 流程：support@ 來信 → support-mail（#462）開 AHub user 票＋記下回信對照 → 主聊天在票上擬回信
+#       → 主聊天或 leo 驗收通過 → 才跑這條工作流 → 打 arcrun.dev landing 的 /api/support-reply → 寄出。
+#
+# 為什麼是兩條：每封信要有自己的執行紀錄（稽核：誰、何時、寄了哪一封、結果）。
+#   support_reply_mail      收「一封或多封」（mails 陣列），逐封呼叫下面那條
+#   support_reply_mail_one  只寄一封；每次執行就是一筆紀錄。要寄單封可直接跑這條。
+#
+# 輸入（每一封）：
+#   ticket       票號，例如 inkstone/arcrun-rag#12（建議）。收件地址與原信 Message-ID 由 landing 用它查回來，
+#                所以地址不出現在票、工作流輸入、執行紀錄。
+#   to           （只在沒有 ticket 時用）直接給收件信箱。
+#   subject      選填；沒給就用原信主旨加 Re:。
+#   body         純文字內文（必填）。
+#   in_reply_to  選填；有 ticket 時自動帶原信的 Message-ID，不用給。
+#
+# 寄信入口網址寫死在節點裡（正式站 https://rag.arcrun.dev）。不准改回從 input 取：引擎推送時的安全掃描會擋
+# 「金鑰送去呼叫者指定的網址」，任何呼叫者都能把金鑰收走。上 stage 驗時，推之前把這一行的網址換成
+# stage 的 landing（不 commit），指令見下一行。
+#   sed 's#https://rag.arcrun.dev#https://arcrun-landing-staging.uncle6-me.workers.dev#' <本檔> > /tmp/one.yaml && acr push /tmp/one.yaml
+#
+# 🔴 金鑰：Authorization 的值用 credential `support_reply_key`（只放名字，值在 credential 中心，
+#    與 landing 的 Worker Secret SUPPORT_REPLY_KEY 同一個值）。沒有金鑰或金鑰錯＝landing 回 401、不寄。
+# 🔴 驗收前不寄給真實用戶：本工作流沒有任何自動觸發點，只有被明確呼叫才跑。
+
+name: support_reply_mail_one
+description: >
+  客服回信（單封）：驗身份後請 arcrun.dev 以 support@arcrun.dev 寄出一封純文字回信，
+  接在用戶原信（Message-ID）後面。每次執行一筆紀錄。（inkstone/arcrun-rag#465）
+
+flow:
+  - "input >> ON_SUCCESS >> send_reply"
+
+config:
+  send_reply:
+    component: http_request
+    method: POST
+    url: "https://rag.arcrun.dev/api/support-reply"
+    headers:
+      Content-Type: "application/json"
+      Authorization: "Bearer {{credential.support_reply_key}}"
+    body_json:
+      ticket: "{{input.ticket}}"
+      to: "{{input.to}}"
+      subject: "{{input.subject}}"
+      body: "{{input.body}}"
+      in_reply_to: "{{input.in_reply_to}}"

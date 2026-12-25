@@ -63,6 +63,27 @@ export function liveSourceCommit(live, ledger) {
   return hit.length ? hit[hit.length - 1].source_commit : null;
 }
 
+/**
+ * 線上畫面包是不是「這一版內嵌畫面的後繼」（inkstone/arcrun-rag#494）：
+ * 帳本裡有一包的畫面指紋＝這一版內嵌畫面，而且它的來源是線上那一包來源的祖先
+ * ⇒ 線上那一包是後來另外簽、另外上架的新畫面，已經包含這一版的畫面。
+ * 這時不該把舊畫面翻回去，也不必為舊畫面另簽一張；維持線上那一包即可。
+ * 只認帳本與 git 祖先關係，查不到就回 null（照舊處理）。
+ */
+export function liveSupersedesEmbedded({ repo, live, uiFingerprint, ledger }) {
+  if (!live || !uiFingerprint) return null;
+  const liveSrc = liveSourceCommit(live, ledger);
+  if (!liveSrc) return null;
+  const same = (ledger && Array.isArray(ledger.entries) ? ledger.entries : [])
+    .filter((e) => e && e.kind === 'portal' && e.ui_fingerprint === uiFingerprint && e.source_commit);
+  for (const e of same.slice().reverse()) {
+    if (e.source_commit !== liveSrc && isAncestor(repo, e.source_commit, liveSrc)) {
+      return { embeddedPack: e.version, embeddedSource: e.source_commit, liveSource: liveSrc };
+    }
+  }
+  return null;
+}
+
 const listing = (commits, max = 12) => {
   const rows = commits.slice(0, max).map((c) => `       ${c.sha} ${c.subject.slice(0, 80)}${c.tickets.length ? `　[${c.tickets.join(' ')}]` : ''}`);
   if (commits.length > max) rows.push(`       …另 ${commits.length - max} 筆`);

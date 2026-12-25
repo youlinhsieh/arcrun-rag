@@ -3422,6 +3422,168 @@
       "floor_bundle_version": "1.4.477",
       "ui_fingerprint": "e3010d55378e92bb5ae87df2b7fbc0d1f736568d005b8b06e6e237143db38d52",
       "source_commit": "8a5e1b24db137aec76463fa614718d7a646519d4"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.22-229d104",
+      "target": "stage",
+      "at": "2026-12-22T10:12:00.906Z",
+      "ticket": null,
+      "previous": "2026.12.22-e3010d5",
+      "floor_bundle_version": "1.4.477",
+      "ui_fingerprint": "229d104ae44aa70f05553d56fc946488b73b8376fbd24f3fc83d3b789a90f05d",
+      "source_commit": "e4ce40305a6fabc53619d8a1729d656837cce71c"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.19-5b33ade",
+      "target": "prod",
+      "at": "2026-12-22T11:13:21.608Z",
+      "ticket": "Arcrun#716",
+      "previous": "2026.12.19-c31e140",
+      "floor_bundle_version": "1.4.477",
+      "ui_fingerprint": "5b33adee26e520131aea4c8b96cc1f42062cfb9fdc314d1f2baa8f3958089aba",
+      "source_commit": "5fb6461829e8159e7ade64ffbfc9d037eb34a816"
+    },
+    {
+      "version": "2026.12.22-620f774",
+      "target": "prod",
+      "at": "2026-12-22T11:26:43.333Z",
+      "ticket": "Arcrun#716",
+      "previous": "2026.12.19-ed9e94b",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.114.4",
+          "to": "0.115.2",
+          "kind": "updated"
+        },
+        {
+          "id": "ai_team",
+          "from": null,
+          "to": "0.1.2",
+          "kind": "added"
+        }
+      ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.22-229d104",
+      "target": "prod",
+      "at": "2026-12-22T14:02:42.314Z",
+      "ticket": "Arcrun#758",
+      "previous": "2026.12.19-5b33ade",
+      "floor_bundle_version": "1.4.477",
+      "ui_fingerprint": "229d104ae44aa70f05553d56fc946488b73b8376fbd24f3fc83d3b789a90f05d",
+      "source_commit": "6dd3b60c9d02e952ede89acf57bf628fece9e658"
+    },
+    {
+      "version": "2026.12.23-28ef5d9",
+      "target": "stage",
+      "at": "2026-12-23T04:02:37.767Z",
+      "ticket": null,
+      "previous": "2026.12.22-baa2da9",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.115.2",
+          "to": "0.118.0",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.23-bc0dd89",
+      "target": "stage",
+      "at": "2026-12-23T04:25:31.094Z",
+      "ticket": null,
+      "previous": "2026.12.22-229d104",
+      "floor_bundle_version": "1.4.477",
+      "ui_fingerprint": "bc0dd892f51cfdeb81d66e402949e171947cf6d748b7bba834f14ebe177ec7e7",
+      "source_commit": "7d597292c39909d674b9211acd643edc22423e44"
+    },
+    {
+      "version": "2026.12.23-70b8d19",
+      "target": "stage",
+      "at": "2026-12-23T04:35:22.023Z",
+      "ticket": null,
+      "previous": "2026.12.23-28ef5d9",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.118.0",
+          "to": "0.119.0",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.23-bc0dd89",
+      "target": "prod",
+      "at": "2026-12-23T04:48:51.721Z",
+      "ticket": "Arcrun#768",
+      "previous": "2026.12.22-229d104",
+      "floor_bundle_version": "1.4.477",
+      "ui_fingerprint": "bc0dd892f51cfdeb81d66e402949e171947cf6d748b7bba834f14ebe177ec7e7",
+      "source_commit": "7d597292c39909d674b9211acd643edc22423e44"
+    },
+    {
+      "version": "2026.12.23-6173eb3",
+      "target": "stage",
+      "at": "2026-12-23T05:31:12.960Z",
+      "ticket": null,
+      "previous": "2026.12.23-70b8d19",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.119.0",
+          "to": "0.120.0",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.23-a8959c2",
+      "target": "stage",
+      "at": "2026-12-23T05:49:34.556Z",
+      "ticket": null,
+      "previous": "2026.12.23-bc0dd89",
+      "floor_bundle_version": "1.4.477",
+      "ui_fingerprint": "a8959c22ec3455f7532902640011a46f94fa15284503079daa25bcfaaa3f346b",
+      "source_commit": "6dc266ce2bfd44e6b876d2e16c1bc389c5a05ed4"
+    },
+    {
+      "version": "2026.12.23-656b170",
+      "target": "stage",
+      "at": "2026-12-23T06:55:08.585Z",
+      "ticket": null,
+      "previous": "2026.12.23-6173eb3",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.120.0",
+          "to": "0.121.0",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "version": "2026.12.23-0afccd1",
+      "target": "stage",
+      "at": "2026-12-23T10:16:33.712Z",
+      "ticket": null,
+      "previous": "2026.12.23-656b170",
+      "changes": [
+        {
+          "id": "kb",
+          "from": "1.11.2",
+          "to": "1.11.3",
+          "kind": "updated"
+        }
+      ]
     }
   ]
 }

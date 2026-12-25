@@ -1,0 +1,1527 @@
+diff --git a/collector/direct.go b/collector/direct.go
+index b76789e..2322edd 100644
+--- a/collector/direct.go
++++ b/collector/direct.go
+@@ -33,6 +33,7 @@ import (
+ 	"sort"
+ 	"strings"
+ 	"time"
++	"unicode/utf8"
+ )
+ 
+ // AccountConfig 單一帳號的連線設定（t104 多帳號同時看守）。
+@@ -92,6 +93,11 @@ type DirectConfig struct {
+ 	// 為真時忽略失敗退避與次數上限，一律重送——**人明確要求時不該被機器的退避擋住**。
+ 	// 不寫進 config.json（`json:"-"`）：它是單次執行旗標，不是使用者設定。
+ 	ForceSync bool `json:"-"`
++
++	// B2 萃取品質檢查（daemon 端 lint，草案 §3 第一層；分支 work/b2-quality-lint-0726 移入）：
++	// extractor 模式萃完、POST 前跑。LintStrict＝軟項也擋（測試/CI）；
++	// 預設 false＝硬缺拒收、軟項照送標 quality:low。CLI `--strict` 會覆蓋成 true。
++	LintStrict bool `json:"lint_strict,omitempty"`
+ }
+ 
+ // librarySlug 把資料夾名轉成合法庫名（A-Za-z0-9_-；中文等非 ASCII 轉為底線分段）。
+@@ -432,6 +438,43 @@ func pageNameOf(relPath string) string {
+ 	return strings.TrimSuffix(base, filepath.Ext(base))
+ }
+ 
++// looksLikeText 判斷位元組內容是否為「可直送 LLM 的文字」。
++//
++// 為什麼要擋：scan.go 的 allowedExt 收 .pdf/.docx/.pptx，但收集端目前沒有轉檔
++// adapter（daemon-beta t16 未做）——這些二進位檔會被 string(raw) 當文字塞進 gemma
++// prompt／直送 IngestWF：2 頁 PDF≈38.7 萬字亂碼，實測回 429 爆每分鐘 token 配額，
++// 而且一顆爆掉會**連累同一批其他檔**（status 2026-07-27 實測更正「靜默略過」舊記載）。
++// t16 轉檔 adapter 上線前，先在此把二進位檔跳過（不 POST、不擋整批），是與最終選型
++// 無關的止血——不論之後選本地轉檔或雲端 LLM，都不該把原始二進位當文字送。
++//
++// 判準（只嗅前 8KB，避免大檔全掃）：空檔非文字；含 NUL＝二進位；控制字元／非法
++// UTF-8 位元組佔比 > 10% ＝二進位。純 UTF-8 文字（含中日韓）ctrl≈0 直接放行。
++func looksLikeText(data []byte) bool {
++	if len(data) == 0 {
++		return false
++	}
++	sniff := data
++	if len(sniff) > 8192 {
++		sniff = sniff[:8192]
++	}
++	if bytes.IndexByte(sniff, 0) >= 0 {
++		return false // NUL 位元組幾乎必為二進位（pdf/docx zip/…）
++	}
++	var ctrl, total int
++	for i := 0; i < len(sniff); {
++		r, size := utf8.DecodeRune(sniff[i:])
++		switch {
++		case r == utf8.RuneError && size == 1:
++			ctrl++ // 非法 UTF-8 位元組
++		case r < 0x20 && r != '\n' && r != '\r' && r != '\t':
++			ctrl++ // 控制字元（保留常見換行/tab）
++		}
++		total++
++		i += size
++	}
++	return total > 0 && float64(ctrl)/float64(total) <= 0.10
++}
++
+ // DirectResult 是單一事件的直送結果（隨每輪 log 輸出）。
+ type DirectResult struct {
+ 	Account    string `json:"account,omitempty"` // t104: cypher_url host（多帳號標的）
+@@ -988,6 +1031,15 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
+ 				exit = 1
+ 				continue
+ 			}
++			if !looksLikeText(content) {
++				// t16 轉檔 adapter 未做前的止血：二進位檔（pdf/docx…）直送 LLM 會被當
++				// 亂碼爆 token 配額並拖累整批。跳過＝不 POST、不設 exit=1（非失敗、不擋整批）、
++				// 不 MarkIngested（adapter 上線後重掃即補萃，不會漏檔）。
++				res.Status = "skipped"
++				res.Error = "非文字格式（pdf/docx 等二進位）——待 t16 轉檔 adapter；直送 LLM 會被當亂碼爆 token 配額拖累整批"
++				results = append(results, res)
++				continue
++			}
+ 			if dryRun {
+ 				res.Status = "planned"
+ 				results = append(results, res)
+@@ -1044,15 +1096,30 @@ func runDirectOnceRoot(cfg *DirectConfig, root string, dryRun bool, qs *quotaSta
+ 						ok = false
+ 						break
+ 					}
++					// B2 品質檢查（草案 §3 第一層）：萃完、POST 前跑。原稿在手＝H6 可做。
++					// 硬缺（H1/H2/H5）＝拒收、不 POST、標 failed（manifest 不回寫＝下輪重萃自癒）；
++					// 軟項（H3/H4/H6）＝照送但帶 quality:low＋quality_warnings（裁決 T4-C）。
++					lr := LintCard(string(cardData), LintOptions{Source: string(content)})
++					if lr.Blocks(cfg.LintStrict) {
++						res.Status = "rejected"
++						res.Error = "品質未過（不送）：" + strings.Join(append(lr.HardMessages(), lr.SoftMessages()...), "；")
++						ok = false
++						break
++					}
+ 					// path 帶「原檔路徑」不是卡片路徑（07-24 真機第五枚坑）：
+ 					// source_uri=kb://<path> 是 takedown 的比對鍵，也是 B4 溯源該指的原文——
+ 					// 帶卡片路徑會讓「刪原檔→下架」永遠 0 命中。
+-					status, _, perr := cfg.postJSON(cfg.triggerURL(cfg.CardIngestWF), map[string]any{
++					cardBody := map[string]any{
+ 						"page_name":    pageNameOf(cardRel),
+ 						"path":         ev.Path,
+ 						"card_content": string(cardData),
+ 						"library":      cfg.libraryFor(absRoot),
+-					})
++					}
++					if warns := lr.SoftMessages(); len(warns) > 0 {
++						cardBody["quality"] = "low"
++						cardBody["quality_warnings"] = warns
++					}
++					status, _, perr := cfg.postJSON(cfg.triggerURL(cfg.CardIngestWF), cardBody)
+ 					res.HTTPStatus = status
+ 					if perr != nil {
+ 						res.Status, res.Error = "failed", perr.Error()
+@@ -1176,6 +1243,7 @@ func runDirect(args []string) int {
+ 	configPath := fs.String("config", "", "direct 模式設定檔（JSON）路徑（必填）")
+ 	once := fs.Bool("once", false, "掃一輪即退出（測試/cron；預設常駐輪詢）")
+ 	dryRun := fs.Bool("dry-run", false, "只列出會送出的動作，不 POST、不寫 manifest")
++	strict := fs.Bool("strict", false, "B2 品質檢查嚴格模式：軟項（H3/H4/H6）也擋，不只硬缺")
+ 	if err := fs.Parse(args); err != nil {
+ 		return 2
+ 	}
+@@ -1188,6 +1256,9 @@ func runDirect(args []string) int {
+ 		fmt.Fprintln(os.Stderr, "collector direct:", err)
+ 		return 2
+ 	}
++	if *strict {
++		cfg.LintStrict = true // CLI 旗標覆蓋 config
++	}
+ 
+ 	// t176：t92 的 claude_bin 回寫已隨 claude 萃取路一併退役——RunDirectOnce 不再解析
+ 	// claude 執行檔，cfg.ClaudeBin 不會被改寫，故沒有東西需要回寫。
+diff --git a/collector/direct_extract_test.go b/collector/direct_extract_test.go
+index 37fb0d4..85c4db3 100644
+--- a/collector/direct_extract_test.go
++++ b/collector/direct_extract_test.go
+@@ -12,12 +12,27 @@ import (
+ 	"testing"
+ )
+ 
+-// cardFixture 組出一張最簡知識卡（含一條三元組關聯）。
+-// 三元組的分隔符在原始碼裡用組字串的方式產生，避免被 arcrun 意圖 guard 誤判成工作流的邊。
+-func cardFixture(subject, object string) string {
++// tripleLine 組一行「- 主詞 >> 謂詞 >> 受詞」三元組。分隔符在原始碼裡用組字串的方式
++// 產生，避免被 arcrun 意圖 guard 誤判成工作流的邊（guard 認的是原始碼字面 ">>"）。
++func tripleLine(subj, pred, obj string) string {
+ 	sep := strings.Repeat(">", 2)
+-	return "# " + subject + "\n## 一句話定義\n測試卡\n## 關聯\n- " +
+-		subject + " " + sep + " 屬於 " + sep + " " + object + "\n"
++	return "- " + subj + " " + sep + " " + pred + " " + sep + " " + obj
++}
++
++// cardFixture 組出一張 B2 合格四段卡（H1 段名齊＋H2 恰一行＋H3 3–12 條＋H4 3–8 條端點
++// 閉合三元組），讓 extractor E2E 聚焦 ingest 路、不被 B2 品質 lint（direct.go 新掛的閘，
++// 分支 work/b2-quality-lint-0726 移入）擋下（lint 自身測試見 lint_test.go）。
++// 🔴 合併修正：main 原版只有「一句話定義」＋「關聯」兩段，缺「要點」「關鍵實體」——
++// lint 的 H1（四段齊全）是硬標準，缺段會被直接 rejected，E2E 測的就不是 ingest 路了。
++func cardFixture(subject, object string) string {
++	return "# " + subject + "\n" +
++		"## 一句話定義\n測試卡\n" +
++		"## 要點\n- 第一個要點含具體條件\n- 第二個要點含具體條件\n- 第三個要點含具體條件\n" +
++		"## 關鍵實體\n- **" + subject + "** — 測試主體\n- **" + object + "** — 測試客體\n" +
++		"## 關聯\n" +
++		tripleLine(subject, "屬於", object) + "\n" +
++		tripleLine(subject, "關聯到", object) + "\n" +
++		tripleLine(object, "對應", subject) + "\n"
+ }
+ 
+ // gemmaCardStub 讓 Gemini 替身回傳一張以 pageName 命名的卡片（t176 起產品只走 gemma 路，
+@@ -34,6 +49,28 @@ func gemmaCardStub(t *testing.T, cardBody string) func() {
+ 	})
+ }
+ 
++// validReimburseCard / validGenericCard 是 B2 合格四段卡（H1 段名齊＋H2 恰一行＋H3 3–12 條＋
++// H4 3–8 條端點閉合三元組），讓 extractor E2E 聚焦 ingest 路，不被新增的品質 lint 擋
++// （lint 自身測試見 lint_test.go）。分支 work/win-daemon-0727 原版邏輯，改用 tripleLine
++// 組字串避免字面 ">>" 觸發 arcrun 意圖 guard。
++var validReimburseCard = "# 報銷規則\n" +
++	"## 一句話定義\n報銷規則規範員工費用申請與核銷的流程與額度。\n" +
++	"## 要點\n- 申請需附單據正本\n- 核銷期限為費用發生後 30 天內\n- 超過 5000 元須主管簽核\n" +
++	"## 關鍵實體\n- **報銷規則** — 費用申請與核銷的規範\n- **財務部** — 負責核銷的部門\n" +
++	"## 關聯\n" +
++	tripleLine("報銷規則", "屬於", "財務部") + "\n" +
++	tripleLine("報銷規則", "規範", "財務部") + "\n" +
++	tripleLine("財務部", "核銷", "報銷規則") + "\n"
++
++var validGenericCard = "# a\n" +
++	"## 一句話定義\n這是一張測試用的自包含知識卡。\n" +
++	"## 要點\n- 第一個要點含具體條件\n- 第二個要點含具體條件\n- 第三個要點含具體條件\n" +
++	"## 關鍵實體\n- **甲概念** — 測試概念一\n- **乙概念** — 測試概念二\n" +
++	"## 關聯\n" +
++	tripleLine("甲概念", "關聯到", "乙概念") + "\n" +
++	tripleLine("乙概念", "對應", "甲概念") + "\n" +
++	tripleLine("甲概念", "涵蓋", "乙概念") + "\n"
++
+ // 完整鏈（gemma 替身版）：丟原稿 → 萃卡落地本地 → 只有「卡片」被 POST 到 rag_ingest_card
+ // → 原文從未離開本機 → manifest 標 ingested（下一輪不重送）。
+ func TestDirectExtractorModeE2E(t *testing.T) {
+@@ -56,8 +93,8 @@ func TestDirectExtractorModeE2E(t *testing.T) {
+ 	}))
+ 	defer srv.Close()
+ 
+-	// Gemini 替身：把原稿萃成卡
+-	defer gemmaCardStub(t, cardFixture("報銷規則", "財務"))()
++	// Gemini 替身：把原稿萃成卡（B2 合格四段卡，見 validReimburseCard 檔頭說明）
++	defer gemmaCardStub(t, validReimburseCard)()
+ 
+ 	cfg := &DirectConfig{
+ 		WatchFolders: []string{root},
+@@ -119,8 +156,8 @@ func TestDirectExtractorRemovedClearsLocalCard(t *testing.T) {
+ 	}))
+ 	defer srv.Close()
+ 
+-	// Gemini 替身：萃卡落地
+-	defer gemmaCardStub(t, "# 報銷規則\n## 一句話定義\n測試卡\n")()
++	// Gemini 替身：萃卡落地（B2 合格四段卡，否則新增的品質 lint 會擋下＝本測試聚焦下架路，非 lint）
++	defer gemmaCardStub(t, validReimburseCard)()
+ 
+ 	cfg := &DirectConfig{
+ 		WatchFolders: []string{root},
+@@ -174,14 +211,14 @@ func TestDirectExtractorRemovedNoLocalCardOK(t *testing.T) {
+ 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+ 	}))
+ 	defer srv.Close()
+-	defer gemmaCardStub(t, "# a\n## 一句話定義\n卡\n")()
++	defer gemmaCardStub(t, validGenericCard)()
+ 	cfg := &DirectConfig{
+ 		WatchFolders: []string{root},
+ 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
+ 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
+ 		Extractor: "gemma", ExtractorExplicit: true, GeminiAPIKey: "k-test",
+ 		CardIngestWF: "rag_ingest_card", RemovedWF: "rag_takedown_direct",
+-		MaxRemoved:   1.0,
++		MaxRemoved: 1.0,
+ 	}
+ 	if _, exit, _ := RunDirectOnce(cfg, false); exit != 0 {
+ 		t.Fatal("第一輪失敗")
+diff --git a/collector/direct_pacing_test.go b/collector/direct_pacing_test.go
+index 94b90a3..97759c5 100644
+--- a/collector/direct_pacing_test.go
++++ b/collector/direct_pacing_test.go
+@@ -119,7 +119,10 @@ func TestDirect_LargeBacklog_ProcessedInNewestFirstBatches(t *testing.T) {
+ 		// 這條測試只在意「觸發了幾次、依什麼順序送到假 cypher」，卡片內容固定即可。
+ 		_ = json.NewEncoder(w).Encode(map[string]any{
+ 			"candidates": []map[string]any{{
+-				"content": map[string]any{"parts": []map[string]any{{"text": "# 卡\n## 一句話定義\n測試\n"}}},
++				// B2 lint（分支 work/b2-quality-lint-0726 移入）掛進 direct.go 後，
++				// 卡片須是合格四段卡才不會被 rejected——這裡改用 cardFixture（見
++				// direct_extract_test.go），內容仍是「固定即可」，只是段名要齊。
++				"content": map[string]any{"parts": []map[string]any{{"text": cardFixture("卡", "主題")}}},
+ 			}},
+ 		})
+ 	})()
+@@ -236,7 +239,10 @@ func TestDirect_ResumeAfterInterruption(t *testing.T) {
+ 	defer gemmaStub(t, func(w http.ResponseWriter, r *http.Request) {
+ 		_ = json.NewEncoder(w).Encode(map[string]any{
+ 			"candidates": []map[string]any{{
+-				"content": map[string]any{"parts": []map[string]any{{"text": "# 卡\n## 一句話定義\n測試\n"}}},
++				// B2 lint（分支 work/b2-quality-lint-0726 移入）掛進 direct.go 後，
++				// 卡片須是合格四段卡才不會被 rejected——這裡改用 cardFixture（見
++				// direct_extract_test.go），內容仍是「固定即可」，只是段名要齊。
++				"content": map[string]any{"parts": []map[string]any{{"text": cardFixture("卡", "主題")}}},
+ 			}},
+ 		})
+ 	})()
+@@ -322,7 +328,10 @@ func TestDirect_RemovedRetriesOnFailureEvenWithIncrementalSave(t *testing.T) {
+ 	defer gemmaStub(t, func(w http.ResponseWriter, r *http.Request) {
+ 		_ = json.NewEncoder(w).Encode(map[string]any{
+ 			"candidates": []map[string]any{{
+-				"content": map[string]any{"parts": []map[string]any{{"text": "# 卡\n## 一句話定義\n測試\n"}}},
++				// B2 lint（分支 work/b2-quality-lint-0726 移入）掛進 direct.go 後，
++				// 卡片須是合格四段卡才不會被 rejected——這裡改用 cardFixture（見
++				// direct_extract_test.go），內容仍是「固定即可」，只是段名要齊。
++				"content": map[string]any{"parts": []map[string]any{{"text": cardFixture("卡", "主題")}}},
+ 			}},
+ 		})
+ 	})()
+diff --git a/collector/extract_gemma.go b/collector/extract_gemma.go
+index c07202d..efb1b33 100644
+--- a/collector/extract_gemma.go
++++ b/collector/extract_gemma.go
+@@ -25,15 +25,37 @@ var gemmaBaseURL = "https://generativelanguage.googleapis.com"
+ 
+ const defaultLLMModel = "gemma-4-31b-it"
+ 
++// —— T1-C 長檔拆卡（daemon-beta B2 步驟 3；頂層卷 b2-quality-standard-draft.md §T1-C）——
++// 短檔一檔一卡（現行規約，行為不變）；長檔按概念拆、上限 5 卡/檔。只在 daemon 端做（不動雲端）。
++const (
++	// maxCardsPerFile：長檔拆卡上限（草案 T1「N 建議 5」）。
++	maxCardsPerFile = 5
++	// longFileThresholdRunes：原稿超過此全形字數才視為「長檔」、才邀請模型按概念拆。
++	// 門檻是啟發式（草案只定 N=5 未定長度線），取保守值＝多頁文件級；可調。
++	longFileThresholdRunes = 2000
++)
++
+ var gemmaHTTP = &http.Client{Timeout: 120 * time.Second}
+ 
+-// gemmaPrompt 組出與 rag_extract_one 同款的萃卡指令。
++// gemmaPrompt 組出與 rag_extract_one 同款的萃卡指令（單卡：短檔／單一概念）。
+ func gemmaPrompt(pageName, content string) string {
+ 	return "把以下原稿重寫成定稿知識卡（正體中文）。直接輸出卡片本身：第一行必須是「# " + pageName +
+ 		"」，不要任何前言、思考過程、英文草稿或說明。格式：\n# " + pageName +
+ 		"\n## 一句話定義\n（一行）\n## 要點\n- （3-12 條，具體、含數字條件）\n## 關鍵實體\n- **實體名** — 一句說明\n## 關聯\n- 實體A >> 謂詞 >> 實體B（3-8 行，用上面實體名）\n\n原稿：\n" + content
+ }
+ 
++// gemmaPromptMulti 組出「長檔按概念拆卡」指令（T1-C）：單一概念仍出一張，多概念最多拆
++// maxCardsPerFile 張，每張各自是一張完整卡、標題含概念以利區分與檢索。
++func gemmaPromptMulti(pageName, content string) string {
++	return fmt.Sprintf("把以下較長原稿萃成定稿知識卡（正體中文）。若原稿只講一個概念就出一張卡；"+
++		"若涵蓋多個獨立概念，按概念拆成最多 %d 張卡（寧缺勿濫、勿硬湊）。"+
++		"每張卡都是一段完整卡片，第一行為「# %s／<該概念短語>」（單一概念時就用「# %s」）；"+
++		"卡與卡之間空一行，不要任何前言、思考過程、英文草稿或編號說明。每張卡格式：\n"+
++		"# %s／<概念>\n## 一句話定義\n（一行）\n## 要點\n- （3-12 條，具體、含數字條件）\n"+
++		"## 關鍵實體\n- **實體名** — 一句說明\n## 關聯\n- 實體A >> 謂詞 >> 實體B（3-8 行，用上面實體名）\n\n"+
++		"原稿：\n%s", maxCardsPerFile, pageName, pageName, pageName, content)
++}
++
+ // cleanGemmaCard 淨化思考型模型輸出：取最後一個「# <pageName>」起的內容（前面全是草稿）。
+ func cleanGemmaCard(text, pageName string) string {
+ 	marker := "# " + pageName
+@@ -43,56 +65,102 @@ func cleanGemmaCard(text, pageName string) string {
+ 	return strings.TrimSpace(text) + "\n"
+ }
+ 
+-// ExtractWithGemma 讀原稿 → 呼 Gemini 萃卡 → 卡片落地 system-dev/wiki/cards/。
+-// 回傳產出的卡片相對路徑（單檔一卡）。
+-func ExtractWithGemma(apiKey, model, absRoot, relPath string) ([]string, error) {
+-	if apiKey == "" {
+-		return nil, fmt.Errorf("gemma 萃取路需要 gemini_api_key（config）")
++// splitGemmaCards 把模型輸出切成多張卡：以 H1 行（「# 」開頭、非「## 」）為卡界，
++// 丟棄第一張 H1 前的思考草稿，上限 maxCardsPerFile（超出截斷並回報截斷數），
++// 濾掉沒有實體內容的空卡。回傳每張卡的完整文字（含結尾換行）。
++func splitGemmaCards(text string) (cards []string, truncated int) {
++	lines := strings.Split(text, "\n")
++	var cur []string
++	flush := func() {
++		if len(cur) == 0 {
++			return
++		}
++		card := strings.TrimSpace(strings.Join(cur, "\n"))
++		cur = nil
++		// 需至少含一個 ## 段（否則是孤裸標題／雜訊，不算一張卡）。
++		if card != "" && strings.Contains(card, "\n## ") {
++			cards = append(cards, card+"\n")
++		}
+ 	}
+-	if model == "" {
+-		model = defaultLLMModel
++	started := false
++	for _, l := range lines {
++		if strings.HasPrefix(l, "# ") && !strings.HasPrefix(l, "## ") {
++			flush()
++			started = true
++			cur = []string{l}
++			continue
++		}
++		if started {
++			cur = append(cur, l)
++		}
+ 	}
+-	raw, err := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(relPath)))
+-	if err != nil {
+-		return nil, fmt.Errorf("讀原稿失敗：%w", err)
++	flush()
++	if len(cards) > maxCardsPerFile {
++		truncated = len(cards) - maxCardsPerFile
++		cards = cards[:maxCardsPerFile]
+ 	}
++	return cards, truncated
++}
+ 
+-	// 本地轉檔層（t73/t16，2026-07-27）：任何格式在這裡變成「模型可讀的純文字」。
+-	// 純文字檔原樣通過；.docx 等走對應抽取器。**LLM 只會收到文字，永遠不會收到二進位**
+-	//（那正是這一層存在的理由——見 convert.go 檔頭與 pdf-extraction-options.md 洞 B）。
+-	srcText, err := ConvertToText(relPath, raw)
+-	if err != nil {
+-		// 這裡刻意**不吞錯**：靜默略過正是 leo 撞到的病（丟檔進去沒反應）。
+-		// ErrNoText＝掃描件/空檔，ErrUnsupported＝還沒支援的格式，兩者訊息不同但都要說出來。
+-		return nil, fmt.Errorf("轉檔失敗（%s）：%w", relPath, err)
++// cardTitleOf 取卡片 H1 標題文字（去掉開頭「# 」）。
++func cardTitleOf(card string) string {
++	line := card
++	if i := strings.IndexByte(line, '\n'); i >= 0 {
++		line = line[:i]
+ 	}
++	return strings.TrimSpace(strings.TrimPrefix(line, "# "))
++}
+ 
+-	pageName := pageNameOf(relPath)
++// sanitizeCardFileName 把卡片標題轉成安全的檔名主體（不含 .md）：
++// 路徑分隔與檔案系統保留字元→「-」，收斂連續分隔，長度上限，空則回退。
++func sanitizeCardFileName(title, fallback string) string {
++	repl := func(r rune) rune {
++		switch r {
++		// ASCII 檔案系統保留字元 ＋ 全形斜線「／」（模型愛用作概念分隔，讀起來像路徑）。
++		case '/', '\\', ':', '*', '?', '"', '<', '>', '|', '\n', '\t', '\r', '／':
++			return '-'
++		}
++		return r
++	}
++	s := strings.Map(repl, title)
++	for strings.Contains(s, "--") {
++		s = strings.ReplaceAll(s, "--", "-")
++	}
++	s = strings.Trim(strings.TrimSpace(s), "-. ")
++	if r := []rune(s); len(r) > 80 {
++		s = strings.TrimRight(string(r[:80]), "-. ")
++	}
++	if s == "" {
++		return fallback
++	}
++	return s
++}
+ 
++// callGemma 打一次 Gemini generateContent，回傳最後一個非 thought 的 text part
++// （gemma 思考型模型讀法，見檔頭）。
++func callGemma(apiKey, model, prompt string) (string, error) {
+ 	reqBody, _ := json.Marshal(map[string]any{
+ 		"contents": []map[string]any{
+-			{"parts": []map[string]any{{"text": gemmaPrompt(pageName, srcText)}}},
++			{"parts": []map[string]any{{"text": prompt}}},
+ 		},
+ 		"generationConfig": map[string]any{"temperature": 0.2, "maxOutputTokens": 8192},
+ 	})
+ 	url := fmt.Sprintf("%s/v1beta/models/%s:generateContent", gemmaBaseURL, model)
+ 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(reqBody))
+ 	if err != nil {
+-		return nil, err
++		return "", err
+ 	}
+ 	req.Header.Set("Content-Type", "application/json")
+ 	req.Header.Set("x-goog-api-key", apiKey)
+ 	resp, err := gemmaHTTP.Do(req)
+ 	if err != nil {
+-		return nil, fmt.Errorf("Gemini API 連線失敗：%w", err)
++		return "", fmt.Errorf("Gemini API 連線失敗：%w", err)
+ 	}
+ 	defer resp.Body.Close()
+ 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+ 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+-		return nil, fmt.Errorf("Gemini API HTTP %d：%.300s", resp.StatusCode, string(body))
++		return "", fmt.Errorf("Gemini API HTTP %d：%.300s", resp.StatusCode, string(body))
+ 	}
+-
+-	// 解析：candidates[0].content.parts → 最後一個非 thought 的 text part
+ 	var parsed struct {
+ 		Candidates []struct {
+ 			Content struct {
+@@ -104,33 +172,108 @@ func ExtractWithGemma(apiKey, model, absRoot, relPath string) ([]string, error)
+ 		} `json:"candidates"`
+ 	}
+ 	if err := json.Unmarshal(body, &parsed); err != nil {
+-		return nil, fmt.Errorf("Gemini 回應解析失敗：%w", err)
++		return "", fmt.Errorf("Gemini 回應解析失敗：%w", err)
+ 	}
+-	var text string
+ 	if len(parsed.Candidates) > 0 {
+ 		parts := parsed.Candidates[0].Content.Parts
+ 		for i := len(parts) - 1; i >= 0; i-- {
+ 			if !parts[i].Thought && parts[i].Text != "" {
+-				text = parts[i].Text
+-				break
++				return parts[i].Text, nil
+ 			}
+ 		}
+ 	}
+-	if text == "" {
+-		return nil, fmt.Errorf("Gemini 回應沒有可用文字（thought-only 或空回應）")
+-	}
++	return "", fmt.Errorf("Gemini 回應沒有可用文字（thought-only 或空回應）")
++}
+ 
+-	card := cleanGemmaCard(text, pageName)
+-	if !strings.HasPrefix(card, "# ") {
+-		return nil, fmt.Errorf("萃出內容不像卡片（未以 # 開頭）：%.120s", card)
++// writeCard 把單張卡寫進 cards/，回傳相對路徑；used 記已用檔名以避免同檔多卡撞名。
++func writeCard(absRoot, fileBase, card string, used map[string]bool) (string, error) {
++	name := fileBase
++	for i := 2; used[name]; i++ {
++		name = fmt.Sprintf("%s-%d", fileBase, i)
+ 	}
+-	cardRel := filepath.ToSlash(filepath.Join(cardsRelDir, pageName+".md"))
++	used[name] = true
++	cardRel := filepath.ToSlash(filepath.Join(cardsRelDir, name+".md"))
+ 	dest := filepath.Join(absRoot, filepath.FromSlash(cardRel))
+ 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+-		return nil, err
++		return "", err
+ 	}
+ 	if err := os.WriteFile(dest, []byte(card), 0o644); err != nil {
++		return "", err
++	}
++	return cardRel, nil
++}
++
++// ExtractWithGemma 讀原稿 → 呼 Gemini 萃卡 → 卡片落地 system-dev/wiki/cards/。
++// 短檔一檔一卡（行為不變）；長檔（> longFileThresholdRunes 全形字）按概念拆最多
++// maxCardsPerFile 張（T1-C）。回傳產出的卡片相對路徑清單。
++func ExtractWithGemma(apiKey, model, absRoot, relPath string) ([]string, error) {
++	if apiKey == "" {
++		return nil, fmt.Errorf("gemma 萃取路需要 gemini_api_key（config）")
++	}
++	if model == "" {
++		model = defaultLLMModel
++	}
++	raw, err := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(relPath)))
++	if err != nil {
++		return nil, fmt.Errorf("讀原稿失敗：%w", err)
++	}
++
++	// 本地轉檔層（t73/t16，2026-07-27）：任何格式在這裡變成「模型可讀的純文字」。
++	// 純文字檔原樣通過；.docx 等走對應抽取器。**LLM 只會收到文字，永遠不會收到二進位**
++	//（那正是這一層存在的理由——見 convert.go 檔頭與 pdf-extraction-options.md 洞 B）。
++	srcText, err := ConvertToText(relPath, raw)
++	if err != nil {
++		// 這裡刻意**不吞錯**：靜默略過正是 leo 撞到的病（丟檔進去沒反應）。
++		// ErrNoText＝掃描件/空檔，ErrUnsupported＝還沒支援的格式，兩者訊息不同但都要說出來。
++		return nil, fmt.Errorf("轉檔失敗（%s）：%w", relPath, err)
++	}
++
++	pageName := pageNameOf(relPath)
++	used := map[string]bool{}
++
++	// T1-C 長檔拆卡：門檻判定與送進 prompt 的內容都吃**轉檔後的純文字**（srcText），
++	// 不是原始 bytes（raw）。🔴 合併修正：分支原版直接對 raw 判長度／組 prompt，
++	// 等於繞過上面的 ConvertToText 二進位止血（main 已有，d0b50c1）——若原檔是
++	// pdf/docx，raw 是尚未轉換的位元組，長度計算和送進 LLM 的內容都會是垃圾／二進位。
++	// 兩條路徑（短檔／長檔）一律改用 srcText。
++	//
++	// 短檔：走原路（單卡），行為與檔名（pageName.md）不變。
++	if len([]rune(srcText)) <= longFileThresholdRunes {
++		text, err := callGemma(apiKey, model, gemmaPrompt(pageName, srcText))
++		if err != nil {
++			return nil, err
++		}
++		card := cleanGemmaCard(text, pageName)
++		if !strings.HasPrefix(card, "# ") {
++			return nil, fmt.Errorf("萃出內容不像卡片（未以 # 開頭）：%.120s", card)
++		}
++		rel, err := writeCard(absRoot, pageName, card, used)
++		if err != nil {
++			return nil, err
++		}
++		return []string{rel}, nil
++	}
++
++	// 長檔：邀請模型按概念拆（T1-C），切成多張卡、上限 maxCardsPerFile。
++	text, err := callGemma(apiKey, model, gemmaPromptMulti(pageName, srcText))
++	if err != nil {
+ 		return nil, err
+ 	}
+-	return []string{cardRel}, nil
++	cards, truncated := splitGemmaCards(text)
++	if len(cards) == 0 {
++		return nil, fmt.Errorf("長檔拆卡萃出 0 張有效卡片（回應尾段：%.120s）", text)
++	}
++	if truncated > 0 {
++		fmt.Fprintf(os.Stderr, "T1-C：%s 拆出超過上限，截斷 %d 張（保留前 %d）\n", pageName, truncated, maxCardsPerFile)
++	}
++	rels := make([]string, 0, len(cards))
++	for _, card := range cards {
++		fileBase := sanitizeCardFileName(cardTitleOf(card), pageName)
++		rel, err := writeCard(absRoot, fileBase, card, used)
++		if err != nil {
++			return nil, err
++		}
++		rels = append(rels, rel)
++	}
++	return rels, nil
+ }
+diff --git a/collector/extract_gemma_test.go b/collector/extract_gemma_test.go
+index d0ddbfb..f98cff1 100644
+--- a/collector/extract_gemma_test.go
++++ b/collector/extract_gemma_test.go
+@@ -84,3 +84,103 @@ func TestExtractWithGemmaNoKey(t *testing.T) {
+ 		t.Fatal("缺 key 應報錯")
+ 	}
+ }
++
++// T1-C：長檔（> 門檻）→ 走多卡 prompt、按概念拆成多張卡、各自落成獨立檔。
++func TestExtractWithGemmaLongFileSplit(t *testing.T) {
++	root := t.TempDir()
++	long := "# 課綱\n" + strings.Repeat("這是一段夠長的課綱內容，涵蓋多個週次與多個概念，需要按概念拆卡。", 120)
++	if len([]rune(long)) <= longFileThresholdRunes {
++		t.Fatalf("測試前提錯：樣本應為長檔，實際 %d 全形字", len([]rune(long)))
++	}
++	if err := os.WriteFile(filepath.Join(root, "課綱.md"), []byte(long), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	defer gemmaStub(t, func(w http.ResponseWriter, r *http.Request) {
++		var req map[string]any
++		_ = json.NewDecoder(r.Body).Decode(&req)
++		b, _ := json.Marshal(req)
++		if !strings.Contains(string(b), "按概念拆") {
++			t.Errorf("長檔應使用多卡 prompt，實際：%.200s", string(b))
++		}
++		resp := "先想一下…（草稿）\n" +
++			"# 課綱／第一週\n## 一句話定義\n介紹。\n## 要點\n- a\n- b\n- c\n\n" +
++			"# 課綱／第二週\n## 一句話定義\n進階。\n## 要點\n- d\n- e\n- f\n\n" +
++			"# 課綱／第三週\n## 一句話定義\n實作。\n## 要點\n- g\n- h\n- i\n"
++		_ = json.NewEncoder(w).Encode(map[string]any{
++			"candidates": []map[string]any{{
++				"content": map[string]any{"parts": []map[string]any{
++					{"thought": true, "text": "thinking"},
++					{"text": resp},
++				}},
++			}},
++		})
++	})()
++	cards, err := ExtractWithGemma("k", "m", root, "課綱.md")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(cards) != 3 {
++		t.Fatalf("應拆成 3 張卡，實際 %d：%v", len(cards), cards)
++	}
++	seen := map[string]bool{}
++	for _, c := range cards {
++		if seen[c] {
++			t.Fatalf("卡片檔名撞名：%s", c)
++		}
++		seen[c] = true
++		data, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(c)))
++		if !strings.HasPrefix(string(data), "# 課綱／") {
++			t.Fatalf("卡片內容未淨化草稿或標題錯：%.60s", string(data))
++		}
++		if strings.Contains(string(data), "草稿") {
++			t.Fatalf("思考草稿洩入卡片：%s", c)
++		}
++	}
++	// 檔名應反映概念（sanitize「／」→「-」），非全部同名。
++	if !strings.Contains(cards[0], "課綱-第一週") {
++		t.Fatalf("檔名未反映概念：%v", cards)
++	}
++}
++
++// T1-C：模型回超過上限的卡數 → 截斷到 maxCardsPerFile。
++func TestSplitGemmaCardsCap(t *testing.T) {
++	var sb strings.Builder
++	for i := 0; i < maxCardsPerFile+3; i++ {
++		sb.WriteString("# 卡")
++		sb.WriteByte(byte('A' + i))
++		sb.WriteString("\n## 一句話定義\n內容\n\n")
++	}
++	cards, truncated := splitGemmaCards(sb.String())
++	if len(cards) != maxCardsPerFile {
++		t.Fatalf("應截斷到 %d，實際 %d", maxCardsPerFile, len(cards))
++	}
++	if truncated != 3 {
++		t.Fatalf("截斷數應為 3，實際 %d", truncated)
++	}
++}
++
++// splitGemmaCards：丟棄第一張 H1 前草稿、濾掉沒有 ## 段的孤裸標題。
++func TestSplitGemmaCardsFiltersJunk(t *testing.T) {
++	in := "純草稿沒有標題\n# 只有標題沒段\n# 真卡\n## 一句話定義\nok\n"
++	cards, _ := splitGemmaCards(in)
++	if len(cards) != 1 {
++		t.Fatalf("應只剩 1 張真卡，實際 %d：%v", len(cards), cards)
++	}
++	if !strings.HasPrefix(cards[0], "# 真卡") {
++		t.Fatalf("保留錯卡：%.40s", cards[0])
++	}
++}
++
++func TestSanitizeCardFileName(t *testing.T) {
++	cases := map[string]string{
++		"課綱／第一週":    "課綱-第一週",
++		"a/b:c*d":   "a-b-c-d",
++		"  --x--  ": "x",
++		"":          "FB",
++	}
++	for in, want := range cases {
++		if got := sanitizeCardFileName(in, "FB"); got != want {
++			t.Errorf("sanitize(%q)=%q，期望 %q", in, got, want)
++		}
++	}
++}
+diff --git a/collector/lint.go b/collector/lint.go
+new file mode 100644
+index 0000000..7a4ba87
+--- /dev/null
++++ b/collector/lint.go
+@@ -0,0 +1,398 @@
++// lint.go — daemon 端知識卡品質檢查（B2 萃取品質驗收標準）。
++//
++// 真相源＝InkStoneCo 頂層卷 `system-dev/docs/3-specs/daemon-beta/b2-quality-standard-draft.md`
++// （§1 硬標準 H1–H6、§6 總管自裁 2026-07-26 commit 39bbdd2：T1-T5 定案＋施工順序）。
++//
++// 落點（草案 §3 第一層「品質迴路」）：插在 extract 之後、POST rag_ingest_card 之前。
++// 手上有原稿（H6 相似度只有這裡能做）；不過的分級依 §6 裁決 T4-C：
++//   - 硬缺（H1 段名／H2 一句話定義／H5 機敏值）＝結構壞或洩密 → 拒收（不 POST）。
++//   - 軟項（H3 要點條數／H4 關聯漂移／H6 相似度）＝現行管線會產生的正常瑕疵 → 照送、標 quality:low。
++//   - --strict：軟項也擋（測試／CI 用，讓「形檢天花板」外的問題全部現形）。
++//
++// 誠實限制（抄 wiki-secret-scan.sh 的自陳）：H5 regex 偵測有偽陰/偽陽，擋的是「明顯特徵的
++// 機敏字串被自動抄進卡」，擋不了刻意混淆；H3/H4/H6 是形檢，擋形不擋神（草案 §H3 ZZ-T7 天花板）。
++package collector
++
++import (
++	"regexp"
++	"strings"
++)
++
++// daemon 形卡片四段名（rag-extract-file.md 規約，一字不差）。
++const (
++	secDef = "一句話定義"
++	secPts = "要點"
++	secEnt = "關鍵實體"
++	secRel = "關聯"
++)
++
++// H2 一句話定義長度上限（全形字＝rune）；草案 §H2「建議加長度上限 ≤ 80」。
++const defMaxRunes = 80
++
++// H6 相似度門檻（草案 §H6）：8-gram 重疊率上限、卡片字數對原稿比例上限、絕對字數上限。
++const (
++	h6GramSize     = 8
++	h6OverlapRatio = 0.40
++	h6MaxCardRunes = 4000
++	h6SrcRatio     = 0.60
++)
++
++// LintFinding 一條檢查結果（附 H 代號，方便回報與分級）。
++type LintFinding struct {
++	Code    string `json:"code"`    // H1..H6
++	Message string `json:"message"` // 白話說明
++}
++
++// LintResult 一張卡的品質檢查結果。
++//   - Hard：硬缺（拒收）——H1/H2/H5。
++//   - Soft：軟項（收但標 quality:low）——H3/H4/H6。
++type LintResult struct {
++	Hard []LintFinding `json:"hard,omitempty"`
++	Soft []LintFinding `json:"soft,omitempty"`
++}
++
++func (r LintResult) addHard(code, msg string) LintResult {
++	r.Hard = append(r.Hard, LintFinding{code, msg})
++	return r
++}
++
++func (r LintResult) addSoft(code, msg string) LintResult {
++	r.Soft = append(r.Soft, LintFinding{code, msg})
++	return r
++}
++
++// Blocks 回傳這張卡是否該被擋下不 POST。
++// 非 strict：只有硬缺擋。strict：硬缺或軟項任一即擋。
++func (r LintResult) Blocks(strict bool) bool {
++	if len(r.Hard) > 0 {
++		return true
++	}
++	return strict && len(r.Soft) > 0
++}
++
++// Messages 把 findings 攤成訊息清單（回報用）。
++func messagesOf(fs []LintFinding) []string {
++	out := make([]string, 0, len(fs))
++	for _, f := range fs {
++		out = append(out, f.Code+": "+f.Message)
++	}
++	return out
++}
++
++// HardMessages / SoftMessages 供 direct.go 組回報訊息與 quality_warnings。
++func (r LintResult) HardMessages() []string { return messagesOf(r.Hard) }
++func (r LintResult) SoftMessages() []string { return messagesOf(r.Soft) }
++
++// LintOptions 檢查旁路資訊。
++type LintOptions struct {
++	Source string // 原稿內容；空＝跳過 H6（rag_ingest_card 側天生收不到原稿）
++}
++
++// cardSection 一個 `## 段名` 區塊：名稱、出現序、段內原始行（不含標題行本身）。
++type cardSection struct {
++	name  string
++	order int
++	lines []string
++}
++
++var (
++	h2HeadingRe  = regexp.MustCompile(`^##\s+(.+?)\s*$`)
++	anyHeadingRe = regexp.MustCompile(`^#{1,6}\s`)
++	bulletRe     = regexp.MustCompile(`^-\s+(.+?)\s*$`)
++	boldNameRe   = regexp.MustCompile(`\*\*(.+?)\*\*`)
++	// 關聯三元組：`- 主詞 >> 謂詞 >> 受詞`（>> 前後空白寬鬆）。
++	relTripleRe = regexp.MustCompile(`^-\s+(.+?)\s*>>\s*(.+?)\s*>>\s*(.+?)\s*$`)
++)
++
++// parseSections 抽出所有 `## ` 段落（保序），供 H1/H2/H3/H4 用。
++func parseSections(card string) []cardSection {
++	var secs []cardSection
++	var cur *cardSection
++	order := 0
++	for _, line := range strings.Split(card, "\n") {
++		if m := h2HeadingRe.FindStringSubmatch(line); m != nil {
++			secs = append(secs, cardSection{name: strings.TrimSpace(m[1]), order: order})
++			cur = &secs[len(secs)-1]
++			order++
++			continue
++		}
++		if cur != nil {
++			cur.lines = append(cur.lines, line)
++		}
++	}
++	return secs
++}
++
++// sectionByName 找指定段名（一字不差）；回傳指標與是否存在。
++func sectionByName(secs []cardSection, name string) (*cardSection, bool) {
++	for i := range secs {
++		if secs[i].name == name {
++			return &secs[i], true
++		}
++	}
++	return nil, false
++}
++
++// nonEmptyLines 過濾空白行（trim 後為空）。
++func nonEmptyLines(lines []string) []string {
++	var out []string
++	for _, l := range lines {
++		if strings.TrimSpace(l) != "" {
++			out = append(out, l)
++		}
++	}
++	return out
++}
++
++// runeLen 全形字數（rune 計數）。
++func runeLen(s string) int { return len([]rune(s)) }
++
++// LintCard 對一張 daemon 形知識卡跑 H1–H6，回傳分級結果（B2 §1＋§6 T4-C）。
++func LintCard(card string, opts LintOptions) LintResult {
++	var r LintResult
++	secs := parseSections(card)
++
++	// ── H1　段名齊全且順序正確（硬）──────────────────────────────
++	required := []string{secDef, secPts, secEnt, secRel}
++	idx := map[string]int{}
++	var missing []string
++	for _, name := range required {
++		if s, ok := sectionByName(secs, name); ok {
++			idx[name] = s.order
++		} else {
++			missing = append(missing, name)
++		}
++	}
++	if len(missing) > 0 {
++		r = r.addHard("H1", "缺段名："+strings.Join(missing, "、")+"（四段須齊：一句話定義→要點→關鍵實體→關聯）")
++	} else if !(idx[secDef] < idx[secPts] && idx[secPts] < idx[secEnt] && idx[secEnt] < idx[secRel]) {
++		r = r.addHard("H1", "段名順序錯（須依序：一句話定義→要點→關鍵實體→關聯）")
++	}
++
++	// ── H2　一句話定義恰一行；> 80 全形字＝軟提醒（硬/軟）─────────────
++	if def, ok := sectionByName(secs, secDef); ok {
++		body := nonEmptyLines(def.lines)
++		switch {
++		case len(body) == 0:
++			r = r.addHard("H2", "一句話定義段是空的")
++		case len(body) > 1:
++			r = r.addHard("H2", "一句話定義有 "+itoa(len(body))+" 行（須恰一行；多行＝那是摘要不是定義）")
++		default:
++			if n := runeLen(strings.TrimSpace(body[0])); n > defMaxRunes {
++				r = r.addSoft("H2", "一句話定義 "+itoa(n)+" 全形字（建議 ≤80，過長像小作文）")
++			}
++		}
++	}
++
++	// ── H3　要點 3–12 條、不夾散文（軟）───────────────────────────
++	if pts, ok := sectionByName(secs, secPts); ok {
++		body := nonEmptyLines(pts.lines)
++		bullets := 0
++		prose := false
++		for _, l := range body {
++			if bulletRe.MatchString(l) {
++				bullets++
++			} else {
++				prose = true
++			}
++		}
++		if prose {
++			r = r.addSoft("H3", "要點段夾了非列點的散文行（要點應為 - 開頭的 bullet）")
++		}
++		if bullets < 3 || bullets > 12 {
++			r = r.addSoft("H3", "要點 "+itoa(bullets)+" 條（應 3–12 條；太少該併回定義、太多是沒消化的地毯複製）")
++		}
++	}
++
++	// ── H4　關聯行形＋端點閉合（軟；草案裁決 T4-C 全歸軟）──────────
++	if rel, ok := sectionByName(secs, secRel); ok {
++		entities := entityNames(secs)
++		body := nonEmptyLines(rel.lines)
++		valid := 0
++		for _, l := range body {
++			m := relTripleRe.FindStringSubmatch(l)
++			if m == nil {
++				r = r.addSoft("H4", "關聯行不合三元組形（須「- 主詞 >> 謂詞 >> 受詞」）："+trimForMsg(l))
++				continue
++			}
++			valid++
++			subj, obj := strings.TrimSpace(m[1]), strings.TrimSpace(m[3])
++			for _, end := range []string{subj, obj} {
++				// H1 缺關鍵實體段時 entities 為空，端點檢查會全報漂移＝雜訊，故僅在有實體清單時查。
++				if len(entities) > 0 && !entities[end] {
++					r = r.addSoft("H4", "關聯端點「"+end+"」不在關鍵實體清單（會長出無 gloss 的孤兒節點）")
++				}
++			}
++		}
++		if valid < 3 || valid > 8 {
++			r = r.addSoft("H4", "關聯 "+itoa(valid)+" 條合法三元組（應 3–8 條）")
++		}
++	}
++
++	// ── H5　不含機敏值（硬）───────────────────────────────────────
++	if hits := scanSecrets(card); len(hits) > 0 {
++		r = r.addHard("H5", "疑似機敏值："+strings.Join(hits, "、")+"（依規約該段應改寫成描述，不得照抄）")
++	}
++
++	// ── H6　不整段複製原文（軟；只有拿得到原稿時做）──────────────
++	if opts.Source != "" {
++		if msg := checkSimilarity(card, opts.Source); msg != "" {
++			r = r.addSoft("H6", msg)
++		}
++	}
++
++	return r
++}
++
++// entityNames 從「關鍵實體」段抽出粗體正規名集合（H4 端點閉合用）。
++func entityNames(secs []cardSection) map[string]bool {
++	set := map[string]bool{}
++	ent, ok := sectionByName(secs, secEnt)
++	if !ok {
++		return set
++	}
++	for _, l := range ent.lines {
++		if m := boldNameRe.FindStringSubmatch(l); m != nil {
++			set[strings.TrimSpace(m[1])] = true
++		}
++	}
++	return set
++}
++
++// cardBody 取卡片非標題行（H6 比對用；標題行不算複製原文）。
++func cardBody(card string) string {
++	var b strings.Builder
++	for _, l := range strings.Split(card, "\n") {
++		if anyHeadingRe.MatchString(l) {
++			continue
++		}
++		b.WriteString(l)
++		b.WriteByte('\n')
++	}
++	return b.String()
++}
++
++// checkSimilarity 粗檢卡片是否整段複製原文（草案 §H6 (b) 8-gram 重疊＋絕對字數上限）。
++// 回傳非空＝命中（訊息）；空＝過。
++func checkSimilarity(card, source string) string {
++	body := cardBody(card)
++	cardRunes := runeLen(strings.TrimSpace(body))
++	srcRunes := runeLen(source)
++
++	// 絕對上限：卡片字數 ≤ min(4000, 原稿字數 × 60%)——防「萃取失敗就整檔照抄」。
++	limit := h6MaxCardRunes
++	if byRatio := int(float64(srcRunes) * h6SrcRatio); byRatio < limit {
++		limit = byRatio
++	}
++	if cardRunes > limit {
++		return "卡片 " + itoa(cardRunes) + " 全形字，超過上限 " + itoa(limit) + "（min(4000, 原稿×60%)）＝疑似整段照抄"
++	}
++
++	// 8-gram 重疊率。
++	cardGrams := runeGrams(body, h6GramSize)
++	if len(cardGrams) == 0 {
++		return ""
++	}
++	srcSet := gramSet(source, h6GramSize)
++	matched := 0
++	for g := range cardGrams {
++		if srcSet[g] {
++			matched++
++		}
++	}
++	ratio := float64(matched) / float64(len(cardGrams))
++	if ratio >= h6OverlapRatio {
++		return "卡片與原稿 8-gram 重疊率 " + pct(ratio) + "（上限 " + pct(h6OverlapRatio) + "）＝地毯複製，違 D16 精耕非 RAG"
++	}
++	return ""
++}
++
++// runeGrams 回傳去重後的 rune n-gram 集合（跳過純空白 gram）。
++func runeGrams(s string, n int) map[string]bool {
++	set := map[string]bool{}
++	rs := []rune(s)
++	for i := 0; i+n <= len(rs); i++ {
++		g := string(rs[i : i+n])
++		if strings.TrimSpace(g) == "" {
++			continue
++		}
++		set[g] = true
++	}
++	return set
++}
++
++// gramSet 同 runeGrams（別名，語意上是「原稿的 gram 索引」）。
++func gramSet(s string, n int) map[string]bool { return runeGrams(s, n) }
++
++// ── H5 機敏值 pattern（移植 .claude/hooks/wiki-secret-scan.sh，不重造輪子）──
++// 每條一個標籤＋regexp；行內含 wiki-secret-ok 標記者略過。RE2 無 backref，原 pattern 皆不需要。
++type secretPattern struct {
++	label string
++	re    *regexp.Regexp
++}
++
++var secretPatterns = []secretPattern{
++	{"密碼/密鑰賦值", regexp.MustCompile(`(?i)(pass(word)?|secret|api[_-]?key|access[_-]?key|auth[_-]?token|priv(ate)?[_-]?key)[[:space:]]*[:=][[:space:]]*[^[:space:]<>"']{6,}`)},
++	{"私鑰 PEM 區塊", regexp.MustCompile(`-----BEGIN[[:space:]].*PRIVATE KEY-----`)},
++	{"服務金鑰特徵", regexp.MustCompile(`(AKIA[0-9A-Z]{16}|gh[pousr]_[0-9A-Za-z]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{20,}|sk_(live|test)_[0-9A-Za-z]{16,})`)},
++	{"JWT token", regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)},
++	{"連線字串內嵌帳密", regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^[:space:]:/@]+:[^[:space:]:/@]+@`)},
++	{"台灣身分證字號", regexp.MustCompile(`(^|[^A-Za-z0-9])[A-Z][12][0-9]{8}([^0-9]|$)`)},
++	{"疑似信用卡號", regexp.MustCompile(`(^|[^0-9])[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{0,4}([^0-9]|$)`)},
++}
++
++// scanSecrets 逐行掃機敏特徵（與 shell hook 的 line-oriented grep 同語意），回傳命中標籤（去重保序）。
++func scanSecrets(card string) []string {
++	var hits []string
++	seen := map[string]bool{}
++	for _, line := range strings.Split(card, "\n") {
++		if strings.Contains(line, "wiki-secret-ok") {
++			continue // 行內豁免（示範格式）
++		}
++		for _, p := range secretPatterns {
++			if seen[p.label] {
++				continue
++			}
++			if p.re.MatchString(line) {
++				hits = append(hits, p.label)
++				seen[p.label] = true
++			}
++		}
++	}
++	return hits
++}
++
++// ── 小工具（避免拉進 strconv/fmt 只為兩個轉換）──
++func itoa(n int) string {
++	if n == 0 {
++		return "0"
++	}
++	neg := n < 0
++	if neg {
++		n = -n
++	}
++	var buf [20]byte
++	i := len(buf)
++	for n > 0 {
++		i--
++		buf[i] = byte('0' + n%10)
++		n /= 10
++	}
++	if neg {
++		i--
++		buf[i] = '-'
++	}
++	return string(buf[i:])
++}
++
++// pct 把 0–1 比例轉成百分比整數字串（如 0.4→"40%"）。
++func pct(f float64) string { return itoa(int(f*100+0.5)) + "%" }
++
++// trimForMsg 截斷過長的行文於訊息中（避免整段原文塞進回報）。
++func trimForMsg(s string) string {
++	s = strings.TrimSpace(s)
++	if runeLen(s) > 40 {
++		return string([]rune(s)[:40]) + "…"
++	}
++	return s
++}
+diff --git a/collector/lint_test.go b/collector/lint_test.go
+new file mode 100644
+index 0000000..63532fd
+--- /dev/null
++++ b/collector/lint_test.go
+@@ -0,0 +1,309 @@
++// lint_test.go — B2 品質檢查驗收（施工順序步驟 4：拿草案 §1 列的真樣本跑一遍，
++// 通過/不過與草案標註一致）。分級依 §6 裁決 T4-C：H1/H2/H5 硬、H3/H4/H6 軟。
++package collector
++
++import (
++	"strings"
++	"testing"
++)
++
++// 草案 §1 H1/H2/H3/H4 通過真例：琥珀計時沙漏卡（四段齊、定義一行、要點 4 條、關聯端點閉合）。
++const amberCard = `# 琥珀計時沙漏說明
++## 一句話定義
++琥珀計時沙漏是托盤真機驗收用的計時道具，翻轉一次計時 7 分 24 秒，內含蜂蜜結晶作沙粒。
++## 要點
++- 翻轉一次計時 7 分 24 秒
++- 內含蜂蜜結晶作為沙粒
++- 專用於托盤真機驗收流程
++- 外殼為琥珀色樹脂
++## 關鍵實體
++- **琥珀計時沙漏** — 驗收用計時道具
++- **托盤真機驗收** — 使用此道具的場景
++## 關聯
++- 琥珀計時沙漏 >> 用於 >> 托盤真機驗收
++- 托盤真機驗收 >> 使用 >> 琥珀計時沙漏
++- 琥珀計時沙漏 >> 屬於 >> 托盤真機驗收
++`
++
++func hasCode(fs []LintFinding, code string) bool {
++	for _, f := range fs {
++		if f.Code == code {
++			return true
++		}
++	}
++	return false
++}
++
++// H1/H2/H3/H4/H5 全過的好卡（無原稿＝跳過 H6）＝零 finding。
++func TestLintAmberCardClean(t *testing.T) {
++	r := LintCard(amberCard, LintOptions{})
++	if len(r.Hard) != 0 || len(r.Soft) != 0 {
++		t.Fatalf("琥珀卡應零 finding，得 hard=%v soft=%v", r.HardMessages(), r.SoftMessages())
++	}
++	if r.Blocks(false) || r.Blocks(true) {
++		t.Fatal("好卡不該被擋（strict 亦然）")
++	}
++}
++
++// 草案 §H3 機檢天花板（真）：ZZ-T7 結構全過但內容無意義——形檢應「放行」（擋形不擋神）。
++func TestLintMachineCeilingPassesShape(t *testing.T) {
++	card := `# ZZ-T7驗收請忽略
++## 一句話定義
++這是一張純為驗收而生的無意義測試卡。
++## 要點
++- 無意義要點甲
++- 無意義要點乙
++- 無意義要點丙
++## 關鍵實體
++- **甲** — 無意義實體一
++- **乙** — 無意義實體二
++## 關聯
++- 甲 >> 關聯 >> 乙
++- 乙 >> 對應 >> 甲
++- 甲 >> 涵蓋 >> 乙
++`
++	r := LintCard(card, LintOptions{})
++	if r.Blocks(false) {
++		t.Fatalf("結構完整的卡即使無意義，形檢也應放行；得 hard=%v", r.HardMessages())
++	}
++}
++
++// 草案 §H1 不過（構造）：缺後兩段 → 硬缺 H1。
++func TestLintH1MissingSectionsHard(t *testing.T) {
++	card := `# x
++## 一句話定義
++只有兩段。
++## 要點
++- 一
++- 二
++- 三
++`
++	r := LintCard(card, LintOptions{})
++	if !hasCode(r.Hard, "H1") {
++		t.Fatalf("缺段名應硬缺 H1，得 hard=%v", r.HardMessages())
++	}
++	if !r.Blocks(false) {
++		t.Fatal("H1 硬缺應擋（非 strict 亦擋）")
++	}
++}
++
++// H1 段名順序錯（關聯排到要點前）→ 硬缺 H1。
++func TestLintH1WrongOrderHard(t *testing.T) {
++	card := `# x
++## 一句話定義
++定義一行。
++## 關聯
++- 甲 >> 關聯 >> 乙
++- 乙 >> 對應 >> 甲
++- 甲 >> 涵蓋 >> 乙
++## 要點
++- 一
++- 二
++- 三
++## 關鍵實體
++- **甲** — 說明
++- **乙** — 說明
++`
++	r := LintCard(card, LintOptions{})
++	if !hasCode(r.Hard, "H1") {
++		t.Fatalf("段名順序錯應硬缺 H1，得 hard=%v", r.HardMessages())
++	}
++}
++
++// 草案 §H2 不過（構造）：定義三行含背景故事 → 硬缺 H2（那是摘要不是定義）。
++func TestLintH2MultiLineHard(t *testing.T) {
++	card := `# x
++## 一句話定義
++第一行背景故事。
++第二行還在鋪陳。
++第三行才講到重點。
++## 要點
++- 一
++- 二
++- 三
++## 關鍵實體
++- **甲** — 說明
++- **乙** — 說明
++## 關聯
++- 甲 >> 關聯 >> 乙
++- 乙 >> 對應 >> 甲
++- 甲 >> 涵蓋 >> 乙
++`
++	r := LintCard(card, LintOptions{})
++	if !hasCode(r.Hard, "H2") {
++		t.Fatalf("定義多行應硬缺 H2，得 hard=%v", r.HardMessages())
++	}
++}
++
++// 草案 §H3 不過（構造）：要點只有 2 條 → 軟項 H3（不擋、標 quality:low）。
++func TestLintH3TooFewSoft(t *testing.T) {
++	card := `# x
++## 一句話定義
++定義一行。
++## 要點
++- 只有兩條
++- 第二條
++## 關鍵實體
++- **甲** — 說明
++- **乙** — 說明
++## 關聯
++- 甲 >> 關聯 >> 乙
++- 乙 >> 對應 >> 甲
++- 甲 >> 涵蓋 >> 乙
++`
++	r := LintCard(card, LintOptions{})
++	if len(r.Hard) != 0 {
++		t.Fatalf("要點條數越界應為軟項不硬缺，得 hard=%v", r.HardMessages())
++	}
++	if !hasCode(r.Soft, "H3") {
++		t.Fatalf("要點 2 條應軟項 H3，得 soft=%v", r.SoftMessages())
++	}
++	if r.Blocks(false) {
++		t.Fatal("軟項非 strict 不該擋")
++	}
++	if !r.Blocks(true) {
++		t.Fatal("軟項在 strict 應擋")
++	}
++}
++
++// 草案 §H4 不過（真，同一張琥珀卡）：`琥珀計時沙漏 >> 每次計時 >> 7 分 24 秒`——
++// 受詞不在關鍵實體 → 端點漂移＝軟項 H4（會長孤兒節點）。
++func TestLintH4EndpointDriftSoft(t *testing.T) {
++	card := `# 琥珀計時沙漏說明
++## 一句話定義
++琥珀計時沙漏是托盤真機驗收用的計時道具。
++## 要點
++- 翻轉一次計時 7 分 24 秒
++- 內含蜂蜜結晶作為沙粒
++- 專用於托盤真機驗收流程
++## 關鍵實體
++- **琥珀計時沙漏** — 驗收用計時道具
++- **托盤真機驗收** — 使用此道具的場景
++## 關聯
++- 琥珀計時沙漏 >> 用於 >> 托盤真機驗收
++- 琥珀計時沙漏 >> 每次計時 >> 7 分 24 秒
++- 托盤真機驗收 >> 使用 >> 琥珀計時沙漏
++`
++	r := LintCard(card, LintOptions{})
++	if len(r.Hard) != 0 {
++		t.Fatalf("端點漂移應軟項不硬缺，得 hard=%v", r.HardMessages())
++	}
++	if !hasCode(r.Soft, "H4") {
++		t.Fatalf("端點漂移應軟項 H4，得 soft=%v", r.SoftMessages())
++	}
++	// 訊息須指出漂移的字面值
++	if !strings.Contains(strings.Join(r.SoftMessages(), " "), "7 分 24 秒") {
++		t.Fatalf("H4 訊息應點名漂移端點，得 %v", r.SoftMessages())
++	}
++}
++
++// 草案 §H5 不過（構造）：要點含 api_key 賦值 → 硬缺 H5（不得照抄機敏值）。
++func TestLintH5SecretHard(t *testing.T) {
++	card := `# x
++## 一句話定義
++定義一行。
++## 要點
++- 設定範例 api_key: sk-ant-api03-abcdef1234567890
++- 第二條要點
++- 第三條要點
++## 關鍵實體
++- **甲** — 說明
++- **乙** — 說明
++## 關聯
++- 甲 >> 關聯 >> 乙
++- 乙 >> 對應 >> 甲
++- 甲 >> 涵蓋 >> 乙
++`
++	r := LintCard(card, LintOptions{})
++	if !hasCode(r.Hard, "H5") {
++		t.Fatalf("含機敏賦值應硬缺 H5，得 hard=%v", r.HardMessages())
++	}
++	if !r.Blocks(false) {
++		t.Fatal("H5 硬缺應擋")
++	}
++}
++
++// H5 行內豁免：wiki-secret-ok 標記行不觸發（示範格式）。
++func TestLintH5ExemptionSkipped(t *testing.T) {
++	card := `# x
++## 一句話定義
++定義一行。
++## 要點
++- 密碼欄位示範 password: hunter2000000  # wiki-secret-ok
++- 第二條要點
++- 第三條要點
++## 關鍵實體
++- **甲** — 說明
++- **乙** — 說明
++## 關聯
++- 甲 >> 關聯 >> 乙
++- 乙 >> 對應 >> 甲
++- 甲 >> 涵蓋 >> 乙
++`
++	r := LintCard(card, LintOptions{})
++	if hasCode(r.Hard, "H5") {
++		t.Fatalf("標記 wiki-secret-ok 的行應豁免，得 hard=%v", r.HardMessages())
++	}
++}
++
++// 草案 §H6 不過：卡片字數超過 min(4000, 原稿×60%) → 軟項 H6（整段照抄退化路）。
++func TestLintH6LengthCapSoft(t *testing.T) {
++	src := "很短的原稿"
++	r := LintCard(amberCard, LintOptions{Source: src})
++	if len(r.Hard) != 0 {
++		t.Fatalf("H6 相似度應軟項不硬缺，得 hard=%v", r.HardMessages())
++	}
++	if !hasCode(r.Soft, "H6") {
++		t.Fatalf("卡片遠大於原稿應軟項 H6，得 soft=%v", r.SoftMessages())
++	}
++}
++
++// H6 8-gram 重疊：卡片要點逐字照抄原稿長句 → 軟項 H6。
++func TestLintH6OverlapSoft(t *testing.T) {
++	para := "本公司報銷制度規定所有費用申請必須檢附正本單據並於事實發生後三十日內完成核銷否則視同放棄請款權利"
++	// 原稿夠長（避免只被長度上限攔到，聚焦 8-gram 重疊路徑）
++	src := para + para + "另有各部門專屬補充規定與例外情形處理原則詳見附錄說明文件內容"
++	card := "# x\n## 一句話定義\n報銷制度說明。\n## 要點\n- " + para + "\n- 第二條要點內容\n- 第三條要點內容\n" +
++		"## 關鍵實體\n- **甲** — 說明\n- **乙** — 說明\n## 關聯\n- 甲 >> 關聯 >> 乙\n- 乙 >> 對應 >> 甲\n- 甲 >> 涵蓋 >> 乙\n"
++	r := LintCard(card, LintOptions{Source: src})
++	if !hasCode(r.Soft, "H6") {
++		t.Fatalf("逐字照抄長句應軟項 H6，得 soft=%v", r.SoftMessages())
++	}
++}
++
++// 草案 §H6 通過（真）：財富卡改寫＋引用一句，非整段照抄 → 不觸發 H6。
++func TestLintH6RewritePasses(t *testing.T) {
++	// 真實萃取情境：原稿（一篇 journal 段落）遠長於卡片；卡片是改寫濃縮而非整段照抄。
++	src := "今天又想到財富這件事。在我看來，真正的財富從來不是靜止不動的存量數字，而是持續在系統之間流動、" +
++		"被不斷創造出來的東西。很多人一輩子盯著帳戶餘額看，餘額多一點就開心、少一點就焦慮，卻完全錯過了" +
++		"那些真正產生價值的流動過程。錢放著不動其實一直在貶值，只有讓它流動、投入到能再創造價值的地方，" +
++		"才會透過複利慢慢滾大。我認識的那些真正有底氣的人，關注的從來不是我現在有多少，而是我的系統每個月" +
++		"能穩定產生多少流動；存量只是流動的殘影，把因果搞反了就會一輩子為數字焦慮。這也是為什麼我一直提醒" +
++		"自己，要去建造會生錢的系統，而不是死守一個會被通膨啃食的靜態數字。"
++	card := "# 財富是流動非存量\n## 一句話定義\n財富的本質是持續流動與創造，而非帳面存量。\n" +
++		"## 要點\n- 財富來自流動與再投資而非囤積\n- 盯著存量會錯過流動產生的複利\n- 價值在系統間流動時才被創造\n" +
++		"## 關鍵實體\n- **財富** — 流動中創造的價值\n- **存量** — 靜止的帳面數字\n" +
++		"## 關聯\n- 財富 >> 對比 >> 存量\n- 財富 >> 來自 >> 存量\n- 存量 >> 誤導 >> 財富\n"
++	r := LintCard(card, LintOptions{Source: src})
++	if hasCode(r.Soft, "H6") {
++		t.Fatalf("改寫卡不該觸發 H6，得 soft=%v", r.SoftMessages())
++	}
++}
++
++// scanSecrets 逐項：各類機敏特徵至少一命中，乾淨文字零命中。
++func TestScanSecretsPatterns(t *testing.T) {
++	cases := map[string]bool{
++		"這是一段乾淨的正常內容沒有任何金鑰":                         false,
++		"api_key = abcdef123456":                    true,
++		"-----BEGIN RSA PRIVATE KEY-----":           true,
++		"ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345":      true,
++		"AKIAABCDEFGHIJKLMNOP":                      true,
++		"postgres://user:secretpass@db.example.com": true,
++	}
++	for text, want := range cases {
++		got := len(scanSecrets(text)) > 0
++		if got != want {
++			t.Errorf("scanSecrets(%q)=%v，want %v（hits=%v）", text, got, want, scanSecrets(text))
++		}
++	}
++}
+diff --git a/collector/main.go b/collector/main.go
+index a99173c..b0b3373 100644
+--- a/collector/main.go
++++ b/collector/main.go
+@@ -83,6 +83,8 @@ func Run(args []string) int {
+ 		return run(args[1:], runMode{withUpload: true, withTrigger: true})
+ 	case "direct":
+ 		return runDirect(args[1:])
++	case "lint":
++		return runLint(args[1:])
+ 	case "template-install":
+ 		return runTemplateInstall(args[1:])
+ 	default:
+@@ -244,3 +246,43 @@ func fail(err error) int {
+ 	fmt.Fprintln(os.Stderr, "collector:", err)
+ 	return 1
+ }
++
++// runLint 是 `collector lint <卡片.md>` 子命令：對一張卡跑 B2 品質檢查（H1–H6）。
++// 印出分級 JSON；被擋（硬缺，或 --strict 下含軟項）＝exit 1，方便腳本/CI 銷帳（施工順序步驟 4）。
++func runLint(args []string) int {
++	fs := newFlagSet()
++	strict := fs.Bool("strict", false, "軟項（H3/H4/H6）也算擋（測試/CI）")
++	source := fs.String("source", "", "原稿檔路徑（H6 相似度需要；不給＝跳過 H6）")
++	if err := fs.Parse(args); err != nil {
++		return 2
++	}
++	if fs.NArg() < 1 {
++		fmt.Fprintln(os.Stderr, "用法：collector lint <卡片.md> [--source <原稿>] [--strict]")
++		return 2
++	}
++	card, err := os.ReadFile(fs.Arg(0))
++	if err != nil {
++		return fail(err)
++	}
++	var src string
++	if *source != "" {
++		b, serr := os.ReadFile(*source)
++		if serr != nil {
++			return fail(serr)
++		}
++		src = string(b)
++	}
++	res := LintCard(string(card), LintOptions{Source: src})
++	blocked := res.Blocks(*strict)
++	out, _ := json.MarshalIndent(struct {
++		Card    string     `json:"card"`
++		Strict  bool       `json:"strict"`
++		Blocked bool       `json:"blocked"`
++		Result  LintResult `json:"result"`
++	}{fs.Arg(0), *strict, blocked, res}, "", "  ")
++	fmt.Println(string(out))
++	if blocked {
++		return 1
++	}
++	return 0
++}
+diff --git a/system-dev/docs/3-specs/daemon-beta/design.md b/system-dev/docs/3-specs/daemon-beta/design.md
+index b5b545d..ed97ee1 100644
+--- a/system-dev/docs/3-specs/daemon-beta/design.md
++++ b/system-dev/docs/3-specs/daemon-beta/design.md
+@@ -25,3 +25,16 @@ superseded_by: ""
+ | 6 | 接 inline ingest | A5/A6 端到端 |
+ | 7 | 托盤產品化（LSUIElement＋多資料夾 UI＋TCC） | CP A5 驗法 |
+ | 8 | app 打包 | 不開 terminal 可裝可跑 |
++| B2 | 萃取品質 lint（H1–H6，草案 §6 T4-C 分級：H1/H2/H5 硬拒、H3/H4/H6 軟標）＋`--strict` 旗標＋extractor 萃完 POST 前掛閘 | `collector lint` 對草案 §1 真樣本通過/不過與標註一致；go test 綠 |
++
++> **任務層增補（2026-07-26 cloud-worker）**：新增 B2 列。依據＝頂層卷 `daemon-beta/b2-quality-standard-draft.md`
++> §6 總管自裁（InkStoneCo `39bbdd2`：T1-T5＋H 定案、附施工順序），屬 CP 要徑 B2「萃取品質」的實作；
++> 落在 `collector/`＝本卷「arcrun-rag 側實作」範圍內，非規格層變更（四步架構不動、無新 SDD）。
++> 本輪交付步驟 1（lint）＋2（extractor 掛閘）＋4（真樣本驗收）；步驟 3（T1-C 長檔拆卡上限 5）另列未做。
++>
++> **步驟 3 完成（2026-07-27 progress-guard 接力）**：T1-C 長檔拆卡實作於 `collector/extract_gemma.go`——
++> 短檔（≤2000 全形字）維持一檔一卡（行為與檔名不變、向後相容）；長檔改用 `gemmaPromptMulti` 邀模型
++> 按概念拆、`splitGemmaCards` 以 H1 為卡界解析、上限 5 張、`sanitizeCardFileName` 產生互異檔名（→互異
++> page_name，direct.go 逐卡 lint＋POST 不需改）。**驗收**：go test 綠（新增 4 個單測涵蓋長檔拆卡/上限截斷/
++> 濾草稿孤標題/檔名淨化）＋**真 gemma-4-31b e2e**（5 概念長檔→恰 5 張形正確卡、各卡過 B2 lint 無硬缺）。
++> 只動 daemon 端、不動雲端（合草案 §施工順序 3）。門檻 2000 全形字為啟發式（草案只定 N=5），可調。
+diff --git a/system-dev/wiki/mistakes.md b/system-dev/wiki/mistakes.md
+index 825b6bd..461f2b7 100644
+--- a/system-dev/wiki/mistakes.md
++++ b/system-dev/wiki/mistakes.md
+@@ -138,6 +138,21 @@
+ 
+ 5.（07-24 第五枚，下架路實測才現形）**ingest 與 takedown 的 source_uri 鍵對不上**——`rag_ingest_card` 把 `path` 寫成卡片路徑（`system-dev/wiki/cards/…`），daemon 刪原檔時 takedown 用原檔路徑比對 `kb://<path>` → **永遠 0 命中**，資料變下不了架的孤兒。解＝ingest 的 `path` 一律帶**原檔路徑**（兼收 B4 溯源指回原文）。教訓：**成對操作（上架/下架）要用同一把鍵做端到端測試**，只測上架＝測一半。
+ 
++## 2026-07-27｜「PDF/docx 靜默略過」是假記載——真相是被當文字直送 LLM 爆配額（分支考古，併入 08-08）
++
++舊文件（CP-doc A5/B1）寫 Office 格式「靜默略過」，07-27 t73 調研查證**推翻**：`scan.go` 的
++`allowedExt` 本來就收 `.pdf/.docx/.pptx`，`direct.go`／`extract_gemma.go` 用 `string(raw)` 把二進位
++當文字送——2 頁 PDF≈38.7 萬字（35.9% 亂碼位元組），實打 gemma **回 429 爆每分鐘 token 配額**，
++且一顆爆掉**連累同批其他檔**（不是安靜跳過，是安靜地毒化整批）。
++**教訓**：① 文件說「略過/不支援」別盡信，要去讀 `allowedExt` 與實際送出路徑核實——「沒做 adapter」
++不等於「不會送」。② adapter 未做前先**止血**（`looksLikeText` 守門跳過二進位），別讓一個未完成
++功能的副作用悄悄拖垮已完成功能。止血與最終選型無關，不該卡在「等 leo 裁選型」而放著爆。
++（當時的修法：commit `900b895`，`work/win-daemon-0727`，`looksLikeText` 直接跳過二進位不送。
++🔴 **08-08 併回 main 時的更正**：main 後來走了更完整的路——`convert_pdf.go`／`ConvertToText`
++真的把 PDF/docx **轉成文字**再送，不是簡單跳過；`looksLikeText`／`direct_binary_skip_test.go`
++已是死碼，併入時未帶進 main。教訓本身＋「adapter 未做前先止血」的判斷仍成立，只是止血手法
++已被更好的解法取代——別把這條當「main 還在跳過二進位檔」的現況讀。）
++
+ ⚠️ MISTAKE: 驗 Mac 產物驗到旁邊的 .app，zip 是昨天的（假綠）
+    症狀: build-mac.sh 只建 .app **不包 zip**；zip 另一步（ditto -c -k --keepParent）。
+          總管 git checkout 還原 build 產物時把 tracked 的舊 zip 蓋回來，
+diff --git a/system-dev/wiki/status.md b/system-dev/wiki/status.md
+index aff27d6..20f3da7 100644
+--- a/system-dev/wiki/status.md
++++ b/system-dev/wiki/status.md
+@@ -761,6 +761,18 @@ EOF
+ 
+ ### （歷史）2026-07 當時的「正在做」
+ 
++- 2026-07-28（雲端班）**t16 止血：二進位檔不再被當文字直送 LLM ✅ 工程側完成（分支 `work/win-daemon-0727`，commit `900b895`，未真機 e2e）**（cloud-worker）：CP 要徑 B1／A5 t16 的**止血**（非轉檔 adapter 本身）。
++  - **根因**：`scan.go` 的 `allowedExt` 收 `.pdf/.docx/.pptx`，但收集端沒轉檔 adapter，二進位檔被 `string(raw)` 當文字塞進 gemma prompt／直送 IngestWF——2 頁 PDF≈38.7 萬字亂碼，實測 gemma 回 **429 爆每分鐘 token 配額，還連累同批其他檔**（07-27 t73 調研時抓到，更正「靜默略過」舊記載）。
++  - **修**：`direct.go` 事件迴圈讀檔後、進 `if cfg.Extractor != ""` 分支**之前**加 `looksLikeText` 守門（故 gemma／claude／舊制三路皆保護）：二進位檔 → `status=skipped`、不 POST、不設 `exit=1`（跳過非失敗、不擋整批）、不 `MarkIngested`（adapter 上線重掃即補萃、不漏檔）。判形只嗅前 8KB：含 NUL 或控制字元/非法 UTF-8 佔比 >10% ＝二進位；純 UTF-8 中日韓 ctrl≈0 放行。
++  - **驗**：沙箱 `go test ./...` 全綠（collector+supervisor）、`go vet`/`gofmt` 淨；`TestDirectSkipsBinaryFile` 同批假 PDF＋真 .md → PDF skipped 且零 POST、.md 照常 ingested、exit=0。**核實 subagent（乾淨 context）篡改測試驗真綠＝放行**（停用守門該測試真的 FAIL）。
++  - **誠實界定**：daemon 跑在用戶機、沙箱只驗 `go test`，**未真機 e2e**。這是止血——**轉檔 adapter 選型（本地 go-pdfium vs 雲端 LLM）仍是 leo 的裁決**（t73 三案比較 `system-dev/docs/4-guides/20260727-pdf-轉檔三案可行性比較.md`）。⚠️ 分支衛生：本修落在 `work/win-daemon-0727` 上（daemon 現行 tip），併入哪支主線待 leo 定（A0b）。
++- 2026-07-26 **B2 萃取品質 lint ✅ 工程側完成（分支 `work/b2-quality-lint-0726`，未部署／未真機 e2e）**（cloud-worker，`feat/daemon` 基底）：CP 要徑 B2「無品質驗收標準」的實作。
++  ① **`collector/lint.go`**：H1–H6 檢查，分級依頂層卷 b2 草案 §6 裁決 T4-C——**硬拒**（H1 段名齊全＋序／H2 一句話定義恰一行／H5 機敏值，移植 `.claude/hooks/wiki-secret-scan.sh` 的 regex 集不重造）；**軟標**（H3 要點 3–12 條／H4 關聯端點閉合／H6 8-gram 重疊＋字數上限，需原稿）。
++  ② **掛閘**：`direct.go` extractor 模式萃完、POST `rag_ingest_card` 前跑——硬缺→不送標 `rejected`（manifest 不回寫＝下輪重萃自癒）；軟項→照送但 body 帶 `quality:low`＋`quality_warnings[]`。`--strict` 旗標＝軟項也擋（測試/CI）。
++  ③ **CLI**：新增 `collector lint <卡> [--source <原稿>] [--strict]` 子命令（被擋 exit 1，供腳本銷帳）。
++  ④ **驗收（施工順序步驟 4）**：`lint_test.go` 拿草案 §1 真樣本跑——琥珀卡零 finding、H1 缺段/H2 多行/H5 機敏＝硬缺、H3 條數/H4 端點漂移（琥珀「7 分 24 秒」孤兒）/H6 照抄＝軟項、ZZ-T7 無意義卡「擋形不擋神」放行、財富改寫卡不誤觸 H6。`go test ./...` 全綠、gofmt/vet 淨。CLI 真跑好卡 exit0／壞卡 exit1（H1+H5 硬＋H3 軟）。
++  - **誠實界定**：純本地萃取路品質閘，未部署未接真 LLM 萃取端到端；`rag_ingest_card` 是否落庫 `quality` 欄未驗（草案 §3 第二層＝workflow parse_card 前置閘，另案）。
++  - **B2 未做的**：施工順序步驟 3＝T1-C 長檔拆卡（上限 5 卡/檔，動 extract/manifest 檔→卡集合語意）另列；daemon-beta tasks#22 exclude 清單（吃 B2 定案）現可開工。
+ - 2026-07-22 **CP-1 T7（丟檔→自動進庫）✅ 通——兩支 direct workflow 部署 leo21c＋真 e2e 全綠**（總管交辦，feat/daemon 源碼原樣推）：
+   ① **部署**：`rag-ingest-direct` / `rag-takedown-direct` 兩支經 `install/push-demo-workflow.sh`（NS=leo、leo21c 四端點、LLM_MODEL=gemma-4-31b-it）推上 leo21c，各印 `✅ 已部署 → .../webhooks/named/rag_ingest_direct(去 NS)/trigger`。走 §278 正道（.local + sed + API 復刻 push），未碰 MCP canonical push、未碰 wrangler。
+   ② **credential 檢查**：`acr creds list` 確認 leo21c 已有 `gemini_api_key`（last_used 2026-07-21）→ ingest 的 `{{credential.gemini_api_key}}` 可用，非人閘。

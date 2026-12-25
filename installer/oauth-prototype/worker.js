@@ -300,8 +300,8 @@ const STALL_MS = 300000; // 5 分鐘
 // 對 @<commit> 則**永久不變、永不供舊**。⇒ 推 bundle 的收尾步驟＝
 //   ① cd bundles repo && git rev-parse HEAD ② 換掉下面這行 ③ 部署本 worker（見 install-flow-map §3.5）
 // **漏做 ②③ ＝ 用戶永遠拿舊版**，比 @main 更明確地壞 ⇒ 好處是「壞法可預測、驗一次就知道」。
-const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@294438bff6137d79c8ce45c99236faec51dea777';
-const BUNDLE_BUILT = '2026-12-19'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
+const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@a6699ff854398d350f803965526117cc2e5158cd';
+const BUNDLE_BUILT = '2026-12-24'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
 function bundleBase(env) {
   return (env && env.BUNDLE_BASE ? String(env.BUNDLE_BASE) : DEFAULT_BUNDLE_BASE).replace(/\/+$/, '');
 }
@@ -6352,7 +6352,9 @@ function alreadyInstalledPage(env, email) {
   );
 }
 
-function pageShell(title, bodyHtml, extraHead = '', env = null, app = null) {
+function pageShell(title, bodyHtml, extraHead = '', env = null, app = null, opts = {}) {
+  // inkstone/arcrun-rag#464：opts.bare＝Stitch 稿（20261217-安裝與登入改Google-Stitch）的頁框——頂列只有 Arcrun 字樣，沒有導覽列、沒有頁尾說明。
+  const bare = !!(opts && opts.bare);
   // inkstone/arcrun-rag#420：從 App 網址進來時，頁籤標題、圖示、頁首都是那個 App（取自市集目錄同一行），不是「Arcrun 知識庫」。
   const appFavicon = app ? `<link rel="icon" href="${AppEntry.appFaviconHref(app.icon)}">` : '';
   // 設計稿（20261210-App介紹頁與安裝頁）：頁首固定是 arc >>run 字標，App 圖示改成表單上方的大圖示（不重複放兩個）。
@@ -6388,21 +6390,22 @@ ${extraHead}
 .xnav a.on{opacity:1;color:#FDFCFB;background:#B04A2F;font-weight:700}
 body{margin-top:0 !important}
 </style>
-<nav class="xnav">
+${bare ? '' : `<nav class="xnav">
   <div class="xwrap">
     <a href="${navSite}/">首頁</a>
     <a href="${navSite}/apps">App</a>
     <a href="/" class="on">安裝</a>
     <a href="${navDocs}/">📖 說明文件</a>
   </div>
-</nav>
-<div class="wrap">
+</nav>`}
+${bare ? `<header class="ar-top"><span>Arcrun</span></header>
+<div class="ar-wrap">${bodyHtml}</div>` : `<div class="wrap">
   <header class="brand">
     ${brandHtml}
   </header>
   ${bodyHtml}
   <footer>${app ? '' : '安裝過程中我們不會保存你的 Cloudflare 密碼，也不會讀取你既有的任何資料。<br>'}<a href="${navSite}/license" target="_blank" rel="noopener">授權條款</a></footer>
-</div>
+</div>`}
 </body>
 </html>`;
 }
@@ -6525,13 +6528,24 @@ token 保存：access_token 存在本安裝器自己的資料儲存（inkstone/a
   );
 }
 
+// inkstone/arcrun-rag#464：安裝 AR 本身（不是裝某個 App）的卡頭與第三步「管理員」，沿用 App 安裝卡同一套元件。
+const AR_HEAD_ROW = {
+  name: 'AR',
+  tile: '#B04A2F',
+  icon_path: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5',
+};
+const AR_ADMIN_ROW = {
+  name: '管理員',
+  icon_path: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20a7.5 7.5 0 0115 0',
+};
+
 function installPage(env, app = null) {
   // #448：新裝 App 時，同一張卡＋CF → AR → App 三步條（這時在第 2 步）；App 的進度條等主程式裝完才露出（app-install.js 換步）。
   const inner = `
 <h2 id="title">安裝中</h2>
 <p class="lead" id="subtitle"></p>
 
-<div class="card">
+<div class="card" id="steps-card">
   <ul class="plain" id="steps">
     <li>…</li>
   </ul>
@@ -6542,7 +6556,8 @@ function installPage(env, app = null) {
 `;
   const body = app
     ? `<style>${AppEntry.INSTALL_CSS}</style><div class="in-card">${AppEntry.appHeadHtml(app, escapeHtml)}${AppEntry.stepBarHtml(app, 2, escapeHtml)}${inner}<div id="app-wrap" hidden>${AppEntry.appProgressBody(app, { esc: escapeHtml, bare: true })}</div></div>`
-    : inner;
+    // inkstone/arcrun-rag#464：Stitch 稿 20261217-安裝與登入改Google-Stitch——整頁一張卡：卡頭「安裝 AR」＋CF → AR → 管理員三步條＋內容。
+    : `<style>${AppEntry.INSTALL_CSS}</style><div class="in-card ar-card" id="ar-card">${AppEntry.appHeadHtml(AR_HEAD_ROW, escapeHtml)}${AppEntry.stepBarHtml(AR_ADMIN_ROW, 2, escapeHtml)}${inner}</div>`;
   return pageShell(
     app ? `安裝 ${app.name}` : '正在安裝…',
     body,
@@ -6558,18 +6573,6 @@ function installPage(env, app = null) {
 #steps li[data-state=error]::before{border-color:var(--err);background:var(--err)}
 #steps .note{display:block;font-size:13px;color:var(--muted);margin-top:2px}
 @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.75)}}
-.url-box{
-  background:linear-gradient(135deg,rgba(176,74,47,.14),rgba(217,120,79,.08));
-  border:1px solid var(--accent);border-radius:var(--radius);
-  padding:26px;text-align:center;margin-bottom:20px;
-}
-.url-box .cap{font-size:14px;color:var(--muted);margin:0 0 12px}
-.url-box a{
-  display:inline-block;font-size:19px;font-weight:700;color:var(--accent);
-  text-decoration:none;word-break:break-all;line-height:1.5;
-}
-.url-box a:hover{text-decoration:underline}
-.copy{margin-top:16px;font-size:14px;padding:10px 18px;border-radius:9px;border:1px solid var(--line);background:var(--panel-2);color:var(--text);cursor:pointer;font-family:inherit}
 .err-card{background:var(--panel);border:1px solid var(--err);border-radius:var(--radius);padding:24px;margin-bottom:20px}
 .err-card h3{color:var(--err);margin:0 0 10px;font-size:17px}
 /* inkstone/arcrun-rag#217 comment 11421（leo 2026-09-26）：安裝完成之後的「下一步」
@@ -6578,16 +6581,33 @@ function installPage(env, app = null) {
    離開網址卡、落在「你還有一步」上。同一顆 worker 做沒問題（leo 原話准了），
    紅線只在「不能只是往下面加一張卡」。 */
 #acct-modal-overlay{
-  position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;
-  background:rgba(0,0,0,.72);padding:20px;
+  position:fixed;inset:0;z-index:9999;background:var(--bg);overflow:auto;
 }
-#acct-modal-overlay .card{max-width:440px;width:100%;margin:0;animation:modal-in .18s ease-out}
+#acct-modal-overlay .in-card{animation:modal-in .18s ease-out}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @keyframes modal-in{from{opacity:0;transform:translateY(12px) scale(.98)}to{opacity:1;transform:none}}
 .modal-skip{display:block;text-align:center;margin-top:14px;font-size:13px;color:var(--muted);cursor:pointer;background:none;border:0;font-family:inherit;text-decoration:underline}
 .modal-skip:hover{color:var(--text)}
+.ar-top{max-width:1280px;margin:0 auto;padding:16px 32px}
+.ar-top span{font-size:20px;font-weight:700;letter-spacing:-.01em;color:var(--text)}
+.ar-wrap{padding:40px 16px 60px}
+.ar-card h2#title{font-size:18px;line-height:26px;font-weight:500;margin:0 0 14px;text-align:center}
+.ar-card #subtitle{display:none}
+.ar-card #title.done::before{content:"";display:block;width:56px;height:56px;margin:0 auto 12px;border-radius:50%;background:#3A8F5C url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/32px no-repeat}
+.ar-rows{border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 0 24px}
+.ar-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0}
+.ar-row+.ar-row{border-top:1px solid var(--line)}
+.ar-k{color:var(--muted);flex:none}
+.ar-v{display:flex;align-items:center;gap:8px;word-break:break-all;text-align:right}
+.ar-v a{color:var(--text);text-decoration:none}
+.ar-v a:hover{text-decoration:underline}
+.ar-ok{flex:none}
+.ar-gap{height:12px}
+@media (max-width:520px){.ar-top{padding:14px 18px}.ar-wrap{padding:24px 12px 40px}}
 </style>`,
     env,
-    app
+    app,
+    { bare: !app }
   );
 }
 
@@ -6653,6 +6673,9 @@ function renderSteps(steps){
 function renderDone(p){
   var warns = p.warnings || [];
   titleEl.textContent = '安裝完成';
+  titleEl.className = 'done';
+  var stepsCard = document.getElementById('steps-card');
+  if (stepsCard) stepsCard.hidden = true;
   // inkstone/Arcrun#190：**有東西沒裝起來的時候，這句話不准照樣講「準備好了」**。
   // leo 2026-08-31 的判準：用戶拿到「安裝成功」卻其實少了東西，不准只寫在變數裡。
   subEl.textContent = warns.length ? '⚠ ' + warns.length : '✓';
@@ -6660,23 +6683,19 @@ function renderDone(p){
   var html = '';
 
   if (r.url) {
-    html += '<div class="url-box">'
-      + '<p class="cap">網址</p>'
-      + '<a href="' + esc(r.url) + '" target="_blank" rel="noopener" id="inst-url">' + esc(r.url) + '</a>'
-      + '<div><button class="copy" id="copy-btn">複製</button></div>'
-      + '</div>';
-    // #45（2026-08-09）：**裝到哪個帳號要看得見**。以前只藏在下面「技術細節」的 JSON 裡，
-    // 等於選錯了也看不出來——而多帳號的人挑錯就是整套裝到別台。
-    // 這不違 t79「完成頁只給網址」：t79 拔掉的是「之後還要做的事」那類卡（該去 portal），
-    // 這一行講的是**這次安裝本身的結果**，跟版本號同一性質、同一個位置。
-    var extras = [];
-    if (r.accountName) extras.push('☁ ' + esc(r.accountName));
-    var bv = r.health && r.health.bundle_version;
-    if (bv) extras.push('v' + esc(bv));
-    if (extras.length) {
-      html += '<p style="text-align:center;color:var(--muted);font-size:13px;margin:-10px 0 20px">'
-        + extras.join('<br>') + '</p>';
-    }
+    // inkstone/arcrun-rag#464 Stitch 稿 20261217-安裝與登入改Google-Stitch／03：完成頁＝三步全打勾、「安裝完成」、
+    // 列「管理員」「網址」、唯一主按鈕「開啟管理後台」（畫面不出現 Console）。管理員那一格要等帳號建好才露出（ar-final）。
+    var host = r.url;
+    try { host = new URL(r.url).host; } catch (e) { /* 網址格式怪就原樣顯示 */ }
+    html += '<div id="ar-final" hidden>'
+      + '<div class="ar-rows">'
+      + '<div class="ar-row"><span class="ar-k">管理員</span><span class="ar-v" id="ar-admin-email"></span></div>'
+      + '<div class="ar-row"><span class="ar-k">網址</span><span class="ar-v"><a href="' + esc(r.url) + '" target="_blank" rel="noopener" id="inst-url">' + esc(host) + '</a></span></div>'
+      + '</div>'
+      + '<a class="in-btn" id="open-admin-btn" href="' + esc(r.url) + '">開啟管理後台</a>'
+      + '</div>'
+      + '<div class="ar-gap"></div>';
+    // #464（第 24 則）：稿 03 的主按鈕下面什麼都沒有——原本的帳號名／版本小字拿掉。
   } else if (r.urlNote) {
     html += '<div class="card"><h3 title="' + esc(clip(r.urlNote, 25)) + '">網址 —</h3></div>';
   }
@@ -6734,23 +6753,14 @@ function renderDone(p){
   }
 
   if (r.urlNote) detail['網址說明'] = r.urlNote;
-  html += '<details class="tech"><summary>細節</summary><pre>'
-    + esc(JSON.stringify(detail, null, 2)) + '</pre></details>';
+  // #464（第 24 則）：順利裝完的完成頁照稿 03，沒有「細節」摺疊。
+  // 只有出了狀況才印：沒給用戶看的內部狀況（#196/6144）、健檢提醒、拿不到網址。
+  if (internal.length || r.healthWarning || !r.url) {
+    html += '<details class="tech"><summary>細節</summary><pre>'
+      + esc(JSON.stringify(detail, null, 2)) + '</pre></details>';
+  }
 
   resultEl.innerHTML = html;
-
-  var btn = document.getElementById('copy-btn');
-  if (btn) {
-    btn.addEventListener('click', function(){
-      var u = document.getElementById('inst-url').textContent;
-      navigator.clipboard.writeText(u).then(function(){
-        btn.textContent = '已複製';
-        setTimeout(function(){ btn.textContent = '複製'; }, 1800);
-      }).catch(function(){
-        btn.textContent = '手動複製';
-      });
-    });
-  }
 
   // t152：MCP 密碼卡的複製鈕已隨卡一併移除（t79：完成頁只給網址）。
 
@@ -6775,6 +6785,33 @@ function renderDone(p){
 // 「你完成首次帳密登入就直接跳到你的 portal 頁面了，所以跳出你的網址這件事完全
 // 沒用」——不再要求使用者自己點連結。
 function showAccountModal(r){
+  // inkstone/arcrun-rag#464：Stitch 稿的卡頭與 CF → AR → 管理員三步條（跟頁面上那條同一套 in-* 樣式）。
+  function arSvg(d, size, stroke){
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="' + (stroke || 'currentColor') + '" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"></path></svg>';
+  }
+  var AR_CLOUD = 'M7 18a4 4 0 010-8 5.5 5.5 0 0110.6 1.5A3.5 3.5 0 0117 18z';
+  var AR_CUBE = 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5';
+  var AR_USER = 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20a7.5 7.5 0 0115 0';
+  var AR_TICK = 'M5 12.5l4.5 4.5L19 7.5';
+  function arBar(n){
+    var defs = [['CF', AR_CLOUD], ['AR', AR_CUBE], ['管理員', AR_USER]];
+    var cells = defs.map(function(d, i){
+      var k = i + 1;
+      var st = k < n ? 'done' : (k === n ? 'now' : 'todo');
+      return '<div class="in-s ' + st + '"><span class="in-dot"><span class="ic">' + arSvg(d[1], 18) + '</span><span class="ck">' + arSvg(AR_TICK, 18) + '</span></span><span class="in-sl">' + d[0] + '</span></div>';
+    });
+    return '<div class="in-steps" role="group" aria-label="CF、AR、管理員">' + cells[0] + '<i class="in-ln" aria-hidden="true"></i>' + cells[1] + '<i class="in-ln" aria-hidden="true"></i>' + cells[2] + '</div>';
+  }
+  // 頁面上那條三步條換步：小於 n 的打勾、等於 n 的實心、其餘淡灰（n=4 ＝全部打勾）。
+  function setArStep(n){
+    if (!document.querySelectorAll) return;
+    var l = document.querySelectorAll('#in-steps [data-s]');
+    for (var i = 0; i < l.length; i++) {
+      var k = +l[i].getAttribute('data-s');
+      l[i].className = 'in-s ' + (k < n ? 'done' : (k === n ? 'now' : 'todo'));
+    }
+  }
+  var AR_OK_ICON = '<svg class="ar-ok" viewBox="0 0 24 24" width="18" height="18" aria-label="已驗證" role="img"><path fill="#3A8F5C" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1.4 14.4-4-4 1.4-1.4 2.6 2.6 5.6-5.6 1.4 1.4-7 7Z"/></svg>';
   if (document.getElementById('acct-modal-overlay')) return; // 避免重複觸發（poll 可能不只打一次 done）
   // 安裝當下讀回的 /health：auth_store.console.configured===false ＝這台還沒有任何管理員（arcrun-rag#289）。
   // 讀不到欄位（舊實例）就照舊給略過，不因新欄位沒鋪到而把更新的人困住。
@@ -6782,23 +6819,31 @@ function showAccountModal(r){
   var needsAdmin = !!hc && hc.configured === false;
   var overlay = document.createElement('div');
   overlay.id = 'acct-modal-overlay';
+  var inApp = !!window.ARCRUN_APP;
+  // inkstone/arcrun-rag#464 Stitch 稿 01：頂列 Arcrun、卡頭「安裝 AR」、CF → AR → 管理員三步條（AR 現在）、
+  // 「登入帳號」固定列（信箱純文字＋綠勾、不能改）、「Cloudflare 帳號 ✓ 已連結」列、唯一主按鈕「繼續」。
+  // 「用 Google 登入」（稿 02）要等 leo 建 Google 用戶端，這輪不做；所以密碼兩格還在。
   overlay.innerHTML =
-    '<div class="card" role="dialog" aria-modal="true" aria-labelledby="acct-modal-title">'
-    + '<h3 id="acct-modal-title" style="font-size:20px">' + (needsAdmin ? '建立管理員帳號' : '管理員') + '</h3>'
-    + '<label for="acct-email">Email</label>'
-    + '<input id="acct-email" type="email" placeholder="you@example.com" autocomplete="email" spellcheck="false" required>'
-    + '<div style="height:12px"></div>'
+    '<header class="ar-top"><span>Arcrun</span></header>'
+    + '<div class="ar-wrap"><div class="in-card" role="dialog" aria-modal="true" aria-labelledby="acct-modal-title">'
+    + '<h3 id="acct-modal-title" class="sr-only">' + (needsAdmin ? '建立管理員帳號' : '管理員') + '</h3>'
+    + '<div class="in-headrow"><div class="in-tile" aria-hidden="true" style="background:#B04A2F">' + arSvg(AR_CUBE, 22, '#fff') + '</div><h2 class="in-title">安裝 AR</h2></div>'
+    + (inApp ? '' : arBar(2))
+    + '<div class="ar-rows">'
+    + '<div class="ar-row" id="acct-email-box"><span class="ar-k">登入帳號</span><span class="ar-v"><span id="acct-email-fixed">…</span>' + AR_OK_ICON + '</span></div>'
+    + '<div class="ar-row"><span class="ar-k">Cloudflare 帳號</span><span class="ar-v">✓ 已連結</span></div>'
+    + '</div>'
     + '<label for="acct-pw">密碼</label>'
     + '<input id="acct-pw" type="password" placeholder="至少 8 碼" autocomplete="new-password" required>'
     + '<div style="height:12px"></div>'
     + '<label for="acct-pw2">確認密碼</label>'
     + '<input id="acct-pw2" type="password" autocomplete="new-password" required>'
     + '<div style="height:16px"></div>'
-    + '<button class="btn" id="acct-submit">建立登入</button>'
+    + '<button class="in-btn" id="acct-submit">繼續</button>'
     + '<p id="acct-status" style="margin:12px 0 0;color:var(--muted);font-size:14px"></p>'
     // inkstone/arcrun-rag#289：實例還沒有管理員時不給「略過」——略過就落到 Portal 一個建不出帳號的頁面。
     + (needsAdmin ? '' : '<button type="button" class="modal-skip" id="acct-skip" title="這是更新，已有帳號，直接前往 Portal">略過 →</button>')
-    + '</div>';
+    + '</div></div>';
   document.body.appendChild(overlay);
 
   // #385：從 App 頁進來的新裝（window.ARCRUN_APP.wait），App 是在這一頁的背景接力裝的（app-install.js）。
@@ -6819,10 +6864,29 @@ function showAccountModal(r){
   var skipBtn = document.getElementById('acct-skip');
   if (skipBtn) skipBtn.addEventListener('click', goToPortal);
 
+  // #464：已在安裝入口驗過信箱 → 這裡直接帶入、唯讀，不給改（打錯的來源就是這一格）。
+  var lockedEmail = '';
+  fetch('/api/setup-account/email', { credentials: 'same-origin' }).then(function(res){ return res.json(); }).then(function(d){
+    if (d && d.locked && d.email) {
+      lockedEmail = d.email;
+      var fixed = document.getElementById('acct-email-fixed');
+      if (fixed) fixed.textContent = lockedEmail;
+    } else { askEmail(); }
+  }).catch(function(){ askEmail(); /* 讀不到就維持手填（舊路） */ });
+  // 沒有驗過的信箱（更新者無碼進來）：那一列退回輸入框，跟改動前一樣。
+  function askEmail(){
+    var box = document.getElementById('acct-email-box');
+    if (!box) return;
+    box.className = '';
+    box.innerHTML = '<label for="acct-email">Email</label>'
+      + '<input id="acct-email" type="email" placeholder="you@example.com" autocomplete="email" spellcheck="false" required>';
+  }
+
   var acctBtn = document.getElementById('acct-submit');
   if (!acctBtn) return;
   acctBtn.addEventListener('click', function(){
-    var email = document.getElementById('acct-email').value.trim();
+    var emailEl = document.getElementById('acct-email');
+    var email = lockedEmail || (emailEl ? emailEl.value.trim() : '');
     var pw = document.getElementById('acct-pw').value;
     var pw2 = document.getElementById('acct-pw2').value;
     var st = document.getElementById('acct-status');
@@ -6838,8 +6902,16 @@ function showAccountModal(r){
       return res.json().catch(function(){ return {}; }).then(function(d){ return { ok: res.ok, status: res.status, d: d }; });
     }).then(function(x){
       if (x.ok && x.d && x.d.ok) {
-        st.textContent = '✓ 進入中…';
-        goToPortal();
+        st.textContent = '✓';
+        // 從 App 頁進來的新裝照舊接力進 Portal；裝 AR 本身的人停在完成頁（稿 03），自己按「開啟管理後台」。
+        if (window.ARCRUN_APP) { goToPortal(); return; }
+        overlay.remove();
+        setArStep(4);
+        var fin = document.getElementById('ar-final');
+        if (fin) fin.hidden = false;
+        var adm = document.getElementById('ar-admin-email');
+        if (adm) adm.textContent = email;
+        if (window.scrollTo) window.scrollTo(0, 0);
         return;
       }
       acctBtn.disabled = false;
@@ -6864,6 +6936,7 @@ function showAccountModal(r){
 
 function renderError(p){
   titleEl.textContent = '未完成';
+  titleEl.className = '';
   subEl.textContent = '';
   var e = p.error || {};
   // 一行標題＋展開（≤3 行）；完整原因與出路在「細節」，不常駐
@@ -7180,6 +7253,8 @@ export default {
           return handleInstallStatus(request, env);
         case 'POST /api/setup-account':
           return handleSetupAccount(request, env);
+        case 'GET /api/setup-account/email':
+          return handleSetupAccountEmail(request, env);
         case 'POST /api/grant/redeem':
           return handleGrantRedeem(request, env);
         case 'GET /admin/logs':
@@ -9074,6 +9149,19 @@ async function postJson(url, payload, extraHeaders) {
 }
 
 /**
+ * inkstone/arcrun-rag#464：建管理員的彈窗要顯示「已驗過的那個信箱」（唯讀），不讓用戶再打。
+ * 只回這個瀏覽器自己 session 裡、已通過辨識碼驗證的 Email；沒有就回 email:null（前端退回手填）。
+ */
+async function handleSetupAccountEmail(request, env) {
+  const sid = getCookie(request, SESSION_COOKIE);
+  if (!sid) return json({ ok: false, error: 'no_session' }, 401);
+  const sess = await env.INSTALLER_KV.get(`sess:${sid}`, 'json');
+  if (!sess) return json({ ok: false, error: 'no_session' }, 401);
+  const email = sess.inviteVerified === true && sess.inviteEmail ? String(sess.inviteEmail).trim().toLowerCase() : null;
+  return json({ ok: true, email, locked: !!email });
+}
+
+/**
  * 帳密精靈代理：console setup（首次）→ 若沒拿到 session 則 login → portal admin bootstrap。
  * 手法逐字對齊工地主任 handleConsole（installer/src/index.js）。
  * - cypher base＝該 session 安裝結果的 result.apiUrl（progress KV），不吃前端傳的網址（防 SSRF/指鹿為馬）。
@@ -9086,7 +9174,12 @@ async function handleSetupAccount(request, env) {
   if (!sess) return json({ ok: false, error: 'no_session' }, 401);
 
   const body = await request.json().catch(() => null);
-  const email = String((body && body.email) || '').trim().toLowerCase();
+  // inkstone/arcrun-rag#464：管理員 Email 不讓用戶再打一次——已在安裝入口用「Email＋辨識碼」驗過的那個
+  // （session.inviteEmail，inviteVerified===true）就是管理員 Email，前端傳來的 email 在這種情況下一律忽略。
+  // 只有「沒驗過」的舊路（更新者無碼進來）才退回吃前端的值。
+  const verifiedEmail = sess.inviteVerified === true && sess.inviteEmail
+    ? String(sess.inviteEmail).trim().toLowerCase() : '';
+  const email = verifiedEmail || String((body && body.email) || '').trim().toLowerCase();
   const password = String((body && body.password) || '');
   const displayName = String((body && body.display_name) || '').trim() || email;
   if (!email || password.length < 8) {

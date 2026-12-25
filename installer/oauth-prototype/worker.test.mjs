@@ -1849,6 +1849,60 @@ test('t20④d-3 setup-account：首次 setup 成功 → bootstrap 帶 Bearer；�
   }
 });
 
+test('#464 setup-account：session 已驗過信箱 → 管理員 Email 一律用它，前端傳別的也忽略', async () => {
+  const seen = [];
+  const realFetch2 = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    seen.push({ url: String(url), body: JSON.parse(init.body) });
+    if (String(url).endsWith('/console/setup')) return new Response(JSON.stringify({ session_token: 'tok' }), { status: 200 });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+  try {
+    const env = { INSTALLER_KV: makeKV() };
+    await seedDoneInstall(env, 'sid-464');
+    await env.INSTALLER_KV.put('sess:sid-464', JSON.stringify({ access_token: 't', inviteVerified: true, inviteEmail: 'Good@Example.com', expires_at: Date.now() + 9_999_999 }));
+    const res = await worker.fetch(reqSetupAccount('sid-464', { email: 'typo@exmaple.com', password: 'longenough' }), env, { waitUntil() {} });
+    assert.equal(res.status, 200);
+    assert.equal(seen[0].body.email, 'good@example.com');
+    assert.equal(seen[1].body.email, 'good@example.com');
+  } finally {
+    globalThis.fetch = realFetch2;
+  }
+});
+
+test('#464 GET /api/setup-account/email：驗過回信箱並鎖定；未驗過回 null；無 session 401', async () => {
+  const env = { INSTALLER_KV: makeKV() };
+  const get = (sid) => worker.fetch(new Request('https://inst.test/api/setup-account/email', { headers: sid ? { cookie: `arcrun_sid=${sid}` } : {} }), env, { waitUntil() {} });
+  assert.equal((await get(null)).status, 401);
+  await env.INSTALLER_KV.put('sess:v', JSON.stringify({ inviteVerified: true, inviteEmail: 'A@B.com' }));
+  const ok = await (await get('v')).json();
+  assert.deepEqual([ok.email, ok.locked], ['a@b.com', true]);
+  await env.INSTALLER_KV.put('sess:u', JSON.stringify({ inviteVerified: false, inviteEmail: 'a@b.com' }));
+  const no = await (await get('u')).json();
+  assert.deepEqual([no.email, no.locked], [null, false]);
+});
+
+test('#464 畫面照 Stitch 稿：信箱鎖定列「登入帳號」無輸入框無說明句、完成頁主按鈕「開啟管理後台」、用戶看得到的字不出現 Console', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('<span class="ar-k">登入帳號</span>'));
+  assert.ok(!src.includes('就是你剛才驗證過的那個信箱'), '稿裡沒有說明句');
+  assert.ok(src.includes('id="open-admin-btn"') && src.includes('開啟管理後台'));
+  assert.ok(src.includes('id="acct-submit">繼續</button>'));
+  // 整頁版面（稿 01／03）：頂列 Arcrun、卡頭「安裝 AR」、CF → AR → 管理員步驟條、「Cloudflare 帳號 已連結」列、完成頁「管理員」「網址」列
+  for (const needle of ['<header class="ar-top"><span>Arcrun</span></header>', '安裝 AR', 'arBar(2)', 'setArStep(4)',
+    '<span class="ar-k">Cloudflare 帳號</span>', '✓ 已連結', '<span class="ar-k">管理員</span>', '<span class="ar-k">網址</span>']) {
+    assert.ok(src.includes(needle), `稿裡有「${needle}」`);
+  }
+  // 舊版面不留：網址大卡、複製鈕、深色全螢幕遮罩
+  for (const gone of ['url-box', 'copy-btn', 'rgba(0,0,0,.72)']) assert.ok(!src.includes(gone), `舊版面「${gone}」不留`);
+  // 第 24 則：順利裝完時，主按鈕下面沒有帳號名小字、沒有「細節」摺疊
+  assert.ok(!src.includes("'☁ '"), '帳號名小字不留');
+  assert.ok(src.includes('if (internal.length || r.healthWarning || !r.url) {'), '「細節」只在出狀況時印');
+  // 新加的畫面字串不能有 Console
+  for (const k of ['開啟管理後台', '登入帳號']) assert.ok(!/console/i.test(k));
+});
+
 test('t20④d-3 setup-account：setup 409（已設定過）→ 改走 login；bootstrap 409 視為冪等成功', async () => {
   const seen = [];
   const realFetch2 = globalThis.fetch;
@@ -1940,16 +1994,14 @@ test('🔴 t20④d-3 setup-account（inkstone/arcrun-rag#217 comment 11275）：
  * ⇒ 這不是 t79 的 revert：t79 拔掉的三類卡（下載小幫手／MCP 密碼／config.json，這些是
  *   「之後才要做的事」）依然不准回到完成頁；`/api/setup-account` 只是換了個容器重新掛回來。
  */
-test('t79 完成頁腳本：只給網址（網址卡＋複製鈕＋這次安裝的結果）', async () => {
+test('t79 完成頁腳本：只給網址（網址列＋這次安裝的結果；#464 起照 Stitch 稿，複製鈕不留）', async () => {
   const env = { INSTALLER_KV: makeKV() };
   const res = await worker.fetch(new Request('https://inst.test/install.js'), env, { waitUntil() {} });
   assert.equal(res.status, 200);
   const src = await res.text();
   for (const needle of [
     "id=\"inst-url\"",          // 專屬網址本體
-    "id=\"copy-btn\"",          // 複製鈕
-    '☁ ',                       // #45：裝到哪個帳號要看得見（#240：符號加名字，不放句子）
-    '<summary>細節</summary>',   // 收合區
+    '<summary>細節</summary>',   // 收合區（#464 起只有出狀況才印）
   ]) {
     assert.ok(src.includes(needle), `完成頁腳本應含「${needle}」`);
   }
@@ -3804,7 +3856,7 @@ test('inkstone/Arcrun#190 前端實跑：有東西沒裝起來時，完成頁必
   assert.match(els.result.innerHTML, /沒有對外開通/, '被空 catch 吞掉的那條也要畫出來');
   assert.match(els.result.innerHTML, /var\(--warn\)/, '要用警示樣式，不能混在正常內容裡');
   // 網址仍是主角（t79：完成頁只給網址），警告排在它後面
-  assert.ok(els.result.innerHTML.indexOf('url-box') < els.result.innerHTML.indexOf('⚠'),
+  assert.ok(els.result.innerHTML.indexOf('id="inst-url"') < els.result.innerHTML.indexOf('⚠'),
     '網址要排在警告前面（t79：完成頁的主角是網址）');
 });
 
@@ -3979,7 +4031,8 @@ test('#191 前端實跑：清查挖出來的四條警告，也要真的畫到完
   // 技術原文要進得了摺疊區，回報問題時附得上
   assert.match(els.result.innerHTML, /connect timeout/, '技術細節要附在摺疊區裡');
   // 而且不准把「你自己去弄」寫進去
-  assert.ok(!/後台|dash\.cloudflare\.com/.test(els.result.innerHTML),
+  // #464：完成頁主按鈕「開啟管理後台」（Stitch 稿）本身是按鈕不是警告內容，檢查時先拿掉
+  assert.ok(!/後台|dash\.cloudflare\.com/.test(els.result.innerHTML.replace(/<a class="in-btn" id="open-admin-btn"[^>]*>[^<]*<\/a>/, '')),
     '警告卡是告知，不是丟給用戶的待辦清單');
 });
 

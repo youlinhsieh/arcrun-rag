@@ -47,3 +47,11 @@ account_id 直接寫在 `wrangler.toml`（目前 = uncle6 `58309bb90fd93ad6d0fe0
 ## 正式站計畫
 
 目前是 uncle6 帳號上的預覽站。正式上線時搬到 youlin 官方帳號：改 `wrangler.toml` 的 `account_id`、在官方帳號重建 KV namespace 換 id、重新 deploy，再綁正式網域。預覽站屆時可整顆刪除（worker + KV），完全可逆。
+
+
+## /api/support-reply（inkstone/arcrun-rag#465）
+客服回信：`POST`，`Authorization: Bearer <SUPPORT_REPLY_KEY>`，JSON `{ticket | to, subject?, body, in_reply_to?}`。
+從 `support@arcrun.dev` 寄出純文字信，帶 In-Reply-To／References 接在原信後面。沒金鑰或金鑰錯＝401；沒設 Secret＝503（入口關閉）。
+`ticket` 查 KV `sm:<票號>`（support-mail 寫入）取收件地址與原信 Message-ID。
+Worker Secret `SUPPORT_REPLY_KEY`（與 leo21c credential `support_reply_key` 同值）；可選 var `SUPPORT_REPLY_FROM`（預設 support@arcrun.dev）。
+每小時上限 60 封。離線測試：`node --test landing/test/*.test.mjs`。

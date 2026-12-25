@@ -1,0 +1,1362 @@
+[
+  {
+    "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "note": "如果愛因斯坦失憶了：為什麼企業「 AI 知識庫 」要像樂高一樣原子化？",
+    "input_sha": "d14c11966450",
+    "input_chars": 7430,
+    "ok": true,
+    "ms": 9059,
+    "usage": {
+      "prompt_tokens": 4899,
+      "completion_tokens": 347,
+      "total_tokens": 5246,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 147.06182861328125
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 7,
+      "points_in_range": true,
+      "entities_count": 3,
+      "rel_lines": 4,
+      "rel_valid": 4,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.38,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 586
+    }
+  },
+  {
+    "model": "@cf/ibm-granite/granite-4.0-h-micro",
+    "note": "如果愛因斯坦失憶了：為什麼企業「 AI 知識庫 」要像樂高一樣原子化？",
+    "input_sha": "d14c11966450",
+    "input_chars": 7430,
+    "ok": true,
+    "ms": 34572,
+    "usage": {
+      "prompt_tokens": 8612,
+      "completion_tokens": 1051,
+      "total_tokens": 9663,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 23.95318075
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 4,
+      "points_in_range": true,
+      "entities_count": 6,
+      "rel_lines": 4,
+      "rel_valid": 4,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 873
+    }
+  },
+  {
+    "model": "@cf/zai-org/glm-4.7-flash",
+    "note": "如果愛因斯坦失憶了：為什麼企業「 AI 知識庫 」要像樂高一樣原子化？",
+    "input_sha": "d14c11966450",
+    "input_chars": 7430,
+    "ok": true,
+    "ms": 44580,
+    "usage": {
+      "prompt_tokens": 6026,
+      "completion_tokens": 2048,
+      "total_tokens": 8074,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 107.6902
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": false,
+      "points_count": 4,
+      "points_in_range": true,
+      "entities_count": 0,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 295
+    }
+  },
+  {
+    "model": "@cf/qwen/qwen3-30b-a3b-fp8",
+    "note": "如果愛因斯坦失憶了：為什麼企業「 AI 知識庫 」要像樂高一樣原子化？",
+    "input_sha": "d14c11966450",
+    "input_chars": 7430,
+    "ok": true,
+    "ms": 8427,
+    "usage": {
+      "prompt_tokens": 5429,
+      "completion_tokens": 1222,
+      "total_tokens": 6651,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 62.347023010253906
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 11,
+      "points_in_range": true,
+      "entities_count": 5,
+      "rel_lines": 8,
+      "rel_valid": 8,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.38,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 2,
+      "marker_found": true,
+      "card_chars": 892
+    }
+  },
+  {
+    "model": "@cf/meta/llama-3.2-3b-instruct",
+    "note": "如果愛因斯坦失憶了：為什麼企業「 AI 知識庫 」要像樂高一樣原子化？",
+    "input_sha": "d14c11966450",
+    "input_chars": 7430,
+    "ok": true,
+    "ms": 2560,
+    "usage": {
+      "prompt_tokens": 5914,
+      "completion_tokens": 430,
+      "total_tokens": 6344,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 40.45392608642578
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 5,
+      "points_in_range": true,
+      "entities_count": 4,
+      "rel_lines": 6,
+      "rel_valid": 3,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.5,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 579
+    }
+  },
+  {
+    "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "note": "停！後退 10 步",
+    "input_sha": "7201b39263bd",
+    "input_chars": 2291,
+    "ok": true,
+    "ms": 4837,
+    "usage": {
+      "prompt_tokens": 1656,
+      "completion_tokens": 261,
+      "total_tokens": 1917,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 60.81545639038086
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 6,
+      "points_in_range": true,
+      "entities_count": 2,
+      "rel_lines": 5,
+      "rel_valid": 5,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.2,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 402
+    }
+  },
+  {
+    "model": "@cf/ibm-granite/granite-4.0-h-micro",
+    "note": "停！後退 10 步",
+    "input_sha": "7201b39263bd",
+    "input_chars": 2291,
+    "ok": true,
+    "ms": 9080,
+    "usage": {
+      "prompt_tokens": 2721,
+      "completion_tokens": 255,
+      "total_tokens": 2976,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 6.78523101
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 3,
+      "points_in_range": true,
+      "entities_count": 2,
+      "rel_lines": 1,
+      "rel_valid": 1,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 204
+    }
+  },
+  {
+    "model": "@cf/zai-org/glm-4.7-flash",
+    "note": "停！後退 10 步",
+    "input_sha": "7201b39263bd",
+    "input_chars": 2291,
+    "ok": true,
+    "ms": 50959,
+    "usage": {
+      "prompt_tokens": 1902,
+      "completion_tokens": 2048,
+      "total_tokens": 3950,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 85.0082
+    },
+    "score": {
+      "starts_with_title": false,
+      "has_all_sections": false,
+      "points_count": 0,
+      "points_in_range": false,
+      "entities_count": 0,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": false,
+      "card_chars": 0
+    }
+  },
+  {
+    "model": "@cf/qwen/qwen3-30b-a3b-fp8",
+    "note": "停！後退 10 步",
+    "input_sha": "7201b39263bd",
+    "input_chars": 2291,
+    "ok": true,
+    "ms": 5094,
+    "usage": {
+      "prompt_tokens": 1820,
+      "completion_tokens": 960,
+      "total_tokens": 2780,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 37.672515869140625
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 12,
+      "points_in_range": true,
+      "entities_count": 3,
+      "rel_lines": 8,
+      "rel_valid": 8,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.25,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 2,
+      "marker_found": true,
+      "card_chars": 635
+    }
+  },
+  {
+    "model": "@cf/meta/llama-3.2-3b-instruct",
+    "note": "停！後退 10 步",
+    "input_sha": "7201b39263bd",
+    "input_chars": 2291,
+    "ok": true,
+    "ms": 1518,
+    "usage": {
+      "prompt_tokens": 1882,
+      "completion_tokens": 184,
+      "total_tokens": 2066,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 14.310820579528809
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 4,
+      "points_in_range": true,
+      "entities_count": 3,
+      "rel_lines": 3,
+      "rel_valid": 3,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 1,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 278
+    }
+  },
+  {
+    "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "note": "我學習時間管理的歷程",
+    "input_sha": "2ba167ceb59d",
+    "input_chars": 3376,
+    "ok": true,
+    "ms": 7295,
+    "usage": {
+      "prompt_tokens": 1932,
+      "completion_tokens": 435,
+      "total_tokens": 2367,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 81.03546142578125
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 10,
+      "points_in_range": true,
+      "entities_count": 5,
+      "rel_lines": 7,
+      "rel_valid": 7,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.5,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 905
+    }
+  },
+  {
+    "model": "@cf/ibm-granite/granite-4.0-h-micro",
+    "note": "我學習時間管理的歷程",
+    "input_sha": "2ba167ceb59d",
+    "input_chars": 3376,
+    "ok": true,
+    "ms": 27538,
+    "usage": {
+      "prompt_tokens": 3132,
+      "completion_tokens": 784,
+      "total_tokens": 3916,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 12.79260984
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": false,
+      "points_count": 6,
+      "points_in_range": true,
+      "entities_count": 5,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 795
+    }
+  },
+  {
+    "model": "@cf/zai-org/glm-4.7-flash",
+    "note": "我學習時間管理的歷程",
+    "input_sha": "2ba167ceb59d",
+    "input_chars": 3376,
+    "ok": true,
+    "ms": 50548,
+    "usage": {
+      "prompt_tokens": 2235,
+      "completion_tokens": 2048,
+      "total_tokens": 4283,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 86.83970000000001
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": false,
+      "points_count": 4,
+      "points_in_range": true,
+      "entities_count": 0,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 371
+    }
+  },
+  {
+    "model": "@cf/qwen/qwen3-30b-a3b-fp8",
+    "note": "我學習時間管理的歷程",
+    "input_sha": "2ba167ceb59d",
+    "input_chars": 3376,
+    "ok": true,
+    "ms": 8236,
+    "usage": {
+      "prompt_tokens": 2108,
+      "completion_tokens": 1278,
+      "total_tokens": 3386,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 48.695377349853516
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 10,
+      "points_in_range": true,
+      "entities_count": 5,
+      "rel_lines": 7,
+      "rel_valid": 7,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.71,
+      "simplified_chars": 0,
+      "english_lines": 1,
+      "think_leak": false,
+      "preamble_chars": 2,
+      "marker_found": true,
+      "card_chars": 1035
+    }
+  },
+  {
+    "model": "@cf/meta/llama-3.2-3b-instruct",
+    "note": "我學習時間管理的歷程",
+    "input_sha": "2ba167ceb59d",
+    "input_chars": 3376,
+    "ok": true,
+    "ms": 2684,
+    "usage": {
+      "prompt_tokens": 2246,
+      "completion_tokens": 342,
+      "total_tokens": 2588,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 20.809181213378906
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 5,
+      "points_in_range": true,
+      "entities_count": 4,
+      "rel_lines": 6,
+      "rel_valid": 6,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.67,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 672
+    }
+  },
+  {
+    "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "note": "用 Google 試算表 QUERY 複雜篩選 FILTER",
+    "input_sha": "242def7d5e1e",
+    "input_chars": 7585,
+    "ok": true,
+    "ms": 10069,
+    "usage": {
+      "prompt_tokens": 4539,
+      "completion_tokens": 404,
+      "total_tokens": 4943,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 142.6300048828125
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 10,
+      "points_in_range": true,
+      "entities_count": 3,
+      "rel_lines": 3,
+      "rel_valid": 3,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.5,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 685
+    }
+  },
+  {
+    "model": "@cf/ibm-granite/granite-4.0-h-micro",
+    "note": "用 Google 試算表 QUERY 複雜篩選 FILTER",
+    "input_sha": "242def7d5e1e",
+    "input_chars": 7585,
+    "ok": true,
+    "ms": 18755,
+    "usage": {
+      "prompt_tokens": 7229,
+      "completion_tokens": 479,
+      "total_tokens": 7708,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 16.01050021
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 2,
+      "points_in_range": false,
+      "entities_count": 2,
+      "rel_lines": 4,
+      "rel_valid": 1,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 528
+    }
+  },
+  {
+    "model": "@cf/zai-org/glm-4.7-flash",
+    "note": "用 Google 試算表 QUERY 複雜篩選 FILTER",
+    "input_sha": "242def7d5e1e",
+    "input_chars": 7585,
+    "ok": true,
+    "ms": 43261,
+    "usage": {
+      "prompt_tokens": 5431,
+      "completion_tokens": 2048,
+      "total_tokens": 7479,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 104.4177
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": false,
+      "points_count": 4,
+      "points_in_range": true,
+      "entities_count": 0,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 271
+    }
+  },
+  {
+    "model": "@cf/qwen/qwen3-30b-a3b-fp8",
+    "note": "用 Google 試算表 QUERY 複雜篩選 FILTER",
+    "input_sha": "242def7d5e1e",
+    "input_chars": 7585,
+    "ok": true,
+    "ms": 11651,
+    "usage": {
+      "prompt_tokens": 5102,
+      "completion_tokens": 962,
+      "total_tokens": 6064,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 52.91134262084961
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 12,
+      "points_in_range": true,
+      "entities_count": 4,
+      "rel_lines": 8,
+      "rel_valid": 8,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.5,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 2,
+      "marker_found": true,
+      "card_chars": 943
+    }
+  },
+  {
+    "model": "@cf/meta/llama-3.2-3b-instruct",
+    "note": "用 Google 試算表 QUERY 複雜篩選 FILTER",
+    "input_sha": "242def7d5e1e",
+    "input_chars": 7585,
+    "ok": true,
+    "ms": 4863,
+    "usage": {
+      "prompt_tokens": 5236,
+      "completion_tokens": 332,
+      "total_tokens": 5568,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 34.331932067871094
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 6,
+      "points_in_range": true,
+      "entities_count": 2,
+      "rel_lines": 5,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 506
+    }
+  },
+  {
+    "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "note": "消磨番茄時間小休息的 3 種方法",
+    "input_sha": "6808df1e2027",
+    "input_chars": 2348,
+    "ok": true,
+    "ms": 4727,
+    "usage": {
+      "prompt_tokens": 1698,
+      "completion_tokens": 261,
+      "total_tokens": 1959,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 61.84636688232422
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 5,
+      "points_in_range": true,
+      "entities_count": 2,
+      "rel_lines": 5,
+      "rel_valid": 5,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.5,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 428
+    }
+  },
+  {
+    "model": "@cf/ibm-granite/granite-4.0-h-micro",
+    "note": "消磨番茄時間小休息的 3 種方法",
+    "input_sha": "6808df1e2027",
+    "input_chars": 2348,
+    "ok": true,
+    "ms": 12922,
+    "usage": {
+      "prompt_tokens": 2958,
+      "completion_tokens": 396,
+      "total_tokens": 3354,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 8.58292896
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": false,
+      "points_count": 3,
+      "points_in_range": true,
+      "entities_count": 3,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 315
+    }
+  },
+  {
+    "model": "@cf/zai-org/glm-4.7-flash",
+    "note": "消磨番茄時間小休息的 3 種方法",
+    "input_sha": "6808df1e2027",
+    "input_chars": 2348,
+    "ok": true,
+    "ms": 50239,
+    "usage": {
+      "prompt_tokens": 2018,
+      "completion_tokens": 2048,
+      "total_tokens": 4066,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 85.64620000000001
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": false,
+      "points_count": 1,
+      "points_in_range": false,
+      "entities_count": 0,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 87
+    }
+  },
+  {
+    "model": "@cf/qwen/qwen3-30b-a3b-fp8",
+    "note": "消磨番茄時間小休息的 3 種方法",
+    "input_sha": "6808df1e2027",
+    "input_chars": 2348,
+    "ok": true,
+    "ms": 6579,
+    "usage": {
+      "prompt_tokens": 1811,
+      "completion_tokens": 984,
+      "total_tokens": 2795,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 38.3622932434082
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 8,
+      "points_in_range": true,
+      "entities_count": 3,
+      "rel_lines": 6,
+      "rel_valid": 6,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 1,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 2,
+      "marker_found": true,
+      "card_chars": 562
+    }
+  },
+  {
+    "model": "@cf/meta/llama-3.2-3b-instruct",
+    "note": "消磨番茄時間小休息的 3 種方法",
+    "input_sha": "6808df1e2027",
+    "input_chars": 2348,
+    "ok": true,
+    "ms": 1532,
+    "usage": {
+      "prompt_tokens": 2038,
+      "completion_tokens": 165,
+      "total_tokens": 2203,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 14.45323371887207
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 3,
+      "points_in_range": true,
+      "entities_count": 1,
+      "rel_lines": 1,
+      "rel_valid": 1,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0.5,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 204
+    }
+  },
+  {
+    "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "note": "掌握情報比做事重要",
+    "input_sha": "9acd98b44f85",
+    "input_chars": 2173,
+    "ok": true,
+    "ms": 6430,
+    "usage": {
+      "prompt_tokens": 1569,
+      "completion_tokens": 386,
+      "total_tokens": 1955,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 68.3390884399414
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 9,
+      "points_in_range": true,
+      "entities_count": 3,
+      "rel_lines": 6,
+      "rel_valid": 6,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.25,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 647
+    }
+  },
+  {
+    "model": "@cf/ibm-granite/granite-4.0-h-micro",
+    "note": "掌握情報比做事重要",
+    "input_sha": "9acd98b44f85",
+    "input_chars": 2173,
+    "ok": true,
+    "ms": 15204,
+    "usage": {
+      "prompt_tokens": 2967,
+      "completion_tokens": 428,
+      "total_tokens": 3395,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 8.921870460000001
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": false,
+      "points_count": 6,
+      "points_in_range": true,
+      "entities_count": 4,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 369
+    }
+  },
+  {
+    "model": "@cf/zai-org/glm-4.7-flash",
+    "note": "掌握情報比做事重要",
+    "input_sha": "9acd98b44f85",
+    "input_chars": 2173,
+    "ok": true,
+    "ms": 53411,
+    "usage": {
+      "prompt_tokens": 1849,
+      "completion_tokens": 2048,
+      "total_tokens": 3897,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 84.7167
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": false,
+      "points_count": 4,
+      "points_in_range": true,
+      "entities_count": 0,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 192
+    }
+  },
+  {
+    "model": "@cf/qwen/qwen3-30b-a3b-fp8",
+    "note": "掌握情報比做事重要",
+    "input_sha": "9acd98b44f85",
+    "input_chars": 2173,
+    "ok": true,
+    "ms": 7011,
+    "usage": {
+      "prompt_tokens": 1639,
+      "completion_tokens": 514,
+      "total_tokens": 2153,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 23.24372100830078
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 10,
+      "points_in_range": true,
+      "entities_count": 6,
+      "rel_lines": 8,
+      "rel_valid": 8,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.69,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 2,
+      "marker_found": true,
+      "card_chars": 742
+    }
+  },
+  {
+    "model": "@cf/meta/llama-3.2-3b-instruct",
+    "note": "掌握情報比做事重要",
+    "input_sha": "9acd98b44f85",
+    "input_chars": 2173,
+    "ok": true,
+    "ms": 6354,
+    "usage": {
+      "prompt_tokens": 1930,
+      "completion_tokens": 1417,
+      "total_tokens": 3347,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 52.108192443847656
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": false,
+      "points_count": 31,
+      "points_in_range": false,
+      "entities_count": 0,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 1699
+    }
+  },
+  {
+    "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "note": "Build ZK with Logseq",
+    "input_sha": "908c5c6c09b9",
+    "input_chars": 2020,
+    "ok": true,
+    "ms": 4465,
+    "usage": {
+      "prompt_tokens": 1304,
+      "completion_tokens": 278,
+      "total_tokens": 1582,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 53.48909378051758
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 7,
+      "points_in_range": true,
+      "entities_count": 2,
+      "rel_lines": 6,
+      "rel_valid": 6,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.83,
+      "simplified_chars": 0,
+      "english_lines": 4,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 659
+    }
+  },
+  {
+    "model": "@cf/ibm-granite/granite-4.0-h-micro",
+    "note": "Build ZK with Logseq",
+    "input_sha": "908c5c6c09b9",
+    "input_chars": 2020,
+    "ok": true,
+    "ms": 21105,
+    "usage": {
+      "prompt_tokens": 2082,
+      "completion_tokens": 655,
+      "total_tokens": 2737,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 9.86344227
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": false,
+      "points_count": 4,
+      "points_in_range": true,
+      "entities_count": 6,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 1,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 779
+    }
+  },
+  {
+    "model": "@cf/zai-org/glm-4.7-flash",
+    "note": "Build ZK with Logseq",
+    "input_sha": "908c5c6c09b9",
+    "input_chars": 2020,
+    "ok": true,
+    "ms": 42493,
+    "usage": {
+      "prompt_tokens": 1538,
+      "completion_tokens": 2048,
+      "total_tokens": 3586,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 83.0062
+    },
+    "score": {
+      "starts_with_title": false,
+      "has_all_sections": false,
+      "points_count": 0,
+      "points_in_range": false,
+      "entities_count": 0,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": false,
+      "card_chars": 0
+    }
+  },
+  {
+    "model": "@cf/qwen/qwen3-30b-a3b-fp8",
+    "note": "Build ZK with Logseq",
+    "input_sha": "908c5c6c09b9",
+    "input_chars": 2020,
+    "ok": true,
+    "ms": 9335,
+    "usage": {
+      "prompt_tokens": 1483,
+      "completion_tokens": 1021,
+      "total_tokens": 2504,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 37.97299575805664
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 9,
+      "points_in_range": true,
+      "entities_count": 7,
+      "rel_lines": 8,
+      "rel_valid": 8,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.56,
+      "simplified_chars": 0,
+      "english_lines": 2,
+      "think_leak": false,
+      "preamble_chars": 2,
+      "marker_found": true,
+      "card_chars": 1046
+    }
+  },
+  {
+    "model": "@cf/meta/llama-3.2-3b-instruct",
+    "note": "Build ZK with Logseq",
+    "input_sha": "908c5c6c09b9",
+    "input_chars": 2020,
+    "ok": true,
+    "ms": 5651,
+    "usage": {
+      "prompt_tokens": 1517,
+      "completion_tokens": 252,
+      "total_tokens": 1769,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 14.6951322555542
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 4,
+      "points_in_range": true,
+      "entities_count": 2,
+      "rel_lines": 4,
+      "rel_valid": 4,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.63,
+      "simplified_chars": 0,
+      "english_lines": 2,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 508
+    }
+  },
+  {
+    "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "note": "2026_07_14 日誌",
+    "input_sha": "806d42f64aef",
+    "input_chars": 1607,
+    "ok": true,
+    "ms": 6948,
+    "usage": {
+      "prompt_tokens": 1112,
+      "completion_tokens": 380,
+      "total_tokens": 1492,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 56.658180236816406
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 7,
+      "points_in_range": true,
+      "entities_count": 4,
+      "rel_lines": 4,
+      "rel_valid": 4,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.5,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 653
+    }
+  },
+  {
+    "model": "@cf/ibm-granite/granite-4.0-h-micro",
+    "note": "2026_07_14 日誌",
+    "input_sha": "806d42f64aef",
+    "input_chars": 1607,
+    "ok": true,
+    "ms": 12984,
+    "usage": {
+      "prompt_tokens": 1774,
+      "completion_tokens": 355,
+      "total_tokens": 2129,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 6.34111199
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": false,
+      "points_count": 6,
+      "points_in_range": true,
+      "entities_count": 0,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 401
+    }
+  },
+  {
+    "model": "@cf/zai-org/glm-4.7-flash",
+    "note": "2026_07_14 日誌",
+    "input_sha": "806d42f64aef",
+    "input_chars": 1607,
+    "ok": true,
+    "ms": 59224,
+    "usage": {
+      "prompt_tokens": 1315,
+      "completion_tokens": 2048,
+      "total_tokens": 3363,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 81.7797
+    },
+    "score": {
+      "starts_with_title": false,
+      "has_all_sections": false,
+      "points_count": 0,
+      "points_in_range": false,
+      "entities_count": 0,
+      "rel_lines": 0,
+      "rel_valid": 0,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": false,
+      "card_chars": 0
+    }
+  },
+  {
+    "model": "@cf/qwen/qwen3-30b-a3b-fp8",
+    "note": "2026_07_14 日誌",
+    "input_sha": "806d42f64aef",
+    "input_chars": 1607,
+    "ok": true,
+    "ms": 13808,
+    "usage": {
+      "prompt_tokens": 1263,
+      "completion_tokens": 1232,
+      "total_tokens": 2495,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 43.385765075683594
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 10,
+      "points_in_range": true,
+      "entities_count": 6,
+      "rel_lines": 8,
+      "rel_valid": 8,
+      "rel_valid_in_range": true,
+      "rel_entity_consistency": 0.56,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 2,
+      "marker_found": true,
+      "card_chars": 896
+    }
+  },
+  {
+    "model": "@cf/meta/llama-3.2-3b-instruct",
+    "note": "2026_07_14 日誌",
+    "input_sha": "806d42f64aef",
+    "input_chars": 1607,
+    "ok": true,
+    "ms": 4323,
+    "usage": {
+      "prompt_tokens": 1282,
+      "completion_tokens": 678,
+      "total_tokens": 1960,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "neurons": 26.590606689453125
+    },
+    "score": {
+      "starts_with_title": true,
+      "has_all_sections": true,
+      "points_count": 24,
+      "points_in_range": false,
+      "entities_count": 1,
+      "rel_lines": 1,
+      "rel_valid": 1,
+      "rel_valid_in_range": false,
+      "rel_entity_consistency": 0,
+      "simplified_chars": 0,
+      "english_lines": 0,
+      "think_leak": false,
+      "preamble_chars": 0,
+      "marker_found": true,
+      "card_chars": 995
+    }
+  }
+]

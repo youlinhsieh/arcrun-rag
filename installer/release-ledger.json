@@ -2313,7 +2313,89 @@
    "fingerprint": "0247d15590a4da2585b7844dfa5c724f746c12f13f15fbc11abbe58cd636f799",
    "built": "2026-12-21",
    "shipped": {
-    "stage": "2026-12-21T12:59:58.391Z"
+    "stage": "2026-12-21T12:59:58.391Z",
+    "prod": "2026-12-22T11:24:57.524Z"
+   }
+  },
+  "1.4.480": {
+   "commit": "6dc266ce2bfd44e6b876d2e16c1bc389c5a05ed4",
+   "fingerprint": "168a6d95fd4adc8a53dc473337c866b11d4341cbf14ce582f7ee973a8779767a",
+   "built": "2026-12-23",
+   "shipped": {
+    "stage": "2026-12-23T06:27:55.721Z"
+   }
+  },
+  "1.4.481": {
+   "commit": "89bad0ab5dde6c5267717fce4ad3fe0cd9527b93",
+   "fingerprint": "2b450bf3a427a88621b9f3d35ad939191e692d053ea2462d1f4bd1d5de8cf4f9",
+   "built": "2026-12-23",
+   "shipped": {
+    "stage": "2026-12-23T07:08:42.823Z"
+   }
+  },
+  "1.4.482": {
+   "commit": "c6736c5a2f8cd76fccfbd70edfe4081dec959f2f",
+   "fingerprint": "6562e4f3aab84e73d5bf0e020c19eb96b72839898cc05661f920e2dcaf35905d",
+   "built": "2026-12-23",
+   "shipped": {
+    "stage": "2026-12-23T19:49:48.782Z"
+   }
+  },
+  "1.4.483": {
+   "commit": "433f72fb21548bbd6ee1a33d9e837404805f7a84",
+   "fingerprint": "177a1be11b5236431900960bbe4de3bafe121d5f83bbab4e7432c42f1d35e5cc",
+   "built": "2026-12-23",
+   "shipped": {
+    "stage": "2026-12-23T20:55:38.256Z"
+   }
+  },
+  "1.4.484": {
+   "commit": "175ce0fb7cbd2f393e0b6ee3261b88272aaaf7a3",
+   "fingerprint": "6562e4f3aab84e73d5bf0e020c19eb96b72839898cc05661f920e2dcaf35905d",
+   "built": "2026-12-23",
+   "shipped": {
+    "stage": "2026-12-23T21:40:21.081Z"
+   }
+  },
+  "1.4.485": {
+   "commit": "18e370c2f482dfba41a7c4252eb6c472a8fe0962",
+   "fingerprint": "bca21491f9234a3bd7629ec7a4c897f03b927d16f3e20a7f26b37531cd7b6604",
+   "built": "2026-12-24",
+   "shipped": {
+    "stage": "2026-12-24T01:31:06.583Z"
+   }
+  },
+  "1.4.486": {
+   "commit": "5cee6541051613a43e5cde7c0ad990304a4fdc51",
+   "fingerprint": "43d1d3ad5019c9102e894a963637986463d90233b010b8d104773bb662018a4e",
+   "built": "2026-12-24",
+   "shipped": {
+    "stage": "2026-12-24T02:49:13.228Z",
+    "prod": "2026-12-24T03:39:09.828Z"
+   }
+  },
+  "1.4.487": {
+   "commit": "175ce0fb7cbd2f393e0b6ee3261b88272aaaf7a3",
+   "fingerprint": "6562e4f3aab84e73d5bf0e020c19eb96b72839898cc05661f920e2dcaf35905d",
+   "built": "2026-12-24",
+   "shipped": {
+    "stage": "2026-12-24T03:33:17.592Z"
+   }
+  },
+  "1.4.488": {
+   "commit": "7e312914b41b360a559926ed97fe934054f0eff4",
+   "fingerprint": "1324df8d53d77001d6ae8cce5fe74451320c063ca954849d1cd946ada164a956",
+   "built": "2026-12-24",
+   "shipped": {
+    "stage": "2026-12-24T06:18:11.153Z"
+   }
+  },
+  "1.4.489": {
+   "commit": "b2d3fa815ff88444ee5022c768936adec77678e8",
+   "fingerprint": "505d834a4cb3cd78538eea0368e1ea7725492852d53043c73c31b905f3274463",
+   "built": "2026-12-24",
+   "shipped": {
+    "stage": "2026-12-24T07:40:27.420Z"
    }
   }
  }

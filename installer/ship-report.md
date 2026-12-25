@@ -1,8 +1,8 @@
-出貨報告　release 1.4.477／小幫手 0.18.142／安裝器 1.0.143　共 29 站（上次（1.4.476／小幫手 0.18.142／安裝器 1.0.143）29 站　無增減）
-來源（stage）＝Arcrun@9deee1ba9f01　｜　來源（prod）＝（未出）
+出貨報告　release 1.4.489／小幫手 0.18.142／安裝器 1.0.144　共 29 站（上次（1.4.486／小幫手 0.18.141／安裝器 1.0.143）29 站　無增減）
+來源（stage）＝Arcrun@eba3caedb958　｜　來源（prod）＝（未出）
 機器（stage）＝b603c18c637e　｜　機器（prod）＝（未出）
 
-🧾 stage 佇列：上一顆（線上當時）＝9deee1ba9f01；這版多帶 1 筆，票：inkstone/Arcrun#716
+🧾 stage 佇列：上一顆（線上當時）＝a67481cc4591；這版多帶 84 筆，票：inkstone/Arcrun#779 inkstone/Arcrun#737 #499 inkstone/arcrun-rag#494 inkstone/Arcrun#776 inkstone/Arcrun#765 inkstone/Arcrun#764 inkstone/Arcrun#731 inkstone/Arcrun#756 #718 #686 inkstone/Arcrun#701 inkstone/Arcrun#768 inkstone/Arcrun#761 inkstone/Arcrun#749 inkstone/Arcrun#755 inkstone/Arcrun#754 inkstone/ISEP#364 inkstone/Arcrun#760 inkstone/Arcrun#757 inkstone/Arcrun#758 inkstone/ISEP#338 inkstone/arcrun-rag#430 #428 inkstone/InkStoneCo#335 inkstone/Arcrun#751 #719 inkstone/Arcrun#725 #664
 
 | 件次 | 項目 | stage | prod |
 | --- | --- | --- | --- |
@@ -22,8 +22,8 @@
 | 14 | bundle repo 的 README 由零件清單算出來（不留會過期的手寫數字） | ⬜ | （未出） |
 | 15 | 把產物寫進 bundle repo 的版控 | ⬜ | （未出） |
 | 16 | 推上 bundle repo | ✅ | （未出） |
-| 17 | 換安裝器釘子（真身是 wrangler.toml 的 vars） | ⬜ | （未出） |
-| 18 | 部署安裝器（帳號由登錄簿釘死） | ⬜ | （未出） |
+| 17 | 換安裝器釘子（真身是 wrangler.toml 的 vars） | ✅ | （未出） |
+| 18 | 部署安裝器（帳號由登錄簿釘死） | ✅ | （未出） |
 | 19 | 建＋部署說明文件站（並驗它真的是這份原始碼建的） | ✅ | （未出） |
 | 20 | 部署郵差（忘記密碼代寄），並驗證它真的接得起來 | ✅ | （未出） |
 | 21 | 讓送貨管道拿到新版並確認它真的收斂了 | ✅ | （未出） |
@@ -36,17 +36,15 @@
 | 28 | 把這一版寫進 AHub 的 stage 現況（只在出貨那一下寫一次） | ✅ | （未出） |
 | 29 | 把這一版寫進 AHub 的 prod 現況（出 prod 那一下寫一次） | ⬜ | （未出） |
 
-真的做事的站：stage 20／29 站（與上次相同）　｜　prod （未出）
+真的做事的站：stage 22／29 站　｜　prod （未出）
 
-⬜ 跳過的站（9 筆）——**這一欄要自己看過**：「登錄簿宣告本目標沒這東西」與「已經是這一版、沒事可做」是正常，其他都要當成漏做：
+⬜ 跳過的站（7 筆）——**這一欄要自己看過**：「登錄簿宣告本目標沒這東西」與「已經是這一版、沒事可做」是正常，其他都要當成漏做：
    · stage｜daemon-sync：bundle 已委任 0.18.142；內容是否真的到位由下一站 daemon-check 逐檔查證
    · stage｜notes：已是最新：小幫手的「版本與更新」兩個平台都有按得動的「更新」鈕，最新版本看得到數字
    · stage｜visa-gate：stage 沒宣告 visaGate（不是 prod）：測試版不查簽證
    · stage｜readme：README 已是最新（零件清單與版本都沒變）
    · stage｜commit：工作區乾淨——這一版的產物已經在版控裡了
-   · stage｜pin：釘子沒動（built 2026-12-21）；安裝器原始碼指紋 03185c491a31（烙在 version.mjs，不寫這裡）
-   · stage｜deploy：線上已是 1.4.477／pin ff579e1／安裝器原始碼 03185c491a31 未變，且釘子沒動 ⇒ 不重複部署
-   · stage｜release-record：⏭ 內部版本物件｜安裝器 1.0.143 已存在：https://arcrun-cypher-executor.leo21c.workers.dev/inkstone/arcrun-rag/releases/tag/installer-1.0.143
+   · stage｜release-record：⏭ 內部版本物件｜安裝器 1.0.144 已存在：https://arcrun-cypher-executor.leo21c.workers.dev/inkstone/arcrun-rag/releases/tag/installer-1.0.144
    · stage｜prod-record：不是 prod 目標：不寫 prod 現況
 
 件數：stage 29 站　｜　prod （未出）
