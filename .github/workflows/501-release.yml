@@ -43,6 +43,7 @@ jobs:
       - name: 打 dmg（universal）
         working-directory: collector/cmd/arcrun-app
         run: |
+          (cd frontend && npm install && npm run build)
           bash build-dmg.sh
           ls -la dist/
           if [ -n "${APPLE_SECRETS_DIR:-}" ]; then
