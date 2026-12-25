@@ -63,7 +63,9 @@ setup_keychain() {
   # .cer 可能是 DER 或 PEM，兩種都試
   openssl x509 -inform DER -in "$CER_FILE" -out "$WORK/cert.pem" 2>/dev/null \
     || openssl x509 -in "$CER_FILE" -out "$WORK/cert.pem"
-  openssl pkcs12 -export -inkey "$KEY_FILE" -in "$WORK/cert.pem" -out "$WORK/id.p12" -passout "pass:$p12_pw" >/dev/null
+  # OpenSSL 3 預設加密 macOS security import 讀不了（MAC verification failed），要 -legacy；LibreSSL 沒這旗標就退回原樣
+  openssl pkcs12 -export -legacy -inkey "$KEY_FILE" -in "$WORK/cert.pem" -out "$WORK/id.p12" -passout "pass:$p12_pw" >/dev/null 2>&1 \
+    || openssl pkcs12 -export -inkey "$KEY_FILE" -in "$WORK/cert.pem" -out "$WORK/id.p12" -passout "pass:$p12_pw" >/dev/null
   security create-keychain -p "$KC_PW" "$KC"
   security set-keychain-settings -lut 3600 "$KC"
   security unlock-keychain -p "$KC_PW" "$KC"
