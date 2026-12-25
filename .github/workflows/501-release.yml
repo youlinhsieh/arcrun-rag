@@ -7,6 +7,11 @@
 name: release-501
 on:
   workflow_dispatch:
+    inputs:
+      check_submission:
+        description: '只查送審狀態（填 submission id）'
+        required: false
+        default: ''
   push:
     branches: ['claude/501-release-ci']
 permissions: { contents: read }
@@ -130,6 +135,7 @@ jobs:
           MS_STORE_CLIENT_ID: ${{ secrets.MS_STORE_CLIENT_ID }}
           MS_STORE_CLIENT_SECRET: ${{ secrets.MS_STORE_CLIENT_SECRET }}
           PYTHONUTF8: '1'
+          CHECK_SUBMISSION: ${{ inputs.check_submission }}
         run: python store-submit.py 9PD1JJ81FQ5P (Get-ChildItem dist-msix-*/*.msix).FullName
       - name: 留下 msix
         uses: actions/upload-artifact@v4

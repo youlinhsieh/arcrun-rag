@@ -34,6 +34,9 @@ def api(method, path, payload=None):
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read() or b"{}")
 
+if os.environ.get("CHECK_SUBMISSION"):
+    st, res = api("GET", f"/{APP}/submissions/{os.environ['CHECK_SUBMISSION']}/status")
+    print("status", st, res); sys.exit(0)
 st, app = api("GET", f"/{APP}")
 print("app", st, app.get("primaryName"), "pendingSubmission:", bool(app.get("pendingApplicationSubmission")))
 assert st == 200, app
@@ -54,7 +57,7 @@ for f in PACKAGES:
         "minimumDirectXVersion": "None", "minimumSystemRam": "None"})
 st, res = api("PUT", f"/{APP}/submissions/{sid}", sub)
 print("update", st)
-assert st == 200, res
+assert st in (200, 202), res
 
 with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tf:
     with zipfile.ZipFile(tf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -68,7 +71,7 @@ with urllib.request.urlopen(req, timeout=600) as r:
 
 st, res = api("POST", f"/{APP}/submissions/{sid}/commit")
 print("commit（按重新提交）", st, res)
-assert st == 200, res
+assert st in (200, 202), res
 for i in range(30):
     time.sleep(20)
     st, res = api("GET", f"/{APP}/submissions/{sid}/status")
