@@ -190,7 +190,15 @@ func trimRepetition(s string) (string, bool) {
 type imageReadOpts struct {
 	IsCached func(png []byte) bool
 	Budget   int
+	// Deadline：這一輪讀圖階段的總時限（0＝預設 imageReadPhaseLimit）。到時還沒讀的頁列入 Skipped，
+	// 下一輪從快取接著讀；不讓一份檔把整輪卡住（inkstone/arcrun-rag#487）。
+	Deadline time.Duration
+	// NoDeadline：連地端時不套雲端的總時限（inkstone/arcrun-rag#458，leo 2026-12-24）。
+	NoDeadline bool
 }
+
+// imageReadPhaseLimit：讀圖階段（畫圖＋每頁雲端讀圖）一輪的總時限。
+const imageReadPhaseLimit = 5 * time.Minute
 
 // readPDFImages 把 pages（PDF 頁序）逐頁畫圖、讀兩次、比對。
 // 雲端不支援讀圖（ErrImageReadUnsupported）⇒ 回 (nil, 該錯誤)，呼叫端退回舊行為。
@@ -236,6 +244,17 @@ func readPDFImagesOpts(data []byte, rep *PDFReadReport, pageName string, rd Imag
 			caps[t.Page] += "；" + t.Caption
 		}
 	}
+	limit := o.Deadline
+	if limit <= 0 {
+		limit = imageReadPhaseLimit
+	}
+	phaseEnd := time.Now().Add(limit)
+	if o.NoDeadline {
+		phaseEnd = time.Now().AddDate(10, 0, 0) // 地端：沒有總時限（只剩每輪名額）
+		evLog("檔 %s：讀圖階段開始（%d 頁含大圖，本輪最多新讀 %d 頁、連地端：不設總時限）", pageName, len(ordered), budget)
+	} else {
+		evLog("檔 %s：讀圖階段開始（%d 頁含大圖，本輪最多新讀 %d 頁、總時限 %v）", pageName, len(ordered), budget, limit)
+	}
 	newReads := 0
 	// 分批畫圖（一批最多 maxImageReadPages 張）：長檔不必一次把所有頁的 PNG 放進記憶體。
 	for start := 0; start < len(ordered); start += maxImageReadPages {
@@ -244,10 +263,14 @@ func readPDFImagesOpts(data []byte, rep *PDFReadReport, pageName string, rd Imag
 			end = len(ordered)
 		}
 		batch := ordered[start:end]
+		t0 := time.Now()
+		evLog("檔 %s：開始把第 %d–%d 頁畫成圖（%d dpi）", pageName, batch[0], batch[len(batch)-1], imageReadDPI)
 		pngs, rfail, err := renderPDFPagesPNG(data, batch, imageReadDPI)
 		if err != nil {
+			evLog("檔 %s：畫圖失敗（%v 後）：%s", pageName, time.Since(t0).Round(time.Millisecond), evErr(err))
 			return nil, err
 		}
+		evLog("檔 %s：畫圖完成，%d 頁成功、%d 頁失敗，花 %v", pageName, len(pngs), len(rfail), time.Since(t0).Round(time.Millisecond))
 		for p, e := range rfail {
 			res.Failed[p] = e
 		}
@@ -257,8 +280,9 @@ func readPDFImagesOpts(data []byte, rep *PDFReadReport, pageName string, rd Imag
 				continue
 			}
 			if o.IsCached == nil || !o.IsCached(png) {
-				if newReads >= budget {
+				if newReads >= budget || time.Now().After(phaseEnd) {
 					res.Skipped = append(res.Skipped, p)
+					evLog("檔 %s：第 %d 頁這一輪不讀（名額或時限用完），留到下一輪", pageName, p)
 					continue
 				}
 				newReads++
@@ -267,14 +291,18 @@ func readPDFImagesOpts(data []byte, rep *PDFReadReport, pageName string, rd Imag
 			if tablePage[p] {
 				req.Kind = ImageKindTable
 			}
+			evLog("檔 %s：第 %d 頁開始讀圖（第一次辨識）", pageName, p)
+			tRead := time.Now()
 			a, err := readOnceMore(rd, req)
 			if errors.Is(err, ErrImageReadUnsupported) {
 				return nil, err
 			}
 			if err != nil {
+				evLog("檔 %s：第 %d 頁讀圖失敗，花 %v：%s", pageName, p, time.Since(tRead).Round(time.Millisecond), evErr(err))
 				res.Failed[p] = err
 				continue
 			}
+			evLog("檔 %s：第 %d 頁第一次辨識完成，花 %v，%d 字", pageName, p, time.Since(tRead).Round(time.Millisecond), len([]rune(a)))
 			a, loopA := trimRepetition(a)
 			if strings.TrimSpace(a) == "" {
 				continue // 該頁沒有可讀的字（純照片等）
@@ -285,10 +313,13 @@ func readPDFImagesOpts(data []byte, rep *PDFReadReport, pageName string, rd Imag
 				continue
 			}
 			req.Pass = ImagePassCheck
+			evLog("檔 %s：第 %d 頁開始核對辨識（第二次）", pageName, p)
+			tCheck := time.Now()
 			b, err := readOnceMore(rd, req)
 			if errors.Is(err, ErrImageReadUnsupported) {
 				return nil, err
 			}
+			evLog("檔 %s：第 %d 頁核對辨識結束，花 %v，結果：%s", pageName, p, time.Since(tCheck).Round(time.Millisecond), evErr(err))
 			pr := ImagePageRead{Page: p, Text: strings.TrimSpace(a), Caption: caps[p]}
 			b, loopB := trimRepetition(b)
 			if err != nil {

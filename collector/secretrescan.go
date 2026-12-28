@@ -93,8 +93,6 @@ func rescanCardSecrets(cfg *DirectConfig, absRoot string, m *Manifest, dryRun bo
 			continue
 		}
 		libPath := path.Join(nodeFromKey(d.Node), filepath.ToSlash(d.Path))
-		multiCard := docWentThroughResumable(absRoot, libPath)
-
 		type fix struct {
 			idx     int
 			abs     string
@@ -141,13 +139,10 @@ func rescanCardSecrets(cfg *DirectConfig, absRoot string, m *Manifest, dryRun bo
 		pushFailed := false
 		if sent {
 			for _, f := range fixes {
-				if !f.changed || (f.idx > 0 && !multiCard) {
-					continue // 概念卡沒走續讀＝只落本機、雲端沒有
+				if !f.changed {
+					continue
 				}
 				cardData := f.body
-				if f.idx == 0 && !multiCard && len(d.Cards) > 1 {
-					cardData = unlinkUnsentConceptCards(cardData, conceptCardNames(d.Cards[1:]))
-				}
 				pageName := pageNameOf(libPath)
 				if f.idx > 0 {
 					pageName = pageNameOf(d.Cards[f.idx])

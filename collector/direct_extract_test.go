@@ -92,9 +92,9 @@ func TestDirectExtractorModeE2E(t *testing.T) {
 			t.Fatalf("wiki 產物未落地 %s：%v", rel, err)
 		}
 	}
-	// 上雲的是「總覽卡＋內容卡」兩張，都不含原文
-	if len(posted) != 2 {
-		t.Fatalf("應恰好 POST 兩張卡（總覽＋內容），got %d", len(posted))
+	// 上雲的是「總覽卡＋文件卡＋概念卡」三張（arcrun-rag#489：每張卡都上雲），都不含原文
+	if len(posted) != 3 {
+		t.Fatalf("應恰好 POST 三張卡（總覽＋文件＋概念），got %d", len(posted))
 	}
 	// inkstone/arcrun-rag#277：純文字檔的原文逐字進文件卡「## 原文段落」（和 PDF 的原文表格／條列同一條路），
 	// 這是產品要的行為，不是洩漏。邊界收窄成：原文只准出現在那一段，卡的其他部分（摘要、重點、概念卡）不得照抄；
@@ -113,9 +113,19 @@ func TestDirectExtractorModeE2E(t *testing.T) {
 	}
 	var contentCard map[string]any
 	for _, p := range posted {
-		if pn, _ := p["page_name"].(string); !strings.HasPrefix(pn, "資料夾總覽") {
+		if pn, _ := p["page_name"].(string); pn == "報銷規則" {
 			contentCard = p
 		}
+	}
+	// arcrun-rag#489：概念卡也上雲，用自己的 page_name（不跟文件卡互蓋）
+	conceptSent := false
+	for _, p := range posted {
+		if pn, _ := p["page_name"].(string); pn == "報銷規則·概念" {
+			conceptSent = true
+		}
+	}
+	if !conceptSent {
+		t.Fatal("概念卡沒有上雲")
 	}
 	if contentCard == nil {
 		t.Fatal("找不到內容卡")
@@ -124,12 +134,9 @@ func TestDirectExtractorModeE2E(t *testing.T) {
 	if !strings.Contains(cc, "## 摘要") || !strings.Contains(cc, "gloss:") {
 		t.Fatalf("card_content 不是規範形卡片：%.80s", cc)
 	}
-	// #280 c21932：概念卡沒上雲，送出的文件卡就不准有指向它的 [[連結]]（雲端會 card_not_found）。
-	if strings.Contains(cc, "[[報銷規則·概念]]") {
-		t.Fatalf("上雲的文件卡仍連到沒上雲的概念卡：\n%s", cc)
-	}
-	if !strings.Contains(cc, "報銷規則·概念") {
-		t.Fatalf("拆殼後概念名文字應保留：\n%s", cc)
+	// #280 c21932 → arcrun-rag#489：概念卡現在都上雲，文件卡指向它的 [[連結]] 在雲端讀得到，保留不拆。
+	if !strings.Contains(cc, "[[報銷規則·概念]]") {
+		t.Fatalf("概念卡已上雲，文件卡應保留連到它的 [[連結]]：\n%s", cc)
 	}
 	// path 必須是「原檔路徑」（takedown 比對鍵＋B4 溯源）——不是卡片路徑（07-24 第五枚坑）
 	if p, _ := contentCard["path"].(string); p != "報銷規則.md" {
@@ -143,7 +150,7 @@ func TestDirectExtractorModeE2E(t *testing.T) {
 	}
 	// 第二輪：原稿沒變 → 不重萃不重送（總覽卡雜湊相同也不重送）
 	results2, exit2, _ := RunDirectOnce(cfg, false)
-	if exit2 != 0 || len(results2) != 0 || len(posted) != 2 {
+	if exit2 != 0 || len(results2) != 0 || len(posted) != 3 {
 		t.Fatalf("第二輪應零事件：results=%+v posted=%d", results2, len(posted))
 	}
 }
@@ -204,8 +211,8 @@ func TestDirectExtractorRemovedClearsLocalCard(t *testing.T) {
 	if len(fileResults) != 1 || fileResults[0].Status != "removed" {
 		t.Fatalf("results=%+v", fileResults)
 	}
-	if len(takedowns) != 1 {
-		t.Fatalf("應恰好一次 takedown，got %d", len(takedowns))
+	if len(takedowns) != 2 { // arcrun-rag#489：文件卡＋概念卡各下架一次
+		t.Fatalf("應恰好兩次 takedown（文件卡＋概念卡），got %d", len(takedowns))
 	}
 	if pn, _ := takedowns[0]["page_name"].(string); pn != "報銷規則" {
 		t.Fatalf("takedown page_name=%q", pn)
@@ -309,8 +316,8 @@ func TestMultiAccountInheritsExtractor(t *testing.T) {
 
 	// 機器層有 Extractor；帳號層 AccountConfig 沒設（正是 t108 場景）
 	cfg := &DirectConfig{
-		Manifest:  filepath.Join(t.TempDir(), "m.json"),
-		Library:   "kb",
+		Manifest:       filepath.Join(t.TempDir(), "m.json"),
+		Library:        "kb",
 		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		CardIngestWF: "rag_ingest_card",
 		IngestWF:     "rag_ingest_direct",
@@ -372,7 +379,7 @@ func TestExtractorEmptyBlocksNonTextDirect(t *testing.T) {
 		WatchFolders: []string{root},
 		Manifest:     filepath.Join(t.TempDir(), "m.json"),
 		CypherURL:    srv.URL, Namespace: "demo", APIKey: "demo",
-		Library: "kb",
+		Library:        "kb",
 		NarrativeRoute: "cards", Extractor: "workers-ai", ExtractorExplicit: true,
 		IngestWF:   "rag_ingest_direct",
 		RemovedWF:  "rag_takedown_direct",
@@ -420,12 +427,12 @@ func TestT181DefaultsToWorkersAI(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			cfg := &DirectConfig{
-				WatchFolders:      []string{t.TempDir()},
-				Manifest:          filepath.Join(t.TempDir(), "m.json"),
-				CypherURL:         "https://unused.example",
-				Namespace:         "demo",
-				APIKey:            "demo",
-				NarrativeRoute: "cards", Extractor:         c.extractor,
+				WatchFolders:   []string{t.TempDir()},
+				Manifest:       filepath.Join(t.TempDir(), "m.json"),
+				CypherURL:      "https://unused.example",
+				Namespace:      "demo",
+				APIKey:         "demo",
+				NarrativeRoute: "cards", Extractor: c.extractor,
 				ExtractorExplicit: c.explicit,
 				MaxRemoved:        DefaultMaxRemovedRatio,
 			}

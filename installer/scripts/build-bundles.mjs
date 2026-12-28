@@ -272,6 +272,8 @@ async function main() {
     const stale = [];
     for (const [key, val] of Object.entries(merged.daemon)) {
       if (!val || typeof val !== 'object' || typeof val.file !== 'string') continue;
+      // Windows 走 Microsoft Store 的目標：舊 exe 留給舊版小幫手自更（verify 站要它在），不當殘留清掉（inkstone/Arcrun#839）。
+      if (key === 'win' && process.env.ARCRUN_WIN_VIA_STORE === '1') continue;
       if (!val.file.includes(ver)) { stale.push(`${key} → ${val.file}`); delete merged.daemon[key]; }
     }
     if (stale.length) {

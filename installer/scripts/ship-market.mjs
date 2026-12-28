@@ -8,6 +8,10 @@
  *   node installer/scripts/ship-market.mjs --target prod --ticket <票>    預演（prod）
  *   node installer/scripts/ship-market.mjs --target prod --confirm --ticket <owner/repo#N>
  *                                                                          prod：先問 AHub 這個**市集版**有沒有被簽核人放行，沒簽不翻指標
+ *   node installer/scripts/ship-market.mjs --target stage --verify-page [--app kb,ahub]
+ *                                                                          只讀不寫：重讀市集頁核對版號與「這一版新增」（stage 驗收／prod 簽核後單獨重讀）。
+ *                                                                          不給 --app＝讀線上指標 changes 裡 updated／added 的 App；給了＝讀那幾個（版號取線上目錄）
+ *   --allow-no-news <id,id>   明確放行「這個 App 這一版沒有『這一版新增』」（預設沒有就擋，inkstone/arcrun-rag#483）
  *   --source <Arcrun repo 路徑>  App 原稿來源（預設取 ship.targets.json 的 source.arcrunRepo，或環境變數 ARCRUN_SOURCE）
  *
  * 不做的事（刻意）：不重打零件包、不部署安裝器、不跑主程式出貨線、不動主程式版號與 /health。
@@ -21,9 +25,10 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   marketVersionOf, diffMarket, hasChanges, renderDiff, planMarket, publishMarket, assertMarketDeclared,
-  readLiveMarket, verifyLiveMarket, appendMarketLedger, readMarketLedger,
+  readLiveMarket, verifyLiveMarket, appVersions, appendMarketLedger, readMarketLedger,
 } from './market-line.mjs';
 import { cloudflareDeployEnv } from './cf-credential.mjs';
+import { appsToCheck, renderPageExpect, checkMarketPages, readPagesWithBrowser } from './market-page.mjs';
 import { checkTicketArmed, resolveArmTicket } from './ticket-arm-guard.mjs';
 // inkstone/Arcrun#613：市集線與主線（ship.mjs）用同一個 prepareShipEnv 取 AHub 權杖與 Artifacts 認證（D36，只碰名字）。
 //   以前市集線沒呼叫它 ⇒ 在雲端讀簽核看板永遠 401（token is required）。
@@ -49,6 +54,32 @@ async function main() {
     return 2;
   }
   assertMarketDeclared(T.market);
+  const allowNoNews = (arg('--allow-no-news') || '').split(',').map((x) => x.trim()).filter(Boolean);
+  // 市集頁讀回（inkstone/arcrun-rag#483）：App 不會出現在 GitHub，市集頁是唯一看得到「這次出了什麼」的地方。stage 與 prod 同一段。
+  const readBackPages = async (checks) => {
+    if (!checks.length) { console.log('市集頁讀回：這次沒有 updated／added 的 App，略過。'); return; }
+    if (!T.market.pageBase) throw new Error(`目標 ${targetName} 的 market 沒宣告 pageBase（市集頁網址，installer/ship.targets.json），無法讀頁核對。`);
+    console.log(`市集頁讀回｜${T.market.pageBase}/apps/<id>`);
+    const br = await readPagesWithBrowser();
+    try { await checkMarketPages({ pageBase: T.market.pageBase, checks, readPage: br.readPage, allowNoNews: allowNoNews, log: console.log }); }
+    finally { await br.close(); }
+    console.log(`✔ 市集頁讀回：${checks.map((c) => `${c.id}@${c.to}`).join('、')}`);
+  };
+
+  if (flag('--verify-page')) {
+    const live = await readLiveMarket({ installerBase: T.market.installerBase });
+    if (!live || !live.pointer) { console.error('線上還沒有市集指標，沒有可核對的上架。'); return 1; }
+    const only = (arg('--app') || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const vers = appVersions(live.index);
+    const checks = only.length
+      ? only.map((id) => ({ id, to: vers[id] && vers[id].version, kind: 'named' }))
+      : appsToCheck(live.pointer.changes);
+    const miss = checks.filter((c) => !c.to);
+    if (miss.length) { console.error(`線上目錄找不到這些 App 的版本：${miss.map((c) => c.id).join('、')}`); return 1; }
+    console.log(`只讀核對｜目標 ${targetName}｜市集版 ${live.pointer.version}`);
+    await readBackPages(checks);
+    return 0;
+  }
 
   const source = resolve(arg('--source') || process.env.ARCRUN_SOURCE || resolve(REPO_ROOT, cfg.source.arcrunRepo));
   const feedScript = join(source, 'app-market', 'build-feed.mjs');
@@ -83,6 +114,8 @@ async function main() {
   console.log(`市集上架線｜目標 ${targetName}｜${T.market.installerBase}/apps`);
   console.log(`線上現在：${live && live.pointer ? live.pointer.version : live ? '（還沒有市集指標；比較基準＝舊路目錄，即跟著零件包釘子走的那份）' : '（什麼都沒有，第一次上架）'}`);
   console.log(renderDiff(diff, marketVersion));
+  const pageChecks = appsToCheck(diff);
+  console.log('\n' + renderPageExpect(pageChecks, T.market.pageBase || '<pageBase 未宣告>'));
   const down = diff.filter((d) => d.kind === 'downgraded');
   if (down.length && !flag('--allow-downgrade')) {
     console.error(`\n✖ 這次會把線上的 ${down.map((d) => `${d.id} ${d.from}→${d.to}`).join('、')} 降版。多半是 App 原稿來源（${source}）不是最新的 main。\n  確定要降版（例如回退）才加 --allow-downgrade。`);
@@ -124,6 +157,9 @@ async function main() {
   // ⑤ 從用戶會走的那條路讀回來
   await verifyLiveMarket({ installerBase: T.market.installerBase, expect: plan.pointer });
   console.log(`✔ 從 ${T.market.installerBase}/apps 讀回：市集版 ${plan.pointer.version}`);
+
+  // ⑤之二 讀市集頁（版號＋這一版新增＋禁字）。對不上＝這次出貨沒完成，不落帳。
+  await readBackPages(pageChecks);
 
   // ⑥ 落帳（市集自己的帳，不進主程式的 release-ledger）
   const ledgerPath = join(REPO_ROOT, 'installer', 'market-ledger.json');

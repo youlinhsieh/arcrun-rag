@@ -416,3 +416,23 @@ test('⑱ localStamp 是本地時間不是 UTC（與 github-contact-log 同一�
   const d = new Date(2026, 7, 18, 9, 5, 3);
   assert.equal(localStamp(d), '2026-08-18 09:05:03');
 });
+
+test('⑲ 正式通道：Windows 走 Store，exe 停在舊版號不擋；stage 與 mac 照擋（arcrun-rag#475）', () => {
+  const base = judge({ ...factsOf(GOOD()) });
+  assert.equal(base.ok, true);
+  const stale = (key, channel) => {
+    const f = factsOf(GOOD());
+    f.channel = channel;
+    f.artifacts = f.artifacts.map((a) => (a.key === key ? { ...a, fileName: 'Arcrun-old-0.0.1' } : a));
+    return judge(f);
+  };
+  assert.equal(stale('win', 'prod').ok, true);
+  blockedBy(stale('win', 'stage'), 'filename-carries-version');
+  blockedBy(stale('mac', 'prod'), 'filename-carries-version');
+});
+
+function factsOf(spec) {
+  const s = scene(spec);
+  try { return collectFacts({ repoRoot: s.repo, bundlesDir: s.bundles, changelogRel: CHANGELOG_REL }); }
+  finally { s.cleanup(); }
+}

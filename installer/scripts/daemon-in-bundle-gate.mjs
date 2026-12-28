@@ -294,7 +294,11 @@ export function judge(facts) {
     `         ⇒ 安裝器就是拿 manifest 那個值驗下載完整性 ⇒ **全體使用者會裝不起來**。\n` +
     `           （這一項只有真的把檔案讀進來算才問得出來——抄 manifest 的數字永遠自洽。）`);
 
-  const wrongName = facts.artifacts.filter((a) => a.found && !a.fileName.includes(want));
+  // 正式通道的 Windows 一律走 Microsoft Store，不對外給 exe（leo 2026-12-19，inkstone/arcrun-rag#475；
+  // installer worker 的 publicDaemon）。manifest 裡那個 exe 使用者拿不到 ⇒ 它的檔名不要求跟版號走
+  // （leo 2026-12-28 拍板，inkstone/Arcrun#839）。存在／雜湊／非空照驗；stage 照舊全驗。
+  const wrongName = facts.artifacts.filter((a) => a.found && !a.fileName.includes(want)
+    && !(facts.channel === 'prod' && a.key === 'win'));
   add('filename-carries-version', '每個安裝檔的檔名帶著這一版的版本號',
     wrongName.length === 0,
     `版本號 ${want}`,

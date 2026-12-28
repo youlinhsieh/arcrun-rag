@@ -137,11 +137,14 @@ func prepareKey(cfg *directConfig, idx int) (reconnect bool, transient string) {
 	case ex.Key != "":
 		a.KbdbKey = ex.Key
 		collector.RegisterCypherKey(tenant, ex.Key)
-		if c, err := loadCfg(); err == nil && idx < len(c.Accounts) && c.Accounts[idx].CypherURL == a.CypherURL {
-			c.Accounts[idx].KbdbKey = ex.Key
-			if err := saveCfg(c); err != nil {
-				appLog("同步憑證已換成綁本人的，但寫回設定檔失敗（本次仍有效）：%v", err)
+		if err := updateCfg("同步憑證換成綁本人的", func(c *directConfig) (bool, error) {
+			if idx < len(c.Accounts) && c.Accounts[idx].CypherURL == a.CypherURL {
+				c.Accounts[idx].KbdbKey = ex.Key
+				return true, nil
 			}
+			return false, nil
+		}); err != nil {
+			appLog("同步憑證已換成綁本人的，但寫回設定檔失敗（本次仍有效）：%v", err)
 		}
 		return false, ""
 	case ex.Inactive:

@@ -17,6 +17,8 @@ export function dropStaleDaemonKeys(daemon, want) {
   for (const key of Object.keys(out)) {
     const v = out[key];
     if (!v || typeof v !== 'object' || typeof v.file !== 'string') continue;
+    // Windows 走 Store 的目標：舊 exe 條目留給舊版小幫手自更（inkstone/Arcrun#839）。
+    if (key === 'win' && process.env.ARCRUN_WIN_VIA_STORE === '1') continue;
     if (!v.file.includes(want)) {
       dropped.push(`${key}（${v.file}）`);
       delete out[key];

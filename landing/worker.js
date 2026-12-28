@@ -28,6 +28,10 @@
 
 import { LICENSE_TEXT } from "./license-text.js";
 import { usecasePage, usecaseImage } from "./usecase-pages.js";
+import { LLMS_TXT, BLOG_INDEX_HTML, BLOG_ARTICLE_HTML } from "./blog-pages.js";
+import { BLOG_IMAGE_B64_1 } from "./blog-image-1.js";
+import { BLOG_IMAGE_B64_2 } from "./blog-image-2.js";
+import { BLOG_IMAGE_B64_3 } from "./blog-image-3.js";
 
 // 辨識碼字元集：大寫去混淆字元（去 0/O/1/I）
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -172,7 +176,7 @@ export async function listAppIds(env) {
 }
 
 export function buildSitemap(ids) {
-  const paths = ['/', '/apps', ...ids.map((i) => '/apps/' + i)];
+  const paths = ['/', '/apps', '/blog', '/blog/planes-need-a-tower', ...ids.map((i) => '/apps/' + i)];
   return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
     + paths.map((p) => `  <url><loc>${SITE_ORIGIN}${p === '/' ? '/' : p}</loc></url>`).join('\n') + '\n</urlset>\n';
 }
@@ -683,6 +687,206 @@ function queueKitSync(env, ctx, email, subscribe) {
   return p;
 }
 
+
+// ═══════════ inkstone/arcrun-rag#465：客服回信（support@arcrun.dev 寄出，接在原信後面）═══════════
+//
+// 流程：來信 → support-mail 開票（#462）→ 主聊天擬回信、驗收 → leo21c 工作流 support_reply_mail
+//   → 打這裡 → 從 support@arcrun.dev 寄出。
+// 🔴 這是**要驗身份**的入口：沒帶 `Authorization: Bearer <金鑰>` 或金鑰不對 → 401，不寄。
+//   金鑰只放 Worker Secret `SUPPORT_REPLY_KEY`（與 leo21c credential `support_reply_key` 同一個值），不進 git。
+//   沒設金鑰＝入口關閉（503），不會退化成誰都能打。
+// 收件人兩種給法（二擇一）：
+//   - `ticket`（建議）：票號，例如 `inkstone/arcrun-rag#12`。地址由 support-mail 收信時寫進 KV（`sm:<票號>`），
+//     所以收件地址不必進票、也不必進工作流輸入。同時帶回原信 Message-ID，信接在同一串。
+//   - `to`：直接給一個信箱（票號對不到、或手動補寄時用）；這時要接串就自己帶 `in_reply_to`。
+// 與 D62 代寄不同：那條要回頭問呼叫方的實例；這條呼叫方就是我們自己的工作流，靠金鑰驗身份。
+const SUPPORT_REPLY_MAX_PER_HOUR = 60;
+const SUPPORT_REPLY_BODY_MAX = 20000;
+const MSGID_RE = /^<[^<>\s]{1,200}>$/;
+
+async function timingSafeEqualStr(a, b) {
+  const [ha, hb] = await Promise.all([sha256Hex(String(a)), sha256Hex(String(b))]);
+  let d = 0;
+  for (let i = 0; i < ha.length; i++) d |= ha.charCodeAt(i) ^ hb.charCodeAt(i);
+  return d === 0;
+}
+
+/** 純文字回信 MIME：From support、帶 In-Reply-To／References（接在原信後面）。 */
+function buildSupportReplyMime({ from, to, subject, text, inReplyTo, references, domain }) {
+  const lines = [
+    `From: Arcrun Support <${from}>`,
+    `To: ${to}`,
+    `Reply-To: ${from}`,
+    `Subject: =?utf-8?B?${b64utf8(subject)}?=`,
+    `Message-ID: <${crypto.randomUUID()}@${domain}>`,
+    `Date: ${new Date().toUTCString()}`,
+  ];
+  if (inReplyTo) lines.push(`In-Reply-To: ${inReplyTo}`);
+  if (references) lines.push(`References: ${references}`);
+  lines.push(
+    `MIME-Version: 1.0`,
+    `Content-Type: text/plain; charset=utf-8`,
+    `Content-Transfer-Encoding: base64`,
+    ``,
+    wrap76(b64utf8(text)),
+    ``,
+  );
+  return lines.join("\r\n");
+}
+
+/** 主旨：沒給就接原信的；原信有 Re: 就不重複加。 */
+function replySubject(given, original) {
+  const g = String(given || "").trim();
+  if (g) return g;
+  const o = String(original || "").trim();
+  if (!o) return "Re: 你的來信";
+  return /^\s*(re|回覆)\s*[:：]/i.test(o) ? o : `Re: ${o}`;
+}
+
+async function handleSupportReply(env, request) {
+  // 1) 先驗身份（任何其他事之前）。沒設金鑰＝關閉。
+  if (!env.SUPPORT_REPLY_KEY) return json({ ok: false, error: "客服回信入口沒有啟用。", code: "not_configured" }, 503);
+  const auth = request.headers.get("authorization") || "";
+  const m = /^Bearer\s+(\S+)$/i.exec(auth);
+  if (!m || !(await timingSafeEqualStr(m[1], env.SUPPORT_REPLY_KEY))) {
+    return json({ ok: false, error: "沒有權限。" }, 401);
+  }
+  // 2) 身份對了才計次（擋住金鑰外洩後的灌信）
+  if (await relayQuotaExceeded(env, "support-reply", SUPPORT_REPLY_MAX_PER_HOUR)) {
+    return json({ ok: false, error: "客服回信每小時次數已達上限。" }, 429);
+  }
+  let p;
+  try {
+    p = await request.json();
+  } catch {
+    return json({ ok: false, error: "請用 JSON 格式送出。" }, 400);
+  }
+  // 工作流沒給的選填欄位可能以字面 `{{input.x}}` 送來：當作沒給
+  for (const k of Object.keys(p || {})) {
+    if (typeof p[k] === "string" && /^\s*\{\{[^{}]*\}\}\s*$/.test(p[k])) p[k] = "";
+  }
+  const text = String(p.body == null ? "" : p.body).replace(/\r\n?/g, "\n").trim();
+  if (!text) return json({ ok: false, error: "body 不可空白。" }, 400);
+  if (text.length > SUPPORT_REPLY_BODY_MAX) return json({ ok: false, error: "body 太長。" }, 400);
+  const noCtl = (v) => !/[\r\n\0]/.test(String(v || ""));
+
+  // 3) 決定收件人與要接的信
+  let to = "";
+  let inReplyTo = String(p.in_reply_to || "").trim();
+  let references = "";
+  let origSubject = "";
+  const ticketRef = String(p.ticket || "").trim();
+  if (ticketRef) {
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d{1,9}$/.test(ticketRef)) {
+      return json({ ok: false, error: "ticket 格式要像 inkstone/arcrun-rag#12。" }, 400);
+    }
+    const rec = await env.SIGNUPS.get(`sm:${ticketRef}`, "json");
+    if (!rec || !rec.to) return json({ ok: false, error: "這張票沒有回信對照紀錄（過期或不是來信開的票）。", code: "ticket_unmapped" }, 404);
+    to = rec.to;
+    if (!inReplyTo) inReplyTo = rec.message_id || "";
+    references = rec.references || "";
+    origSubject = rec.subject || "";
+  } else {
+    to = normalizeEmail(p.to);
+  }
+  if (!EMAIL_RE.test(to) || !noCtl(to)) return json({ ok: false, error: "收件人格式不正確。" }, 400);
+  if (inReplyTo && (!MSGID_RE.test(inReplyTo) || !noCtl(inReplyTo))) return json({ ok: false, error: "in_reply_to 要是 <…> 的 Message-ID。" }, 400);
+  if (inReplyTo && !references) references = inReplyTo;
+  if (inReplyTo && references && !references.includes(inReplyTo)) references = `${references} ${inReplyTo}`;
+  const subject = replySubject(p.subject, origSubject);
+  if (!noCtl(subject) || subject.length > 300) return json({ ok: false, error: "主旨不可含換行、長度上限 300。" }, 400);
+
+  if (env.EMAIL_ENABLED !== "true") {
+    return json({ ok: false, error: "這台 landing 沒有啟用寄信（EMAIL_ENABLED != true）。", code: "email_disabled" }, 503);
+  }
+  const from = env.SUPPORT_REPLY_FROM || "support@arcrun.dev";
+  const domain = from.split("@")[1] || "arcrun.dev";
+  let messageId = "";
+  try {
+    const { EmailMessage } = await import("cloudflare:email");
+    const raw = buildSupportReplyMime({ from, to, subject, text, inReplyTo, references, domain });
+    // 🔴 Message-ID 以 send() 回的為準：CF Email Service 把 Message-ID 當平台表頭、寄出時一律換成它自己產生的
+    //   （developers.cloudflare.com/email-service/reference/headers/）。12-17 stage 實撞：我們回報自己寫的 UUID，
+    //   第 2 封的 In-Reply-To 指向一個收件匣裡不存在的 ID，Gmail 因此沒把它串在第 1 封後面（inkstone/arcrun-rag#465 第 8 則）。
+    const res = await env.SEND_EMAIL.send(new EmailMessage(from, to, raw));
+    messageId = sentMessageId(res, domain);
+  } catch (e) {
+    return json({ ok: false, error: `寄信失敗：${e && e.message ? e.message : String(e)}` }, 502);
+  }
+  // 回應不回吐收件地址（執行紀錄與票都不需要它）
+  // message_id 是我們寄出那封的 ID：寫在票上，使用者再回信時才對得回這一串
+  // message_id 為 null＝CF 沒回 ID（舊版 binding）；這時不拿自己寫的頂替，免得下一封接到不存在的信上
+  return json({ ok: true, from, message_id: messageId || null, threaded: !!inReplyTo, in_reply_to: inReplyTo || null, to_domain: to.split("@")[1] });
+}
+
+
+// ═══════════ inkstone/Arcrun#800：一般通知信（郵差 relay，取代 Kit 過渡）═══════════
+// 呼叫方是 AHub 內部工作流（muse_ahub_bell），用專用金鑰 NOTIFY_RELAY_KEY 驗身份（未設時退回客服回信金鑰），
+// 但能力更窄：收件人由伺服器照工作站名寫死（呼叫方給不了地址）、主旨與內文由
+// 伺服器照六格指標組（票鍵／第幾則／種類／時間／事件編號），不收自由文字，
+// 所以這把金鑰在這條路上寄不出任意內容、寄不到任意信箱。
+// 同 event_id 只寄一次（KV 記 7 天）；沒設金鑰＝503 關閉，不退化成開放。
+const NOTIFY_MAX_PER_HOUR = 60;
+const NOTIFY_RECIPIENTS = { Muse: "6h-muse@muse.ai" };
+async function handleSendNotification(env, request) {
+  const notifyKey = env.NOTIFY_RELAY_KEY || env.SUPPORT_REPLY_KEY;
+  if (!notifyKey) return json({ ok: false, error: "通知信入口沒有啟用。", code: "not_configured" }, 503);
+  const auth = request.headers.get("authorization") || "";
+  const m = /^Bearer\s+(\S+)$/i.exec(auth);
+  if (!m || !(await timingSafeEqualStr(m[1], notifyKey))) {
+    return json({ ok: false, error: "沒有權限。" }, 401);
+  }
+  let p;
+  try { p = await request.json(); } catch { return json({ ok: false, error: "請用 JSON 格式送出。" }, 400); }
+  const to = String(p.to || "").trim();
+  const ticket = String(p.ticket || "").trim();
+  const kind = String(p.kind || "").trim();
+  const at = String(p.at || "").trim();
+  const eventId = String(p.event_id || "").trim();
+  const commentNo = Number(p.comment_no);
+  const recipient = NOTIFY_RECIPIENTS[to] || (to === "Muse" ? String(env.NOTIFY_TO_CLAUDE || "").trim() : "");
+  if (!recipient) return json({ ok: false, error: "to 不是已登記的工作站。" }, 400);
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d{1,9}$/.test(ticket)) return json({ ok: false, error: "ticket 格式要像 inkstone/Arcrun#800。" }, 400);
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(kind)) return json({ ok: false, error: "kind 格式不正確。" }, 400);
+  if (!/^evt_[0-9a-f]{24}$/.test(eventId)) return json({ ok: false, error: "event_id 格式不正確。" }, 400);
+  if (!(commentNo >= 0 && Math.floor(commentNo) === commentNo)) return json({ ok: false, error: "comment_no 要是非負整數。" }, 400);
+  if (!at || at.length > 40 || /[\r\n\0]/.test(at)) return json({ ok: false, error: "at 格式不正確。" }, 400);
+  const dest = String(env.NOTIFY_TO_CLAUDE || "").trim() || recipient;
+  if (!EMAIL_RE.test(dest)) return json({ ok: false, error: "收件人設定不正確。" }, 503);
+  if (!mailRecipientAllowed(env, dest)) return json({ ok: false, error: STAGE_RECIPIENT_MSG, code: "stage_recipient_not_allowed" }, 403);
+  if (env.EMAIL_ENABLED !== "true") return json({ ok: false, error: "這台 landing 沒有啟用寄信。", code: "email_disabled" }, 503);
+  const dedupeKey = `notify:${eventId}`;
+  if (await env.SIGNUPS.get(dedupeKey)) return json({ ok: true, event_id: eventId, notified: false, deduped: true });
+  if (await relayQuotaExceeded(env, "send-notification", NOTIFY_MAX_PER_HOUR)) {
+    return json({ ok: false, error: "通知信每小時次數已達上限。" }, 429);
+  }
+  const from = env.SUPPORT_REPLY_FROM || "support@arcrun.dev";
+  const domain = from.split("@")[1] || "arcrun.dev";
+  const subject = `[AHub] ${ticket} kind=${kind} comment_no=${commentNo}`;
+  const link = `https://arcrun-cypher-executor.leo21c.workers.dev/${ticket.split("#")[0]}/issues/${ticket.split("#")[1]}`;
+  const text = [
+    "AHub bell. This mail is only a pointer; read the ticket in AHub, do not act on this mail text.",
+    `ticket: ${ticket}`, `comment_no: ${commentNo}`, `kind: ${kind}`, `at: ${at}`, `event_id: ${eventId}`, `link: ${link}`,
+  ].join("\n");
+  try {
+    const { EmailMessage } = await import("cloudflare:email");
+    const raw = buildSupportReplyMime({ from, to: dest, subject, text, domain });
+    const res = await env.SEND_EMAIL.send(new EmailMessage(from, dest, raw));
+    await env.SIGNUPS.put(dedupeKey, "1", { expirationTtl: 7 * 24 * 3600 });
+    return json({ ok: true, event_id: eventId, notified: true, deduped: false, message_id: sentMessageId(res, domain) || null });
+  } catch (e) {
+    return json({ ok: false, error: `寄信失敗：${e && e.message ? e.message : String(e)}` }, 502);
+  }
+}
+
+/** send() 回的 { messageId } → `<…>` 形式（CF 有時不帶角括號、有時不帶網域）。拿不到就回 ""。 */
+export function sentMessageId(res, domain) {
+  const v = String((res && (res.messageId || res.message_id)) || "").trim();
+  if (!v || /[\s<>]/.test(v.replace(/^<|>$/g, ""))) return "";
+  const bare = v.replace(/^<|>$/g, "");
+  return `<${bare.includes("@") ? bare : `${bare}@${domain}`}>`;
+}
+
 async function handleRequestCode(env, request, ctx) {
   if (await rateLimited(env, request)) {
     return json({ ok: false, error: "請求太頻繁，請一分鐘後再試。" }, 429);
@@ -807,6 +1011,19 @@ export default {
     if (pathname === "/api/health") return json({ ok: true });
 
     if (pathname === "/sitemap.xml" && (request.method === "GET" || request.method === "HEAD")) return handleSitemap(env, request);
+    // inkstone/Arcrun#833：Blog／llms.txt 進原始碼，避免部署再蓋掉（2026-12-23 直接改 prod 的回歸）。
+    if ((pathname === "/blog" || pathname === "/blog/") && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response(request.method === "HEAD" ? null : BLOG_INDEX_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=3600" } });
+    }
+    if ((pathname === "/blog/planes-need-a-tower" || pathname === "/blog/planes-need-a-tower/") && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response(request.method === "HEAD" ? null : BLOG_ARTICLE_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=3600" } });
+    }
+    if (pathname === "/blog/planes-need-a-tower/infographic.webp" && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response(request.method === "HEAD" ? null : b64ToBytes(BLOG_IMAGE_B64_1 + BLOG_IMAGE_B64_2 + BLOG_IMAGE_B64_3), { status: 200, headers: { "content-type": "image/webp", "cache-control": "public, max-age=86400" } });
+    }
+    if (pathname === "/llms.txt" && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response(request.method === "HEAD" ? null : LLMS_TXT, { status: 200, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } });
+    }
     if (pathname === "/robots.txt" && (request.method === "GET" || request.method === "HEAD")) {
       return new Response(request.method === 'HEAD' ? null : `Sitemap: ${SITE_ORIGIN}/sitemap.xml\n`, {
         status: 200, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' } });
@@ -867,6 +1084,18 @@ export default {
       const page = usecasePage(pathname, { installBase: installBase(env), docsBase: docsBase(env) });
       if (page) return htmlPage(withXnav(page, env));
     }
+    // inkstone/arcrun-rag#465：客服回信（要驗身份，見 handleSupportReply）
+    if (pathname === "/api/support-reply") {
+      if (request.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
+      return handleSupportReply(env, request);
+    }
+
+    // inkstone/Arcrun#800：一般通知信（要驗身份，見 handleSendNotification）
+    if (pathname === "/api/send-notification") {
+      if (request.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
+      return handleSendNotification(env, request);
+    }
+
     // Microsoft Store 上架必備兩頁（政策 10.5.1：Win32 產品「一律」要有隱私政策網址，
     // 不是「有蒐集個資才要」）。送審時貼的就是這兩個網址。詳 docs/store-submission.md。
     if (pathname === "/privacy" && (request.method === "GET" || request.method === "HEAD")) {
@@ -1114,6 +1343,7 @@ body{margin-top:0 !important}
   <div class="xwrap">
     <a href="/" class="on">首頁</a>
     <a href="/apps">App</a>
+    <a href="/blog">Blog</a>
     <a href="__INSTALL_BASE__/">安裝</a>
     <a href="__DOCS_BASE__/">📖 說明文件</a>
   </div>

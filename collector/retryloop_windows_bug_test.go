@@ -23,6 +23,10 @@ func TestExtractResumable_這輪一段都沒前進就回錯誤不回partial(t *t
 
 	var hits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet { // 開讀前問 extract-context（#495），不算萃取請求
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		n := atomic.AddInt32(&hits, 1)
 		if n > 2 {
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "output": "這不是 JSON"})

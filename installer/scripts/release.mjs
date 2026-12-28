@@ -414,6 +414,8 @@ export function verifyManifest(bundlesDir, { repoRoot = process.cwd() } = {}) {
         }
         // (a) 檔名要帶宣告的版本。**光這一條就足以擋下 08-06 那次**
         //     （宣告 v0.18.5、檔名卻是 -v0.18.4.zip）。
+        // Windows 走 Store 的目標：這個舊 exe 只留給舊版小幫手自更，版號兩關（檔名、內嵌字串）都不套（inkstone/Arcrun#839）。
+        if (os === 'win' && process.env.ARCRUN_WIN_VIA_STORE === '1') continue;
         if (!f.includes(declared)) {
           problems.push(
             `manifest.daemon.version 宣告 ${declared}，但 ${os} 的檔名是 ${f}` +

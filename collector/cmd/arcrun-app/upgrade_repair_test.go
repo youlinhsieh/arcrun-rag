@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -26,10 +25,7 @@ const leoBrokenConfig = `{
 //
 // 所以這支測試從**磁碟上已存在的壞 config** 出發，而不是從 saveCfg 出發。
 func TestExistingBrokenConfigSelfHeals(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "arcrun-app-test")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("編不出執行檔：%v\n%s", err, out)
-	}
+	bin := buildTestBinary(t, "arcrun-app-test")
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)

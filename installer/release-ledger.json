@@ -2387,8 +2387,67 @@
    "fingerprint": "1324df8d53d77001d6ae8cce5fe74451320c063ca954849d1cd946ada164a956",
    "built": "2026-12-24",
    "shipped": {
-    "stage": "2026-12-24T06:18:11.153Z"
+    "stage": "2026-12-24T06:18:11.153Z",
+    "prod": "2026-12-24T07:48:12.655Z"
    }
+  },
+  "1.4.489": {
+   "commit": "b2d3fa815ff88444ee5022c768936adec77678e8",
+   "fingerprint": "505d834a4cb3cd78538eea0368e1ea7725492852d53043c73c31b905f3274463",
+   "built": "2026-12-24",
+   "shipped": {
+    "stage": "2026-12-24T07:40:27.420Z"
+   }
+  },
+  "1.4.490": {
+   "commit": "70d1e2eca5e411c26ae25fbe32e1ff0a86b0ad2c",
+   "fingerprint": "a41fa368e32e2158d84e680d28ef48bd55ca00c800af4e49da46d75b06e4443f",
+   "built": "2026-12-24",
+   "shipped": {
+    "stage": "2026-12-24T11:48:51.283Z"
+   }
+  },
+  "1.4.491": {
+   "commit": "7294dfbad2aa7aae83369b1593a102c492a3cf00",
+   "fingerprint": "c6adcb7691e141ff458670dfee60b02653416074632fd98ce4e0a1645a83e076",
+   "built": "2026-12-24",
+   "shipped": {
+    "stage": "2026-12-24T12:32:05.612Z"
+   }
+  },
+  "1.4.492": {
+   "commit": "a0f69585f3d07591b656cc9a2d5df797ee9ad4b0",
+   "fingerprint": "7e0c1cf90485f7f3ed49f56beb673046a56cc4ece59cdf40d7f75e330a7b6c2c",
+   "built": "2026-12-25",
+   "shipped": {
+    "stage": "2026-12-25T01:26:16.880Z"
+   }
+  },
+  "1.4.493": {
+   "commit": "2852fb48c32432a6abe6f65d00176ec0092d9f1f",
+   "fingerprint": "063809e5b8273729e8a4db3682878e0bbb39117dbddf65214d59ee73ac30421a",
+   "built": "2026-12-25",
+   "shipped": {
+    "stage": "2026-12-25T02:35:08.273Z"
+   }
+  },
+  "1.4.494": {
+   "commit": "e70f96512f7d189de8d9c29b722177f6cb1b79e9",
+   "fingerprint": "1a11370f78aebe1e569130be5324283fed7196243ba8847827370ae3cda36faf",
+   "built": "2026-12-25",
+   "shipped": {
+    "stage": "2026-12-25T04:23:07.910Z"
+   }
+  },
+  "1.4.498": {
+   "commit": "edf8b08fa47c69494d75fba2e49503bc2a169b38",
+   "fingerprint": "18763c4c2c083d085d2fbbce78d39f54911ab701c9564965a63d4b1ad57b1b2d",
+   "built": "2026-12-28",
+   "shipped": {
+    "stage": "2026-12-28T12:27:47Z"
+   },
+   "marketCommit": "454cf0bf28827882dd0eb23abb3b510f6f729720",
+   "stageDaemon": "0.18.142"
   }
  }
 }

@@ -93,10 +93,11 @@ func originCoveredAtStartup(startup string, origin string) bool {
 // Portal 在頂層時讀 localStorage 的 arcrun_portal_session 當登入票（Arcrun#619 假設 5：由小幫手預先寫好）。
 // Portal 端點認 dk1（Arcrun#580），所以把這個帳號的同步憑證寫進去、重載一次，開出來就是已登入的 Portal，
 // 不出現登入頁、不要求重打密碼（leo 11-28）。
-//   · 只在網址的 origin＝這個帳號的 Portal origin 時寫（別的網站拿不到憑證）
-//   · 已經是同一把就什麼都不做
-//   · 每個分頁工作階段最多重載一次（sessionStorage 記號）：憑證若被雲端拒絕，Portal 會清掉它並回登入頁，
-//     這時不再寫、不再重載，避免無限迴圈
+//
+//	· 只在網址的 origin＝這個帳號的 Portal origin 時寫（別的網站拿不到憑證）
+//	· 已經是同一把就什麼都不做
+//	· 每個分頁工作階段最多重載一次（sessionStorage 記號）：憑證若被雲端拒絕，Portal 會清掉它並回登入頁，
+//	  這時不再寫、不再重載，避免無限迴圈
 func portalSessionSeedJS(origin, token string) string {
 	return "(function(){try{" +
 		"if(location.origin!==" + jsExpr(origin) + ")return;" +

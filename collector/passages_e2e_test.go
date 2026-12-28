@@ -11,8 +11,8 @@ import (
 	"testing"
 )
 
-// inkstone/arcrun-rag#296 端到端：敘述類新檔 → 切段送 rag_ingest_passages（沒有萃取、沒有卡）→
-// manifest 記段數 → 改短重送會刪尾巴 → 刪檔把段落下架；表格類與關鍵資料夾照舊走萃卡（不碰 passages）。
+// inkstone/arcrun-rag#296 端到端：敘述類新檔 → 切段送 rag_ingest_passages →
+// （0.18.147／#487 起）接著萃卡、卡送完才記完成 → manifest 記段數 → 改短重送會刪尾巴 → 刪檔把段落下架。
 func TestNarrativePassagesE2E(t *testing.T) {
 	root := t.TempDir()
 	long := "# 報銷政策\n\n## 差旅\n\n"
@@ -31,10 +31,24 @@ func TestNarrativePassagesE2E(t *testing.T) {
 	write("c.md", "# C\n\n再一份。\n")
 	write("d.md", "# D\n\n第四份。\n")
 
+	origFetch := fetchCloudVersion
+	fetchCloudVersion = fetchBundleVersion
+	defer func() { fetchCloudVersion = origFetch }()
+
 	var passageCalls []map[string]any
 	var otherPaths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/health"):
+			_, _ = w.Write([]byte(`{"ok":true,"status":"ok","data_layer":{"ok":true,"summary":"ok"},"bundle_version":"1.4.480"}`))
+			return
+		case strings.HasSuffix(r.URL.Path, "/portal/daemon/extract"):
+			if isWorkersAIProbeBody(r) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "output": "{}"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "output": cardFixture("報銷政策", "財務部")})
+			return
 		case strings.HasSuffix(r.URL.Path, "/portal/daemon/folder-tree"):
 		case strings.HasSuffix(r.URL.Path, "/rag_ingest_passages/trigger"):
 			b, _ := io.ReadAll(r.Body)
@@ -52,7 +66,6 @@ func TestNarrativePassagesE2E(t *testing.T) {
 		WatchFolders: []string{root}, Manifest: filepath.Join(t.TempDir(), "m.json"),
 		CypherURL: srv.URL, Namespace: "demo", APIKey: "demo", Library: "kb",
 		Extractor: "workers-ai", ExtractorExplicit: true, MaxRemoved: DefaultMaxRemovedRatio,
-		NarrativeRoute: "passages",
 	}
 	results, exit, _ := RunDirectOnce(cfg, false)
 	if exit != 0 {
@@ -75,26 +88,17 @@ func TestNarrativePassagesE2E(t *testing.T) {
 	if len(mine) < 2 {
 		t.Fatalf("長文應分批送：%d 發", len(mine))
 	}
-	extractCalls := 0
-	for _, p := range otherPaths {
-		if strings.HasSuffix(p, "/portal/daemon/extract") {
-			extractCalls++
-		}
-	}
-	if extractCalls > 1 { // 每輪一發的「雲端 AI 通了沒」探測不算；逐檔萃取才算
-		t.Fatalf("新路不該逐檔呼叫雲端萃取：%d 發", extractCalls)
-	}
 	mp, _ := filepath.Abs(cfg.manifestPathFor(root))
 	m, err := LoadManifest(mp, root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e := m.Entries["報銷政策.md"]
-	if e == nil || !e.PassageMode || e.PassageCount != total || !e.NoCloudCard || e.IngestedHash == "" {
+	if e == nil || e.PassageMode || e.SrcPassageCount != total || e.PassagesSentCount != total || e.IngestedHash == "" {
 		t.Fatalf("manifest 不對：%+v（total=%d）", e, total)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".wiki", "報銷政策.md")); err == nil {
-		t.Fatal("新路不該產生知識卡")
+	if _, err := os.Stat(filepath.Join(root, ".wiki", "報銷政策.md")); err != nil {
+		t.Fatal("段落送完要接著萃卡，本機應該有知識卡")
 	}
 
 	// 第二輪沒變 ⇒ 不重送
@@ -107,6 +111,7 @@ func TestNarrativePassagesE2E(t *testing.T) {
 	// 改短 ⇒ 覆寫前段、刪尾巴
 	write("報銷政策.md", "# 報銷政策\n\n只剩一小段。\n")
 	RunDirectOnce(cfg, false)
+	RunDirectOnce(cfg, false) // 改版的檔已經有卡：這輪重萃卡，下一輪由「補原稿段落」把段落改短、刪尾巴
 	var deleted int
 	for _, c := range passageCalls {
 		if c["path"] != "報銷政策.md" {

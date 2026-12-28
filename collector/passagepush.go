@@ -101,17 +101,12 @@ func repushCardPassages(cfg *DirectConfig, absRoot string, m *Manifest, dryRun b
 		if e == nil || strings.TrimSpace(e.IngestedHash) == "" || e.NoCloudCard || e.PassageRev >= passageRevision {
 			continue // 沒上過雲的檔，之後收卡時自然有段落；補過的不再補
 		}
-		multiCard := docWentThroughResumable(absRoot, libPath)
-
 		type sendCard struct {
 			idx  int
 			body string
 		}
 		var sends []sendCard
 		for ci, c := range d.Cards {
-			if ci > 0 && !multiCard {
-				continue // 概念卡沒走續讀＝只落本機、雲端沒有
-			}
 			raw, rerr := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(c)))
 			if rerr != nil {
 				continue // 卡不見了（使用者刪過）
@@ -138,9 +133,6 @@ func repushCardPassages(cfg *DirectConfig, absRoot string, m *Manifest, dryRun b
 		pushFailed := false
 		for _, sc := range sends {
 			cardData := sc.body
-			if sc.idx == 0 && !multiCard && len(d.Cards) > 1 {
-				cardData = unlinkUnsentConceptCards(cardData, conceptCardNames(d.Cards[1:]))
-			}
 			pageName := pageNameOf(libPath)
 			if sc.idx > 0 {
 				pageName = pageNameOf(d.Cards[sc.idx])
@@ -255,12 +247,17 @@ func backfillSourcePassages(cfg *DirectConfig, absRoot string, m *Manifest, dryR
 		}
 		assignPassageIDs(ps, mach.ID, lib, p)
 		paceFor(cfg)
+		prevN := e.SrcPassageCount
+		if e.PassagesSentCount > prevN {
+			prevN = e.PassagesSentCount // #487：先前「先送段落再萃卡」送過的段數，改短時尾巴也要刪
+		}
 		if perr := cfg.pushPassages(cfg.passagePoster(stepIngestPassages.on(p), p, false), p, pageNameOf(p), lib, mach.ID, mach.Label,
-			e.IngestedHash, ps, e.SrcPassageCount); perr != nil {
+			e.IngestedHash, ps, prevN); perr != nil {
 			res.Err = perr.Error()
 			break // 同一條路，一份失敗就停手，下一輪接著來
 		}
 		e.SrcPassageHash, e.SrcPassageCount = e.IngestedHash, len(ps)
+		e.PassagesSentHash, e.PassagesSentCount = "", 0 // 以 Src 記帳為準
 		res.Done++
 	}
 	return res

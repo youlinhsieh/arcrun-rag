@@ -182,8 +182,8 @@ func TestContentTwin_CanonicalDeleted_TwinPromotedToOwnCard(t *testing.T) {
 	if !strings.Contains(cardTexts(t, otherRoot), "\n# 報銷規則") {
 		t.Fatalf("雙胞胎應有自己的卡")
 	}
-	if len(cl.takedown) != 1 {
-		t.Fatalf("本尊那張應被下架一次：%v", cl.takedown)
+	if len(cl.takedown) != 2 { // arcrun-rag#489：文件卡＋概念卡
+		t.Fatalf("本尊的文件卡與概念卡應各被下架一次：%v", cl.takedown)
 	}
 }
 

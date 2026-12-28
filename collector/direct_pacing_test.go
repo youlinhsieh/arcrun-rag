@@ -192,7 +192,7 @@ func TestDirect_LargeBacklog_ProcessedInNewestFirstBatches(t *testing.T) {
 	defer mu.Unlock()
 	var contentCards []string
 	for _, pn := range order {
-		if !strings.HasPrefix(pn, "資料夾總覽") && !strings.HasPrefix(pn, "00-INDEX") {
+		if !strings.HasPrefix(pn, "資料夾總覽") && !strings.HasPrefix(pn, "00-INDEX") && !strings.Contains(pn, "·概念") {
 			contentCards = append(contentCards, pn)
 		}
 	}
@@ -258,7 +258,7 @@ func TestDirect_StarvedBacklog_HealthyFilesEventuallyGetATurn(t *testing.T) {
 			return
 		}
 		mu.Lock()
-		if !strings.HasPrefix(pageName, "00-INDEX") { // #264 目錄卡不算健康檔案的卡
+		if !strings.HasPrefix(pageName, "00-INDEX") && !strings.Contains(pageName, "·概念") { // #264 目錄卡不算健康檔案的卡；#489 概念卡跟文件卡同一份
 			succeededPages = append(succeededPages, pageName)
 		}
 		mu.Unlock()
@@ -373,8 +373,9 @@ func TestDirect_ResumeAfterInterruption(t *testing.T) {
 		var m map[string]any
 		_ = json.Unmarshal(body, &m)
 		mu.Lock()
-		if p, _ := m["path"].(string); !strings.HasPrefix(p, ".arcrun-rag/") {
-			posted = append(posted, p) // 結構先行：總覽卡（合成路徑）另計
+		pn, _ := m["page_name"].(string)
+		if p, _ := m["path"].(string); !strings.HasPrefix(p, ".arcrun-rag/") && !strings.Contains(pn, "·概念") {
+			posted = append(posted, p) // 結構先行：總覽卡（合成路徑）另計；#489：概念卡跟文件卡同一份，不另計
 		}
 		mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true})

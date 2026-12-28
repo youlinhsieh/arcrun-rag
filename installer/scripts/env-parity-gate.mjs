@@ -189,13 +189,19 @@ export const WAIVERS = [
   {
     檔案: 'installer/oauth-prototype/wrangler.toml',
     鍵: 'kv_namespaces',
-    到期: '2026-12-26',
+    到期: '2027-03-17',
     理由:
       'INSTALLER_KV_LEGACY／PEER_INSTALLER_KV_LEGACY 是 prod／staging 從舊 KV 型儲存'
       + '過渡到 Durable Object 的唯讀相容層（見本檔 prod 段落註解「過渡期唯讀 KV」）。'
       + 'youlin-stage 是 2026-09-25 才建的新環境，從第一天就是 DO 型儲存，沒有任何舊'
       + '`deployed:` 紀錄要搬（總管 09-25 實查：youlin-stage 舊 INSTALLER_KV 0 筆）'
-      + '——接了也只是白多兩顆沒用到的 binding。',
+      + '——接了也只是白多兩顆沒用到的 binding。'
+      + '2026-12-26 重新評估（inkstone/ISEP#374，Leo 簽核延期到 2027-03-17、與三筆寄信豁免同日重評）：'
+      + 'Cloudflare GraphQL kvOperationsAdaptiveGroups 實查 uncle6 帳號，'
+      + 'INSTALLER_KV_LEGACY（prod）30 天 read 575,790／list 45,020／delete 284,790、'
+      + '7 天 read 401,866、1 天 read 24,097；PEER_INSTALLER_KV_LEGACY（staging）'
+      + '30 天 read 59,340／list 21,660、7 天 read 38,216、1 天 read 5,383。'
+      + '讀量遠非 0，現在拔 binding 會讓舊用戶被誤判沒裝過、被導去要辨識碼，所以先延期、不是解除。',
     解除條件:
       'prod／staging 的 INSTALLER_KV_LEGACY／PEER_INSTALLER_KV_LEGACY 讀量掉到 0、'
       + '整段過渡層被拔掉之後（見本檔案「拔掉的時機」段落），這筆差異連同 prod 那兩顆'
@@ -204,14 +210,15 @@ export const WAIVERS = [
   {
     檔案: 'installer/oauth-prototype/wrangler.toml',
     鍵: 'vars.MAIL_RELAY_BASE',
-    到期: '2026-12-26',
+    到期: '2027-03-17',
     理由:
       'youlin-stage 的 landing 寄不了信（arcrun.dev 這顆 zone 只在 uncle6 帳號，見下面 landing '
       + 'send_email 那筆），而 leo 2026-10-06 要求 stage 的忘記密碼「走同一條路」真的寄出信'
       + '（inkstone/arcrun-rag#38 c17719）。所以只有 youlin-stage 把 cypher 的代寄座標'
       + '（PORTAL_MAIL_RELAY_BASE）指向 uncle6 已 onboard 的 arcrun-landing-staging；'
       + 'prod 不設＝退回 landingBase(env)，行為不變。同一份郵差程式、同一個寄件網域，'
-      + '不是另一條路。',
+      + '不是另一條路。'
+      + '2026-12-25 重新評估：維持現狀，見 ISEP#320。',
     解除條件:
       '與 landing 的 send_email／EMAIL_ENABLED 兩筆同一個解除條件：leo 裁定 arcrun.dev 委給 '
       + 'youlin、或 youlin-stage 另掛測試寄件網域之後，youlin-stage 的 landing 自己能寄信，'
@@ -243,12 +250,13 @@ export const WAIVERS = [
   {
     檔案: 'landing/wrangler.toml',
     鍵: 'send_email',
-    到期: '2026-12-26',
+    到期: '2027-03-17',
     理由:
       '`send_email` binding 要求寄件網域（arcrun.dev）已在同一個 CF 帳號開通 Email '
       + 'Routing／Sending，而該 zone 只在 uncle6 帳號（見本檔案 [env.youlin-stage] 段'
       + '註解，查證：youlin 帳號 `GET /zones` 回空陣列）。要嘛把 arcrun.dev 委給 '
-      + 'youlin、要嘛另掛測試網域，兩者都是要 leo 裁的結構決策，不是本票能自己決定的。',
+      + 'youlin、要嘛另掛測試網域，兩者都是要 leo 裁的結構決策，不是本票能自己決定的。'
+      + '2026-12-25 重新評估：維持現狀，見 ISEP#320。',
     解除條件:
       'leo 裁定 arcrun.dev 的 email routing 委給 youlin 帳號，或幫 youlin-stage 另掛一個'
       + '測試專用寄件網域之後，補上 `[env.youlin-stage].send_email` 並刪掉這筆豁免；'
@@ -257,11 +265,12 @@ export const WAIVERS = [
   {
     檔案: 'landing/wrangler.toml',
     鍵: 'vars.EMAIL_ENABLED',
-    到期: '2026-12-26',
+    到期: '2027-03-17',
     理由:
       '同上一筆 `send_email` 豁免——youlin-stage 故意留 `EMAIL_ENABLED = "false"`'
       + '（本檔案 [env.youlin-stage] 段落原文：「這是有意的例外，非身分差異」），'
-      + 'worker.js:421/470 對 `EMAIL_ENABLED != true` 回乾淨的 503，不 500、不噴 stack。',
+      + 'worker.js:421/470 對 `EMAIL_ENABLED != true` 回乾淨的 503，不 500、不噴 stack。'
+      + '2026-12-25 重新評估：維持現狀，見 ISEP#320。',
     解除條件: '與上一筆 `send_email` 豁免同一個解除條件——兩筆要一起補、一起刪。',
   },
   {

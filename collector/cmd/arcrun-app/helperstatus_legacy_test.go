@@ -26,13 +26,13 @@ func TestHelperStatusCarriesLegacyMetrics(t *testing.T) {
 		Stalls:        []UIStall{{Account: "公司", Label: "PDF 轉不出字", Count: 4, State: "reported", Ticket: "inkstone/arcrun-rag#1"}},
 		Accounts: []UIAccount{{
 			Name: "公司", Host: "a.workers.dev",
-			Folders:      []UIFolder{{Path: "/x", Done: 5, Total: 9, Errors: 1, Sync: "working"}},
-			Progress:     &UIProgress{Total: 10, Done: 5, Waiting: 4, Errors: 1},
-			SentHour:     &sent,
-			State:        "unsolvable", Why: "轉不出字", N: 1, Reported: true,
+			Folders:  []UIFolder{{Path: "/x", Done: 5, Total: 9, Errors: 1, Sync: "working"}},
+			Progress: &UIProgress{Total: 10, Done: 5, Waiting: 4, Errors: 1},
+			SentHour: &sent,
+			State:    "unsolvable", Why: "轉不出字", N: 1, Reported: true,
 			CloudVerMine: "1.4.383", CloudVerLatest: "1.4.384", CloudVerStale: true,
-			Trouble:      &UITrouble{Count: 2, Title: "自動重試中"},
-			Usage:        &UIUsage{Plan: "free", Level: "warn"},
+			Trouble: &UITrouble{Count: 2, Title: "自動重試中"},
+			Usage:   &UIUsage{Plan: "free", Level: "warn"},
 		}},
 	}
 	enc := buildHelperStatus(st).encode()

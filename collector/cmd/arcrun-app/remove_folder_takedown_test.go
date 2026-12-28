@@ -12,6 +12,8 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	collector "arcrun-rag/collector"
@@ -147,5 +149,28 @@ func TestAddFolderRefusedWhileRetiring(t *testing.T) {
 	after, _ := loadCfg()
 	if len(after.Accounts[0].WatchFolders) != 0 {
 		t.Errorf("被擋下就不該寫進看守清單：%v", after.Accounts[0].WatchFolders)
+	}
+}
+
+// arcrun-rag#492 ③：暫停中按「雲端也收回」——待辦要留著（按繼續才會送），而且 app.log 要說得出來。
+func TestRemoveFolderTakedownWhilePausedLeavesATrace(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	newTestCfgWithFolder(t, "/kb/logseq-plugin")
+	_ = os.MkdirAll(appDir(), 0o755)
+	if err := os.WriteFile(pausedFlag(), []byte("paused\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&App{}).RemoveFolder(0, "/kb/logseq-plugin", true, false); err != nil {
+		t.Fatalf("移除失敗：%v", err)
+	}
+	cfg, _ := loadCfg()
+	if len(cfg.Accounts[0].RetiringFolders) != 1 {
+		t.Fatalf("暫停中按收回，待辦要留在設定裡等繼續，實得 %v", cfg.Accounts[0].RetiringFolders)
+	}
+	log, _ := os.ReadFile(filepath.Join(appDir(), "app.log"))
+	if !strings.Contains(string(log), "要等按「繼續」") {
+		t.Errorf("app.log 要說收回被暫停擱著，實得：\n%s", log)
 	}
 }

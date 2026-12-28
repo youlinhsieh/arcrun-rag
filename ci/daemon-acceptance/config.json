@@ -1,0 +1,5 @@
+{
+  "_": "arcrun-rag#499：recordTicket＝驗收紀錄貼在哪張票；enforceFrom＝從哪一版開始沒有紀錄就不能出（更早的版本在這道關卡之前就出了）。",
+  "recordTicket": "inkstone/arcrun-rag#499",
+  "enforceFrom": "0.18.149"
+}

@@ -48,9 +48,9 @@ import (
 	"time"
 )
 
-// workersAIHTTP 逾時放寬到 90s：雲端要跑 LLM 生成，比一般 API 慢。
-// （選型實測 llama-4-scout 約 2.4s，但長文＋冷啟動要留餘裕。）
-var workersAIHTTP = &http.Client{Timeout: 90 * time.Second}
+// workersAIHTTP：沒有整體逾時（#458：一發送出去就等到有答案，上限是 syncWaitCap 保險），
+// TCP keepalive 開著，對面真的掛了會以錯誤回來。見 syncwait.go。
+var workersAIHTTP = newSyncWaitClient()
 
 // maxWorkersAIExtractBytes＝送進雲端萃取的純文字上限（位元組）。
 //
@@ -165,8 +165,8 @@ func extractWithWorkersAIWait(cypherURL, apiKey, absRoot, relPath string, origin
 	if (err == nil || errors.Is(err, ErrNoText)) && readRep != nil && len(readRep.ImagePageNums) > 0 {
 		cacheDir := filepath.Join(wikiDirFor(absRoot, ""), ".imageread-cache")
 		rd := cachedImageReader(cacheDir,
-			cloudImageReader(imageReadHTTP, workersAIReadImageURL(cypherURL), apiKey))
-		if res, rerr := readPDFImagesOpts(raw, readRep, pageName, rd, imageReadOpts{IsCached: imageCacheHas(cacheDir)}); rerr == nil && res != nil {
+			cloudImageReader(imageReadClientFor(cypherURL), workersAIReadImageURL(cypherURL), apiKey))
+		if res, rerr := readPDFImagesOpts(raw, readRep, pageName, rd, imageReadOpts{IsCached: imageCacheHas(cacheDir), NoDeadline: cloudIsLocal(cypherURL)}); rerr == nil && res != nil {
 			if t := res.Text(); t != "" {
 				if strings.TrimSpace(srcText) == "" {
 					srcText = t
@@ -198,21 +198,36 @@ func extractWithWorkersAIWait(cypherURL, apiKey, absRoot, relPath string, origin
 	// 🔴 arcrun-rag#213（leo 2026-09-22 定向）：原稿超過單發上限 ⇒ **不再拒收**，
 	// 改走一般化的「分段、本機存書籤、每天接著讀」機制（extract_resume.go）。
 	// 這是**任何**大檔的共通路，不綁定文件形狀（不做「查表型偵測」之類的特判）。
-	if len(srcText) > maxWorkersAIExtractBytes {
+	// 0.18.150（#487）：超過「這個知識庫的模型撐得住的長度」就一律分段（逾時會自動對半切小、
+	// 做完一段記一段，見 extract_adaptive.go／extract_resume.go），不再整份一發送出。
+	startBytes := extractStartBytes(url)
+	if len(srcText) > maxWorkersAIExtractBytes || len(srcText) > startBytes {
 		cards, rerr := extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText, origin, retry, slowTries, readRep.VerbatimSections(), notes...)
 		return withPendingImagePages(cards, rerr, pendingImagePages, totalImagePages)
 	}
 
-	client := workersAIHTTP
-	if slowTries > 0 { // #458：慢過的檔這一發等久一點（其餘設定沿用同一個 client）
-		c := *workersAIHTTP
-		c.Timeout = slowScaledTimeout(workersAIHTTP.Timeout, slowTries)
-		client = &c
+	// #458：每份只送一次、等到有答案；前一發還在途就不送下一發。
+	end, first := tryBeginExtract(url, relPath)
+	if !first {
+		return nil, &extractInProgress{note: slowModelErr(0)} // #458：前一發還在途 ⇒ 這一輪不重送（不新增畫面文字，只有內部記號）
 	}
+	defer end()
+	client := workersAIHTTP
+	evLog("檔 %s：送出整份萃取（第 1/1 段，%d 字元）", relPath, len(srcText))
 	output, legacyCard, err := callWorkersAIExtract(client, url, apiKey, pageName, srcText, extractRequestFor(srcText), retry)
 	if err != nil {
+		evLog("檔 %s：第 1/1 段失敗：%s", relPath, evErr(err))
+		if why, split := splitWorthy(err); split && len(srcText) > extractMinChunkBytes {
+			// 不原樣重送：記下這個長度撐不住，改走分段（每段不超過一半）。
+			rememberExtractSize(url, len(srcText)/2)
+			evLog("檔 %s：整份 %d 字元送出後失敗（%s），改成切小段再送（每段約 %d 字元以內）", relPath, len(srcText), why, extractStartBytes(url))
+			end()
+			cards, rerr := extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText, origin, retry, slowTries, readRep.VerbatimSections(), notes...)
+			return withPendingImagePages(cards, rerr, pendingImagePages, totalImagePages)
+		}
 		return nil, err
 	}
+	evLog("檔 %s：第 1/1 段模型有回答（回答長度 %d 字元；舊式卡 %d 字元）", relPath, len(output), len(legacyCard))
 
 	// #134 主線：新雲端回 `output`（模型照雲端指示表回的原文，Arcrun#299）⇒
 	// 與 gemma 路走**同一段**收尾：解析 JSON 判斷 → wikishape 機械組卡落 `.wiki/`。
@@ -220,6 +235,28 @@ func extractWithWorkersAIWait(cypherURL, apiKey, absRoot, relPath string, origin
 	if strings.TrimSpace(output) != "" {
 		ex, perr := parseWikiExtractJSON(output)
 		if perr != nil {
+			logJSONBroken(relPath, 1, 1, output, perr)
+			// #506：JSON 壞掉先原樣重問一次，還壞才切小（同分段路徑）。
+			evLog("檔 %s：JSON 壞掉，先原樣重問一次（還壞才切小）", relPath)
+			output, legacyCard, err = callWorkersAIExtract(client, url, apiKey, pageName, srcText, extractRequestFor(srcText), retry)
+			if err == nil && strings.TrimSpace(output) != "" {
+				ex, perr = parseWikiExtractJSON(output)
+				if perr != nil {
+					logJSONBroken(relPath, 1, 1, output, perr)
+				}
+			} else if err != nil {
+				perr = err
+			}
+		}
+		if perr != nil {
+			if why, split := splitWorthy(perr); split && len(srcText) > extractMinChunkBytes {
+				// inkstone/arcrun-rag#506：JSON 壞掉不整份停住，改成切小段再送（同額度用光那一套）。
+				rememberExtractSize(url, len(srcText)/2)
+				evLog("檔 %s：整份 %d 字元的回答 JSON 壞掉（%s），改成切小段再送", relPath, len(srcText), why)
+				end()
+				cards, rerr := extractResumableWorkersAIWait(url, apiKey, absRoot, relPath, srcText, origin, retry, slowTries, readRep.VerbatimSections(), notes...)
+				return withPendingImagePages(cards, rerr, pendingImagePages, totalImagePages)
+			}
 			return nil, perr
 		}
 		ex.Unreadable = notes                    // #253：圖片表等讀不到的部分，文件卡明講；#294：沒萃的機敏值也在這裡講
@@ -229,6 +266,9 @@ func extractWithWorkersAIWait(cypherURL, apiKey, absRoot, relPath string, origin
 			return nil, berr
 		}
 		// 沒有可萃概念＝合法結果：不產卡，00-INDEX 列「空」（同 gemma 路）。
+		if len(cards) == 0 {
+			evLog("檔 %s：模型回答合法但沒有可萃的概念 ⇒ 空結果，不產卡（會記為完成、沒有卡上雲）", relPath)
+		}
 		return withPendingImagePages(cards, nil, pendingImagePages, totalImagePages)
 	}
 
@@ -304,18 +344,39 @@ func postWorkersAIExtract(client *http.Client, url, apiKey string, retry bool, p
 	req.Header.Set("Content-Type", "application/json")
 	SetCypherAuth(req, apiKey)
 
+	// #458：唯一的上限是保險 syncWaitCap（context），不是「N 秒就放手」。
+	// 連地端時連這道保險也不套（leo 2026-12-24：只要遇到地端，就不 apply 雲端的時間限制）。
+	ctx, cancel := ctxForCloudCall(url, syncWaitCap)
+	defer cancel()
+	req = req.WithContext(ctx)
+	started := time.Now()
+	logName, _ := payload["page_name"].(string)
+
 	resp, err := client.Do(req)
+	local := cloudIsLocal(url)
 	if err != nil {
+		evLog("萃取請求「%s」：沒有拿到回應，等了 %s，原因：%s（連地端：%v）", logName, evSec(time.Since(started)), evErr(err), local)
 		// 🔴 #458：等到逾時＝模型回得太慢，不是這條路壞了 ⇒ 不進路由退避的帳
 		// （進了的話，連續 4 份慢檔就讓整條萃取路停手，畫面還會講「避免把雲端額度用光」）。
 		if !isStallError(err) {
+			// 等很久之後才被切斷＝雲端同步入口上限，不是這條路壞了，也不進退避的帳。
+			if waited := time.Since(started); !local && waited >= cloudCutMinWait && !isLocalNetworkErr(err) {
+				return "", "", &cloudCutErr{waited: waited, cause: err}
+			}
 			cloudRoutes.record(url, directNow(), 0, err, retry) // #121
 		}
 		return "", "", cloudCallErr(err)
 	}
 	defer resp.Body.Close()
+	evLog("萃取請求「%s」：雲端回應 HTTP %d，等了 %s", logName, resp.StatusCode, evSec(time.Since(started)))
+	if waited := time.Since(started); !local && waited >= cloudCutMinWait && isGatewayTimeoutStatus(resp.StatusCode) {
+		return "", "", &cloudCutErr{waited: waited, cause: fmt.Errorf("HTTP %d", resp.StatusCode)}
+	}
 	cloudRoutes.record(url, directNow(), resp.StatusCode, nil, retry) // #121：5xx／429 記失敗，2xx 歸零
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	bodyStarted := time.Now()
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	evLog("萃取請求「%s」：回應內容讀完，%d 位元組，讀內容花了 %s（從送出算起共 %s），讀取錯誤：%s",
+		logName, len(body), evSec(time.Since(bodyStarted)), evSec(time.Since(started)), evErr(rerr))
 
 	if resp.StatusCode == http.StatusNotFound {
 		// 舊實例還沒有這條 route ⇒ 講人話，別讓用戶看到裸 404
@@ -323,10 +384,34 @@ func postWorkersAIExtract(client *http.Client, url, apiKey string, retry bool, p
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var e struct {
-			Error string `json:"error"`
+			Error         string `json:"error"`
+			Code          string `json:"code"`           // 引擎的明確代碼：output_length＝模型把輸出額度用光（#506）
+			ContextTokens int    `json:"context_tokens"` // 引擎讀到的模型實際 context（#526／#495）；沒有就是 0
+			// #506 診斷：壞的種類、finish_reason、回答長度、輸出 token、錯誤位置前後各 200 字。
+			// 只進本機 app.log（evLog），不進卡、不回傳給使用者畫面。
+			Diag *struct {
+				Kind         string `json:"kind"`
+				FinishReason string `json:"finish_reason"`
+				AnswerLength int    `json:"answer_length"`
+				OutputTokens *int   `json:"output_tokens"`
+				ErrorOffset  int    `json:"error_offset"`
+				Snippet      string `json:"snippet"`
+			} `json:"diag"`
 		}
 		_ = json.Unmarshal(body, &e)
+		rememberExtractContext(url, e.ContextTokens)
+		if e.Diag != nil {
+			tok := "unknown"
+			if e.Diag.OutputTokens != nil {
+				tok = fmt.Sprintf("%d", *e.Diag.OutputTokens)
+			}
+			evLog("萃取診斷 kind=%s finish_reason=%s 回答長度=%d 輸出token=%s 錯誤位置=%d 前後200字=%q",
+				e.Diag.Kind, e.Diag.FinishReason, e.Diag.AnswerLength, tok, e.Diag.ErrorOffset, e.Diag.Snippet)
+		}
 		if e.Error != "" {
+			if e.Code != "" {
+				return "", "", fmt.Errorf("雲端萃取失敗（HTTP %d）：%s [code=%s]", resp.StatusCode, e.Error, e.Code)
+			}
 			return "", "", fmt.Errorf("雲端萃取失敗（HTTP %d）：%s", resp.StatusCode, e.Error)
 		}
 		return "", "", fmt.Errorf("雲端萃取失敗（HTTP %d）：%.200s", resp.StatusCode, string(body))
@@ -337,9 +422,18 @@ func postWorkersAIExtract(client *http.Client, url, apiKey string, retry bool, p
 		Card    string `json:"card"`
 		Output  string `json:"output"` // #134：新雲端在 prompt 模式回模型原文
 		Error   string `json:"error"`
+		// #506：引擎修過 JSON 語法／模型停筆原因（舊引擎沒有這兩欄，忽略即可）
+		JSONRepaired bool   `json:"json_repaired"`
+		FinishReason string `json:"finish_reason"`
+		// 引擎讀到的模型實際 context（#526／#495）：段長照它算；舊引擎不回，維持保守預設。
+		ContextTokens int `json:"context_tokens"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return "", "", fmt.Errorf("雲端回應解析失敗：%w", err)
+	}
+	rememberExtractContext(url, parsed.ContextTokens)
+	if parsed.JSONRepaired {
+		evLog("萃取診斷 kind=json_repaired finish_reason=%s 回答長度=%d（引擎修好 JSON 語法後回成功）", parsed.FinishReason, len(parsed.Output))
 	}
 	if !parsed.Success || (strings.TrimSpace(parsed.Card) == "" && strings.TrimSpace(parsed.Output) == "") {
 		if parsed.Error != "" {

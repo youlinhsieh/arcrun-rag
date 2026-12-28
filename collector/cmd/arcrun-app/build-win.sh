@@ -97,6 +97,22 @@ CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc \
     -ldflags "-X main.version=${VERSION} -X main.buildTime=${BUILD_TIME} \
               -X arcrun-rag/collector.version=${VERSION} -X arcrun-rag/collector.buildTime=${BUILD_TIME} ${CH_LDFLAGS}"
 
+# 🔴 inkstone/arcrun-rag#501（leo 12-24：「它打包的 exe 我的電腦不能用」）：
+#   leo 的 Mac 裡的 Windows 11 是 ARM 版；只含 amd64 的 NSIS 安裝程式在 ARM 版 Windows 上會跳
+#   「This product can't be installed on the current Windows architecture. Supports: amd64」。
+#   ⇒ 再編一份 windows/arm64（Wails 的 Windows 版不需要 CGo），兩份一起包成同一個安裝程式
+#   （wails_tools.nsh 的 amd64_arm64 模式），並另出 arm64 免安裝版。
+echo "②之二 wails build（windows/arm64，CGO 關閉）"
+CGO_ENABLED=0 \
+  wails build -platform windows/arm64 -o arcrun-app-arm64.exe \
+    -ldflags "-X main.version=${VERSION} -X main.buildTime=${BUILD_TIME} \
+              -X arcrun-rag/collector.version=${VERSION} -X arcrun-rag/collector.buildTime=${BUILD_TIME} ${CH_LDFLAGS}"
+if [ -n "${NSIS_FLAG}" ]; then
+  ( cd build/windows/installer && makensis \
+      -DARG_WAILS_AMD64_BINARY='..\..\bin\arcrun-app.exe' \
+      -DARG_WAILS_ARM64_BINARY='..\..\bin\arcrun-app-arm64.exe' project.nsi )
+fi
+
 OUT="$DIST_DIR"; mkdir -p "$OUT"
 
 echo "③ 產出**單一執行檔**"
@@ -136,7 +152,7 @@ echo "   ✅ 自帶同步引擎（--collector --version → ${PROBE_OUT}）"
 #   希望跟 Mac 一樣用建議的安裝方式」⇒ 出 NSIS 安裝程式（`-nsis`）。
 #   裝完會有：開始功能表項目、桌面捷徑、控制台可解除安裝——與 Mac 的 DMG 拖曳同級的「正常」。
 #   裸 exe 仍保留（給想免安裝試用的人），但**主打是安裝程式**。
-SETUP_SRC="build/bin/arcrun-app-amd64-installer.exe"
+SETUP_SRC="build/bin/arcrun-app-amd64_arm64-installer.exe"   # x64 與 ARM 版 Windows 都裝得起來（#501）
 if [ -f "$SETUP_SRC" ]; then
   SETUP="$(cd "$OUT" && pwd)/Arcrun-setup-${VERSION}.exe"
   cp "$SETUP_SRC" "$SETUP"
@@ -148,6 +164,10 @@ else
   echo "   已試過且無效：zlib/bzip2/lzma 三壓縮器、brew extract 舊版（homebrew/core 不給 tap）。"
   echo "   ⇒ 本次仍只產裸 exe。安裝程式的替代路線見 docs/store-submission.md（MSIX/Store）。"
 fi
+
+EXE_ARM="$(cd "$OUT" && pwd)/Arcrun-win-arm64-${VERSION}.exe"
+cp build/bin/arcrun-app-arm64.exe "$EXE_ARM"
+echo "   ✅ ARM64 免安裝版：$(basename "$EXE_ARM")"
 
 SIZE=$(ls -lh "$EXE" | awk '{print $5}')
 echo "✅ 完成：${EXE}（${SIZE}，單一檔案、自帶同步引擎）"

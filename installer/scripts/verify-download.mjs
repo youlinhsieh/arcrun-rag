@@ -205,7 +205,8 @@ async function checkStoreOnly({ os, file, declaredSha256, daemonVersion, downloa
     lines.push(`   安裝器宣告來源＝商店 ✓`);
   }
 
-  if (daemonVersion && !String(file).includes(daemonVersion)) {
+  // 這支只查 Store 目標：使用者拿不到這個 exe，檔名不必跟版號走（inkstone/Arcrun#839）；下面的位元比對照舊。
+  if (os !== 'win' && daemonVersion && !String(file).includes(daemonVersion)) {
     fails.push(`${os} 釘點安裝檔名沒帶 ${daemonVersion}（${file}）`);
   }
   const pin = await fetchSha(expectUrl, fetchImpl);

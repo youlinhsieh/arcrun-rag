@@ -3584,6 +3584,21 @@
           "kind": "updated"
         }
       ]
+    },
+    {
+      "version": "2026.12.24-6540e30",
+      "target": "stage",
+      "at": "2026-12-24T11:49:10.595Z",
+      "ticket": null,
+      "previous": "2026.12.23-0afccd1",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.121.0",
+          "to": "0.121.2",
+          "kind": "updated"
+        }
+      ]
     }
   ]
 }

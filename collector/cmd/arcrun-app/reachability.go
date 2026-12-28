@@ -17,8 +17,8 @@ import (
 // probeTimeout：探一個 Portal 最多等多久。只看「連不連得上」，不看內容。
 const probeTimeout = 4 * time.Second
 
-// portalReachable：拿到任何 HTTP 回應（含 401／404）就算連得上；只有連線層失敗
-// （拒絕連線、DNS 解析不到、逾時）才算連不上——憑證問題交給 Portal 自己處理。
+// portalReachable：回的是一張真的頁面才算（401／403 算，憑證問題交給 Portal 自己處理）。
+// 連線層失敗（拒絕連線、DNS、逾時）、404、5xx 都不算——#507：404 也開過去，視窗就整片白。
 func portalReachable(url string) bool {
 	c := &http.Client{
 		Timeout: probeTimeout,
@@ -30,7 +30,7 @@ func portalReachable(url string) bool {
 		return false
 	}
 	resp.Body.Close()
-	return true
+	return portalPageOK(resp.StatusCode)
 }
 
 // pickReachableAccount 是純函式（可測）：從 cur 開始照順序找第一個連得上的帳號，

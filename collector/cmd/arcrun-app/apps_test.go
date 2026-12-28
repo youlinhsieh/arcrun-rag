@@ -116,9 +116,16 @@ func TestLegacyPortalSessionIsScrubbedAndKeyStillWorks(t *testing.T) {
 	if err := os.MkdirAll(appDir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	legacy := `{"manifest":"` + filepath.Join(appDir(), "manifest.json") + `","accounts":[{"cypher_url":"` + srv.URL +
-		`","namespace":"ns-test","api_key":"ns-test","kbdb_key":"KEY-1","portal_session":"old-7day","portal_session_exp":1}]}`
-	if err := os.WriteFile(configPath(), []byte(legacy), 0o600); err != nil {
+	// #507：用 json.Marshal 造 legacy config——手拼 JSON 在 Windows 會把路徑反斜線塞成不合法 escape。
+	legacy, merr := json.Marshal(map[string]any{
+		"manifest": filepath.Join(appDir(), "manifest.json"),
+		"accounts": []map[string]any{{"cypher_url": srv.URL, "namespace": "ns-test", "api_key": "ns-test",
+			"kbdb_key": "KEY-1", "portal_session": "old-7day", "portal_session_exp": 1}},
+	})
+	if merr != nil {
+		t.Fatal(merr)
+	}
+	if err := os.WriteFile(configPath(), legacy, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if d := (&App{}).GetEmbedToken(0); d.Error != "" || d.NeedsReconnect || d.Token != "KEY-1" {

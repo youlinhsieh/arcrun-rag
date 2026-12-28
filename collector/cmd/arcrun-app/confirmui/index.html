@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8"/>
+<title>Arcrun</title>
+<!-- 小幫手唯一的確認視窗（inkstone/arcrun-rag#491）。版面、顏色照 leo 12-23 看過的稿：
+     https://stitch.withgoogle.com/projects/2952235153547453551「確認視窗（移除資料夾）」中間那個視窗。
+     畫面上的字全部由 Go 給（confirmwin.go confirmQuestion），這裡只排版。 -->
+<style>
+:root { --bg:#fff; --ink:#17181a; --icon:#3e4142; --line:#c3c6d7; --blue:#2563eb; --on-blue:#fff; --well:#f3f3fb; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 14px/20px "Noto Sans TC","Microsoft JhengHei UI","PingFang TC",system-ui,sans-serif; color: var(--ink); background: var(--bg); user-select: none; cursor: default; overflow: hidden; }
+#box { height: 100%; padding: 24px; display: flex; flex-direction: column; border: 1px solid var(--line); outline: none; --wails-draggable: drag; }
+#head { display: flex; align-items: center; gap: 11px; height: 20px; }
+#head svg { width: 18px; height: 18px; flex: none; color: var(--icon); }
+#title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#body { flex: 1; min-height: 0; margin-top: 16px; padding: 12px; overflow: auto; background: var(--well); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; user-select: text; cursor: text; --wails-draggable: no-drag; }
+#check, #note { margin-top: 20px; height: 20px; display: flex; align-items: center; gap: 8px; }
+#check { align-self: flex-start; --wails-draggable: no-drag; }
+#check input { appearance: none; width: 16px; height: 16px; margin: 0; border: 1px solid var(--line); border-radius: 2px; display: grid; place-items: center; }
+#check input:checked { background: var(--blue); border-color: var(--blue); }
+#check input:checked::after { content: ""; width: 4px; height: 8px; margin-top: -2px; border: solid var(--on-blue); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+#act { margin-top: auto; padding-top: 16px; display: flex; justify-content: flex-end; align-items: center; gap: 8px; --wails-draggable: no-drag; }
+button { height: 30px; padding: 0 16px; font: inherit; font-size: 12px; font-weight: 600; border-radius: 4px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+button:hover { background: var(--well); }
+#yes { height: 28px; background: var(--blue); border: 0; color: var(--on-blue); }
+#yes:hover { filter: brightness(.92); }
+button:active { filter: brightness(.85); }
+:is(button, input):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="box" role="alertdialog" aria-labelledby="title" tabindex="-1">
+  <div id="head">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path id="icon"/></svg>
+    <div id="title"></div>
+  </div>
+  <div id="body" tabindex="0" hidden></div>
+  <div id="note" hidden></div>
+  <label id="check" hidden><input type="checkbox" id="checked"/><span id="checktext"></span></label>
+  <div id="act"><button id="no"></button><button id="yes"></button></div>
+</div>
+<script>
+const ICONS = {
+  folder: 'M2 6a2 2 0 0 1 2-2h4.5l2.5 3H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z',
+  account: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c0-3.3 3.6-5 8-5s8 1.7 8 5',
+  report: 'M4 5h16v11H9l-5 4z',
+};
+const $ = (id) => document.getElementById(id);
+const api = window.go.main.ConfirmWindow;
+const put = (id, box, text) => { $(id).textContent = text || ''; $(box).hidden = !text; };
+api.Question().then((q) => {
+  $('icon').setAttribute('d', ICONS[q.icon] || ICONS.folder);
+  $('title').textContent = q.title;
+  if (q.tip) $('title').title = q.tip;
+  put('body', 'body', q.body);
+  put('note', 'note', q.note);
+  put('checktext', 'check', q.check);
+  $('no').textContent = q.no;
+  $('yes').textContent = q.yes;
+  // 開出來時不停在任何一顆按鈕上：用戶正在打字時跳出來，Enter 不會替他答。
+  $('box').focus();
+  const answer = (c) => api.Answer(c, $('checked').checked);
+  $('no').onclick = () => answer('no');
+  $('yes').onclick = () => answer('yes');
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') answer('closed'); });
+});
+</script>
+</body>
+</html>

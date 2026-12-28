@@ -99,6 +99,9 @@ type RetiringStatus struct {
 	Remaining int    `json:"remaining"`            // 還有幾筆沒撤成功
 	Done      bool   `json:"done"`                 // 已經收乾淨（App 看到才把設定裡那一筆清掉）
 	LastError string `json:"last_error,omitempty"` // 最後一次失敗的真因（原文，不改寫）
+	// Warning＝收完了但對帳有疑點（arcrun-rag#492）：沒帳本沒送、或雲端回報一張都沒命中。
+	// 只是資料；畫面要不要、怎麼顯示，等設計稿。
+	Warning string `json:"warning,omitempty"`
 }
 
 // ResyncStatus＝某個監看資料夾的「雲端補送」現況（`inkstone/arcrun-rag#140`）。

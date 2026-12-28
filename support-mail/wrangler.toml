@@ -1,0 +1,27 @@
+# arcrun-support-mail — support@arcrun.dev 來信：照舊轉 Gmail，同時在 AHub 開 user 票（inkstone/arcrun-rag#462）
+# 帳號：uncle6（arcrun.dev 這個 zone 與 Email Routing 都在這裡；Email Routing 只能把信交給「同帳號」的 worker）。
+#
+# 🔴 這個檔只放「不機敏」的設定。三個值只放 Worker Secret，不進 git：
+#   FORWARD_TO  轉寄目的地（Email Routing 已驗證過的 Gmail）
+#   INTAKE_URL  AHub 收件路由網址（含 namespace，視同機密）
+#   INTAKE_KEY  收件金鑰（與 credential 中心 ahub_intake_arcrun_support 同一個值）
+# 設法見 README.md。
+name = "arcrun-support-mail"
+main = "worker.js"
+compatibility_date = "2026-07-01"
+account_id = "58309bb90fd93ad6d0fe0aae99170e9d"
+workers_dev = false
+
+# inkstone/arcrun-rag#465：回信對照紀錄。與 landing（arcrun-landing）的 SIGNUPS 同一顆 KV（prod），
+# key 前綴 `sm:`；landing 的 /api/support-reply 用票號讀它。
+kv_namespaces = [
+  { binding = "REPLY_MAP", id = "ab7b1520e25b4438a7e782cbfae22429" }
+]
+
+# 測試用：同一份程式、獨立名字，只接 support-test@ 這個測試地址，AHub 指向 youlin stage。
+[env.test]
+name = "arcrun-support-mail-test"
+workers_dev = false
+kv_namespaces = [
+  { binding = "REPLY_MAP", id = "8a19ffe38ae246929c563b530e5eb5f7" }  # 與 arcrun-landing-staging 的 SIGNUPS_STAGING 同一顆
+]

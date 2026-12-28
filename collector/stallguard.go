@@ -47,6 +47,9 @@ type callStep struct {
 	// File＝這一發是替哪份檔打的（相對路徑；空＝不是替單一檔案做的事）。
 	// 只用來讓「還在等」講得出是哪份檔（#260：leo 問「是因為它在處理大檔？」）。
 	File string
+	// Liveness＝探活／核對用的短逾時（問「還活著嗎」，不是等模型）。連地端時也照舊保留
+	// （inkstone/arcrun-rag#458：只有等模型的呼叫才不套雲端時限）。
+	Liveness bool
 }
 
 // on 回一份帶上檔名的副本（callStep 是值，常數本身不被改動）。
@@ -92,10 +95,10 @@ var (
 	stepFolderCard   = callStep{Name: "送出目錄索引", Budget: registerBudget}
 	// stepProbeAI＝每輪每個帳號的第一發（探測雲端 AI 通了沒）。它同時是最早
 	// 能認出「這個帳號今天不回應」的位置——認出來，這個帳號其餘的工作就都省了。
-	stepProbeAI = callStep{Name: "確認雲端 AI 可不可以用", Budget: probeBudget}
+	stepProbeAI = callStep{Name: "確認雲端 AI 可不可以用", Budget: probeBudget, Liveness: true}
 	// stepCloudAudit＝跟雲端核對「先前送過的檔案還在不在」。唯讀查詢，
 	// 一輪可能連打 cloudAuditBatch 發——正是「一發卡住的代價會被乘上批次大小」的例子。
-	stepCloudAudit = callStep{Name: "跟雲端核對哪些檔案還在", Budget: probeBudget}
+	stepCloudAudit = callStep{Name: "跟雲端核對哪些檔案還在", Budget: probeBudget, Liveness: true}
 )
 
 // stallNoticeEvery＝等多久開口說一次「還在等」。變數而非常數：測試要把它調快。
@@ -325,7 +328,13 @@ func (c *DirectConfig) openGate(step callStep) *callGate {
 	if c.guard != nil {
 		gate.skip = c.guard.skipReason(host)
 	}
-	gate.ctx, gate.cancel = context.WithTimeout(context.Background(), step.Budget)
+	// inkstone/arcrun-rag#458（leo 2026-12-24）：連地端不套雲端的時限。探活用的短逾時
+	// （probeBudget）問的是「還活著嗎」不是等模型，照舊。
+	if step.Liveness {
+		gate.ctx, gate.cancel = context.WithTimeout(context.Background(), step.Budget)
+	} else {
+		gate.ctx, gate.cancel = ctxForCloudCall(c.CypherURL, step.Budget)
+	}
 	if gate.skip != "" {
 		return gate // 已經跳閘：不必播報，呼叫端會立刻回頭
 	}

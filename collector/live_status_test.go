@@ -56,7 +56,7 @@ func TestStatusAndTreeMoveWhileRoundIsStillRunning(t *testing.T) {
 	var midTree FolderTreeStore
 	// 只數**這三份檔自己的**筆記：資料夾總覽卡、目錄索引卡也走同一條收卡路，
 	// 而且排在逐檔之前送——數到它們就會在第一份檔都還沒送時拍照。
-	docCard := regexp.MustCompile(`"path":"[abc]\.md"`)
+	docCard := regexp.MustCompile(`"page_name":"[^"·]*","path":"[abc]\.md"`)
 	cypher := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if strings.Contains(string(body), `"card_content"`) && docCard.Match(body) {

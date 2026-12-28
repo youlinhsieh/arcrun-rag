@@ -287,7 +287,8 @@
         "bucket": "arcrun-stage-dist",
         "accountId": "1129efd7df2e8899d537e9c8fbabb6cb",
         "publicBase": "https://arcrun-installer-youlin-stage.arcrun-yuga3bse.workers.dev/dist",
-        "installerBase": "https://arcrun-installer-youlin-stage.arcrun-yuga3bse.workers.dev"
+        "installerBase": "https://arcrun-installer-youlin-stage.arcrun-yuga3bse.workers.dev",
+        "pageBase": "https://arcrun-landing-youlin-stage.arcrun-yuga3bse.workers.dev"
       },
       "onprem": {
         "_": [
@@ -577,6 +578,7 @@
         "accountId": "58309bb90fd93ad6d0fe0aae99170e9d",
         "publicBase": "https://install.arcrun.dev/apps",
         "installerBase": "https://install.arcrun.dev",
+        "pageBase": "https://arcrun.dev",
         "official": true
       },
       "onprem": {

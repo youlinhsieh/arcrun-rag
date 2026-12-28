@@ -1,0 +1,33 @@
+# 小幫手 0.18.152 在真的 Windows（x64 與 ARM）上跑一次：從原始碼編出執行檔，用預設設定從零處理一份圖片 PDF，對假雲端驗有沒有做出卡。
+# 只用假雲端與假模型；沒有任何金鑰、不上傳任何產物、不發佈任何東西。手動觸發。
+name: win-487
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/487-win-probe']
+permissions: { contents: read }
+jobs:
+  win:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, goarch: amd64 }
+          - { os: windows-11-arm, goarch: amd64 }
+          - { os: windows-11-arm, goarch: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: collector/go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: 編小幫手
+        shell: pwsh
+        working-directory: collector
+        env: { GOARCH: '${{ matrix.goarch }}' }
+        run: go build -o ${{ runner.temp }}\collector.exe ./cmd/collector
+      - name: 跑驗收（假雲端）
+        shell: pwsh
+        run: node ci/487-win/run.mjs ${{ runner.temp }}\collector.exe

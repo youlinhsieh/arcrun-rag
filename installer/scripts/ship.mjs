@@ -141,7 +141,8 @@ function signedDaemonCandidates() {
   try {
     const t = readFileSync(join(REPO_ROOT, DAEMON_CHANGELOG_REL), 'utf8');
     const m = t.match(daemonReleasedReFor(REPO_ROOT, 'stage'));
-    return m ? [m[1]] : [];
+    // 出貨紀錄有記 stage 那班帶的小幫手版號就一起試（changelog 之後補了更新的版段時，最上面那段不是它）。
+    return [ctx.signedEntry?.stageDaemon, m?.[1]].filter(Boolean);
   } catch { return []; }
 }
 // prod 佇列閘（inkstone/arcrun-rag#471）：preflight 查一次、push 出車前再查一次。
@@ -303,6 +304,9 @@ const DAEMON_DIST_REL = daemonDistRelFor(TARGET_NAME, T);
 //   stage 認 stage 通道發過的（含 changelog 標「僅 stage」的版本段），prod 只認正式站發過的。
 //   沒宣告＝prod（最嚴），不會誤帶一個正式站沒發過的版號。
 const DAEMON_CHANNEL = T.daemonChannel || 'prod';
+// 登錄簿宣告 winStoreUrl 的目標，Windows 使用者拿 Store（inkstone/arcrun-rag#475）；組包與 manifest 查核照這一格。
+if (T.verify?.winStoreUrl) process.env.ARCRUN_WIN_VIA_STORE = '1';
+else delete process.env.ARCRUN_WIN_VIA_STORE;
 
 // 🔴 不變式：出貨線只准指 inkstone org，不准指 Leo/ 個人 namespace
 //   （inkstone/InkStoneCo#98 c7795，leo 2026-09-18：「Leo 的東西就是我的，org 的東西就是 CC 的」）。
@@ -2155,7 +2159,12 @@ const STEPS = [
   const { release, fingerprint: builtFingerprint, skipped: skippedReleases, signedDaemonSplit } = syncManifest(ctx.bundlesDir, {
     repoRoot: REPO_ROOT, quiet: true, sharedState: shared, isReserved,
     // inkstone/Arcrun#471：App 市集目錄（AHub／報社…）進內容指紋——只換 App 也要出新的累計版號（與 #141 工作流、#353 daemon 同病）。
-    appsFingerprint: appsFeedFingerprint(ctx.arcrunRepo),
+    // 市集走自己上架線的版本，stage 那班的市集來源可能不是引擎來源那顆 commit；紀錄有 marketCommit 就照它算，
+    // 下面的 checkSignedBuild 照樣要求整包指紋與被簽的一字不差（inkstone/Arcrun#839）。
+    appsFingerprint: appsFeedFingerprint(ctx.signedEntry?.marketCommit
+      ? ensureSourceAt({ repo: ctx.arcrunRepo, commit: ctx.signedEntry.marketCommit,
+        worktreeDir: join(homedir(), '.arcrun-ship', 'signed-src', `${ctx.signedEntry.version}-market`) }).repo
+      : ctx.arcrunRepo),
     // #302：出被簽的舊版——版號取自出貨紀錄、不由共用狀態推算，也不寫回共用狀態（見 release.mjs）。
     signed: ctx.signedEntry ? { release: ctx.signedEntry.version, fingerprint: ctx.signedEntry.fingerprint, built: ctx.signedEntry.built,
       // #471：引擎和小幫手拆開出——被簽的引擎版當初在 stage 帶的小幫手版號（stage 通道最新已發佈），用來認「只有小幫手那段不同」。
