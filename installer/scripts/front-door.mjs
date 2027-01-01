@@ -109,7 +109,7 @@ export const PROBE_GRAPH = {
  * @param {object} o
  * @param {string} o.mcpUrl     MCP 端點（例 https://arcrun-mcp.<子網域>.workers.dev/mcp）
  * @param {string} o.token      MCP 的 Bearer（只讀環境變數取得，這裡不印）
- * @param {string} [o.cypherUrl]  /cypher/search 的主機（與 namespace 一起給才走第 ⑥ 環）
+ * @param {string} [o.cypherUrl]  探針預設抓的 /health 所在主機（第 ⑥ 環已改經 MCP，不再直接打 /cypher/search）
  * @param {string} [o.namespace]
  * @param {boolean} [o.write]   要不要走寫入類的環（push／run／delete）
  * @param {string} [o.probeUrl] 探針要抓的網址（預設 `${cypherUrl}/health`）
@@ -176,28 +176,23 @@ export async function walkFrontDoor({
     return { ok: true, detail: Array.isArray(arr) ? `${n} 顆` : '有內容' };
   });
 
-  await run('6', '/cypher/search 意圖媒合：http_request 是 found', async () => {
-    if (!cypherUrl || !namespace) return { ok: false, detail: '沒有給 cypher 網址或 namespace，這一環沒法走（登錄簿要宣告）' };
-    let res;
-    try {
-      res = await fetchImpl(`${cypherUrl.replace(/\/$/, '')}/cypher/search`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-arcrun-api-key': namespace },
-        body: JSON.stringify({ triplets: ['input >> ON_SUCCESS >> http_request'] }),
-      });
-    } catch (e) { return { ok: false, detail: `連不上（${e && e.message ? e.message : e}）` }; }
-    const text = await res.text().catch(() => '');
-    if (!res.ok) return { ok: false, detail: `HTTP ${res.status}：${text.slice(0, 160)}` };
-    const j = tryJson(text);
-    // 真實形狀（2026-11-18 對 youlin 實打）：`nodes` 是以節點名為鍵的物件 `{ http_request: { status: "found", ... } }`；
-    // 也容許陣列形狀。讀不出就是讀不出（status=null ⇒ 斷），不靠「全文有 found 字樣」猜。
-    const nodes = j && (j.nodes || (j.data && j.data.nodes));
-    let hit = null;
-    if (Array.isArray(nodes)) hit = nodes.find((n) => n && (n.name === 'http_request' || n.node === 'http_request' || n.id === 'http_request' || n.componentId === 'http_request'));
-    else if (nodes && typeof nodes === 'object') hit = nodes.http_request;
-    const status = hit ? hit.status : null;
-    if (status !== 'found') {
-      return { ok: false, detail: `http_request 的媒合狀態是 ${status || '(讀不出)'}，不是 found——AI 會被誤導去改寫成 code 節點（${text.slice(0, 120)}）` };
+  // 第 6 環（inkstone/Arcrun#931 之後）：意圖媒合改走 MCP 的 arcrun_search_components（整句意圖）。
+  // 以前探針直接 POST /cypher/search、只帶租戶名；#931 租戶名閘上線後那條路沒有 Bearer 一律 401。
+  // 閘接受的憑證只有「租戶服務金鑰（由 KBDB_INTERNAL_TOKEN 算出）」與 console 登入 session，
+  // 探針的一次性憑證（MCP_STATIC_TOKEN）只認 MCP 這一層，不能拿去打 /cypher/*，也不該為了過閘去拿 console 真金鑰。
+  // MCP 認證完會自己算出服務金鑰帶去打引擎的 /cypher/search（AI 實際走的就是這條路）——
+  // 所以經 MCP 問同一句意圖，驗的仍是引擎的意圖媒合，閘一點都沒放寬。
+  await run('6', '意圖媒合（經 MCP→引擎 /cypher/search）：http_request 是 found', async () => {
+    const r = await callTool(ctx, 'arcrun_search_components', { query: 'input >> ON_SUCCESS >> http_request' });
+    if (!r.ok) return { ok: false, detail: r.error };
+    const j = tryJson(r.text);
+    const report = j && (j.intent_report || (j.data && j.data.intent_report));
+    const items = report && Array.isArray(report.items) ? report.items : null;
+    // 讀不出就是讀不出（verdict=null ⇒ 斷），不靠「全文有 found 字樣」猜
+    const hit = items && items.find((x) => x && (x.sentence === 'http_request' || (x.use && x.use.id === 'http_request')));
+    const verdict = hit ? hit.verdict : null;
+    if (verdict !== 'found') {
+      return { ok: false, detail: `http_request 的媒合結果是 ${verdict || '(讀不出)'}，不是 found——AI 會被誤導去改寫成 code 節點（${r.text.slice(0, 120)}）` };
     }
     return { ok: true, detail: 'found' };
   });

@@ -3,6 +3,7 @@
 # 寫入正式環境：只在 AHub 簽核之後跑。任何一步失敗就停，訊息說停在哪。不印任何金鑰或信箱。
 #
 #   bash support-mail/go-live.sh --check                 只讀：檢查前置與現況，不寫任何東西
+#   bash support-mail/go-live.sh --reset                 忘掉上次做到哪，兩把金鑰重寫
 #   bash support-mail/go-live.sh                         Arcrun 工作區預設 <本 repo>/matrix/arcrun，可用 ARCRUN_ROOT 指定
 #
 # 需要的環境變數：AHUB_NS_LEO21C、UNCLE6_CF_API_KEY、CLOUDFLARE_ACCOUNT_ID_UNCLE6。
@@ -49,12 +50,44 @@ ARCRUN_ROOT="${ARCRUN_ROOT:-$REPO/matrix/arcrun}"
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
-# 把同一個新亂數寫進 credential 中心與 Worker Secret；值只走 stdin
+# 重試與續跑（inkstone/arcrun-rag#465）：一次簽核內自己撐過短暫的忙碌／逾時，不要每斷一次就要重簽
+STATE="${GOLIVE_STATE:-$HOME/.cache/support-mail-golive.state}"   # 只記做完的步驟名，不記任何值
+mkdir -p "$(dirname "$STATE")"; [ "${1:-}" != "--reset" ] || rm -f "$STATE"; touch "$STATE"
+RETRY_DELAYS="${RETRY_DELAYS:-5 10 20 40 80}"
+retry() { # $1=說明 $2..=指令。指令回 0 成功；回 2 表示重試沒用（權限／設定），立刻停；其他就等一下再試
+  local what="$1" d rc; shift
+  for d in $RETRY_DELAYS last; do
+    rc=0; "$@" || rc=$?
+    [ "$rc" != 0 ] || return 0
+    [ "$rc" != 2 ] && [ "$d" != last ] || break
+    echo "$what 沒成功，${d} 秒後重試" >&2; sleep "$d"
+  done
+  echo "$what 失敗，停在這裡。重跑同一指令會從這一步接著做。" >&2; exit 1
+}
+
+post_credential() { # $1=名 $2=service；值在 $key（由 put_key 帶入），只走 stdin
+  local code
+  code="$(printf %s "$key" | python3 -c 'import json,sys;print(json.dumps({"name":sys.argv[1],"value":sys.stdin.read(),"service":sys.argv[2],"sensitivity":"high"}))' "$1" "$2" \
+    | curl -sS --max-time 90 -o "$TMP/resp" -w '%{http_code}' -X POST "$CYPHER/credentials" -H "X-Arcrun-API-Key: $NS" -H 'Content-Type: application/json' --data-binary @-)" || code="${code:-000}"
+  case "$code" in 2??) return 0 ;; esac
+  echo "寫 credential $1：HTTP $code，對方回：" >&2
+  { [ ! -f "$TMP/resp" ] || head -c 2000 "$TMP/resp" | sed "s/$key/***/g"; } >&2; echo >&2
+  case "$code" in 400|401|403|409) return 2 ;; esac
+  ! grep -qE 'Authentication error|CF_SECRETS_API_TOKEN' "$TMP/resp" 2>/dev/null || return 2
+  return 1
+}
+
+put_secret() { printf %s "$key" | npx --yes wrangler secret put "$@" >/dev/null; }
+
+# 把同一個新亂數寫進 credential 中心與 Worker Secret
 put_key() { # $1=credential 名 $2=service $3=前綴 $4..=wrangler secret put 參數
-  local name="$1" svc="$2" key; key="$3$(openssl rand -hex 24)"; shift 3
-  printf %s "$key" | python3 -c 'import json,sys;print(json.dumps({"name":sys.argv[1],"value":sys.stdin.read(),"service":sys.argv[2],"sensitivity":"high"}))' "$name" "$svc" \
-    | curl -sS --fail-with-body -o /dev/null -X POST "$CYPHER/credentials" -H "X-Arcrun-API-Key: $NS" -H 'Content-Type: application/json' --data-binary @-
-  printf %s "$key" | npx --yes wrangler secret put "$@" >/dev/null
+  local name="$1" svc="$2" key
+  if grep -qx "key:$name" "$STATE"; then echo "$name：上次已寫好，略過（要重寫加 --reset）"; return 0; fi
+  key="$3$(openssl rand -hex 24)"; shift 3
+  rm -f "$TMP/resp"
+  retry "寫 credential $name" post_credential "$name" "$svc"
+  retry "寫 Worker Secret（$name）" put_secret "$@"
+  echo "key:$name" >> "$STATE"
   echo "$name：credential 中心與 Worker Secret 已寫入同一個值"
 }
 

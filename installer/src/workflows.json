@@ -2325,5 +2325,362 @@
         }
       ]
     }
+  },
+  {
+    "file": "market-submission-send.local.yaml",
+    "name": "market_submission_send",
+    "description": "投稿本人確認後依宣告流程送官方私有收件、確認收到、觸發一次確認信並回傳收據；不公開，不帶機敏值進工作流。",
+    "flow": [
+      "input >> ON_SUCCESS >> validate_id",
+      "validate_id >> ON_SUCCESS >> official_receive",
+      "official_receive >> ON_SUCCESS >> validate_receipt",
+      "official_receive >> ON_FAIL >> receive_unknown",
+      "validate_receipt >> ON_FAIL >> invalid_receipt",
+      "validate_receipt >> ON_SUCCESS >> official_confirm_mail",
+      "official_confirm_mail >> ON_SUCCESS >> validate_mail_receipt",
+      "official_confirm_mail >> ON_FAIL >> mail_unknown",
+      "validate_mail_receipt >> ON_SUCCESS >> return_receipt",
+      "validate_mail_receipt >> ON_FAIL >> mail_receipt_unknown"
+    ],
+    "config": {
+      "validate_id": {
+        "component": "check_fields",
+        "input": {
+          "submission_id": "{{input.submission_id}}"
+        },
+        "fields": {
+          "submission_id": {
+            "type": "string",
+            "required": true,
+            "min_length": 64,
+            "max_length": 64
+          }
+        }
+      },
+      "official_receive": {
+        "component": "market_submission_transfer",
+        "submission_id": "{{input.submission_id}}",
+        "operation": "receive"
+      },
+      "validate_receipt": {
+        "component": "check_fields",
+        "input": "{{official_receive.data}}",
+        "fields": {
+          "state": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "received"
+            ]
+          },
+          "submission_id": {
+            "type": "string",
+            "required": true,
+            "min_length": 64,
+            "max_length": 64
+          }
+        }
+      },
+      "official_confirm_mail": {
+        "component": "market_submission_transfer",
+        "submission_id": "{{input.submission_id}}",
+        "operation": "notify"
+      },
+      "validate_mail_receipt": {
+        "component": "check_fields",
+        "input": "{{official_confirm_mail.data}}",
+        "fields": {
+          "state": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "received"
+            ]
+          },
+          "mail_status": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "pending",
+              "sent",
+              "failed",
+              "unknown"
+            ]
+          }
+        }
+      },
+      "return_receipt": {
+        "component": "set",
+        "context": {},
+        "values": {
+          "submission_id": "{{input.submission_id}}",
+          "state": "received",
+          "mail_status": "{{official_confirm_mail.data.mail_status}}"
+        }
+      },
+      "receive_unknown": {
+        "component": "set",
+        "context": {},
+        "values": {
+          "submission_id": "{{input.submission_id}}",
+          "state": "unknown"
+        }
+      },
+      "invalid_receipt": {
+        "component": "set",
+        "context": {},
+        "values": {
+          "submission_id": "{{input.submission_id}}",
+          "state": "unknown"
+        }
+      },
+      "mail_unknown": {
+        "component": "set",
+        "context": {},
+        "values": {
+          "submission_id": "{{input.submission_id}}",
+          "state": "received",
+          "mail_status": "unknown"
+        }
+      },
+      "mail_receipt_unknown": {
+        "component": "set",
+        "context": {},
+        "values": {
+          "submission_id": "{{input.submission_id}}",
+          "state": "received",
+          "mail_status": "unknown"
+        }
+      }
+    },
+    "placeholders": [],
+    "graph": {
+      "nodes": [
+        {
+          "id": "input",
+          "type": "Input",
+          "componentId": "input",
+          "label": "input"
+        },
+        {
+          "id": "validate_id",
+          "type": "Component",
+          "componentId": "validate_id",
+          "label": "validate_id"
+        },
+        {
+          "id": "official_receive",
+          "type": "Component",
+          "componentId": "official_receive",
+          "label": "official_receive"
+        },
+        {
+          "id": "validate_receipt",
+          "type": "Component",
+          "componentId": "validate_receipt",
+          "label": "validate_receipt"
+        },
+        {
+          "id": "receive_unknown",
+          "type": "Component",
+          "componentId": "receive_unknown",
+          "label": "receive_unknown"
+        },
+        {
+          "id": "invalid_receipt",
+          "type": "Component",
+          "componentId": "invalid_receipt",
+          "label": "invalid_receipt"
+        },
+        {
+          "id": "official_confirm_mail",
+          "type": "Component",
+          "componentId": "official_confirm_mail",
+          "label": "official_confirm_mail"
+        },
+        {
+          "id": "validate_mail_receipt",
+          "type": "Component",
+          "componentId": "validate_mail_receipt",
+          "label": "validate_mail_receipt"
+        },
+        {
+          "id": "mail_unknown",
+          "type": "Component",
+          "componentId": "mail_unknown",
+          "label": "mail_unknown"
+        },
+        {
+          "id": "return_receipt",
+          "type": "Component",
+          "componentId": "return_receipt",
+          "label": "return_receipt"
+        },
+        {
+          "id": "mail_receipt_unknown",
+          "type": "Component",
+          "componentId": "mail_receipt_unknown",
+          "label": "mail_receipt_unknown"
+        }
+      ],
+      "edges": [
+        {
+          "from": "input",
+          "to": "validate_id",
+          "type": "ON_SUCCESS"
+        },
+        {
+          "from": "validate_id",
+          "to": "official_receive",
+          "type": "ON_SUCCESS"
+        },
+        {
+          "from": "official_receive",
+          "to": "validate_receipt",
+          "type": "ON_SUCCESS"
+        },
+        {
+          "from": "official_receive",
+          "to": "receive_unknown",
+          "type": "ON_FAIL"
+        },
+        {
+          "from": "validate_receipt",
+          "to": "invalid_receipt",
+          "type": "ON_FAIL"
+        },
+        {
+          "from": "validate_receipt",
+          "to": "official_confirm_mail",
+          "type": "ON_SUCCESS"
+        },
+        {
+          "from": "official_confirm_mail",
+          "to": "validate_mail_receipt",
+          "type": "ON_SUCCESS"
+        },
+        {
+          "from": "official_confirm_mail",
+          "to": "mail_unknown",
+          "type": "ON_FAIL"
+        },
+        {
+          "from": "validate_mail_receipt",
+          "to": "return_receipt",
+          "type": "ON_SUCCESS"
+        },
+        {
+          "from": "validate_mail_receipt",
+          "to": "mail_receipt_unknown",
+          "type": "ON_FAIL"
+        }
+      ]
+    }
+  },
+  {
+    "file": "market-submission-status.local.yaml",
+    "name": "market_submission_status",
+    "description": "查詢已由本人確認的投稿在官方是否收到與寄信狀態；只讀、不發信、不公開。",
+    "flow": [
+      "input >> ON_SUCCESS >> validate_id",
+      "validate_id >> ON_SUCCESS >> official_status",
+      "official_status >> ON_SUCCESS >> return_status",
+      "official_status >> ON_FAIL >> unknown_status"
+    ],
+    "config": {
+      "validate_id": {
+        "component": "check_fields",
+        "input": {
+          "submission_id": "{{input.submission_id}}"
+        },
+        "fields": {
+          "submission_id": {
+            "type": "string",
+            "required": true,
+            "min_length": 64,
+            "max_length": 64
+          }
+        }
+      },
+      "official_status": {
+        "component": "market_submission_transfer",
+        "submission_id": "{{input.submission_id}}",
+        "operation": "status"
+      },
+      "return_status": {
+        "component": "set",
+        "context": {},
+        "values": {
+          "submission_id": "{{input.submission_id}}",
+          "state": "{{official_status.data.state}}",
+          "mail_status": "{{official_status.data.mail_status}}"
+        }
+      },
+      "unknown_status": {
+        "component": "set",
+        "context": {},
+        "values": {
+          "submission_id": "{{input.submission_id}}",
+          "state": "unknown"
+        }
+      }
+    },
+    "placeholders": [],
+    "graph": {
+      "nodes": [
+        {
+          "id": "input",
+          "type": "Input",
+          "componentId": "input",
+          "label": "input"
+        },
+        {
+          "id": "validate_id",
+          "type": "Component",
+          "componentId": "validate_id",
+          "label": "validate_id"
+        },
+        {
+          "id": "official_status",
+          "type": "Component",
+          "componentId": "official_status",
+          "label": "official_status"
+        },
+        {
+          "id": "return_status",
+          "type": "Component",
+          "componentId": "return_status",
+          "label": "return_status"
+        },
+        {
+          "id": "unknown_status",
+          "type": "Component",
+          "componentId": "unknown_status",
+          "label": "unknown_status"
+        }
+      ],
+      "edges": [
+        {
+          "from": "input",
+          "to": "validate_id",
+          "type": "ON_SUCCESS"
+        },
+        {
+          "from": "validate_id",
+          "to": "official_status",
+          "type": "ON_SUCCESS"
+        },
+        {
+          "from": "official_status",
+          "to": "return_status",
+          "type": "ON_SUCCESS"
+        },
+        {
+          "from": "official_status",
+          "to": "unknown_status",
+          "type": "ON_FAIL"
+        }
+      ]
+    }
   }
 ]

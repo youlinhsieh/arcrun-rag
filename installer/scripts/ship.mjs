@@ -136,6 +136,9 @@ import { branchTip, setBranchTip, checkSourcePin } from './source-pin.mjs';
 import { readLedger, recordShipment, resolveSignedVersion, ensureSourceAt, checkSignedBuild, LEDGER_FILE } from './release-ledger.mjs';
 import { checkSourceNotOlder } from './source-regression-gate.mjs';
 import { checkStageQueue, offMainFromEnv, offMainNote } from './stage-queue-gate.mjs';
+// inkstone/arcrun-rag#540：安裝器暫停檔＋出貨線來源含 main／帳不落後 main，兩道都在第一站就擋（預演也擋）。
+import { checkInstallerStageHold, isStageInstallerTarget } from './installer-stage-hold.mjs';
+import { checkShipLineOnMain } from './ship-line-main-gate.mjs';
 // 被簽的引擎版當初在 stage 帶的小幫手版號候選（inkstone/arcrun-rag#471）：stage 通道最新已發佈的那一版。
 function signedDaemonCandidates() {
   try {
@@ -157,6 +160,7 @@ async function checkProdQueueNow() {
 }
 import { frontDoorStation } from './front-door.mjs';
 import { userPathUpdateStation, listWorkerSecretNames } from './user-path-update.mjs';
+import { verifyWorkersLive } from './worker-readback.mjs';
 import { ensureInstanceOnRelease, readInstanceHealth, commitFromManifestSource, findAcr, acrEnv, defaultRunAcr } from './instance-update.mjs';
 import { syncBundleClone } from './bundle-sync.mjs';
 import { readAhubStage, checkSameVersion, checkRemoteReservation, readRemoteReservations, makeIsReserved } from './same-version-gate.mjs';
@@ -184,7 +188,7 @@ import { githubSlugOf, httpsUrlOf, probeGithubPush, pushProbeError } from './git
 import { releaseForgeApi } from './release-forge.mjs';
 
 import { pruneStrayDaemon, pendingPushBytes, describePushFailure, formatMB } from './bundle-push-scope.mjs';
-import { inspectPortal, publishInspected, decidePortalSync, portalNeedsSignoff, liveSupersedesEmbedded } from './portal-pack-sync.mjs';
+import { inspectPortal, publishInspected, decidePortalSync, portalNeedsSignoff, liveSupersedesEmbedded, checkStagePortalSource } from './portal-pack-sync.mjs';
 import { readMarketLedger } from './market-line.mjs';
 import { planShipmentVersions, checkShipmentArmed } from './ship-signoff-plan.mjs';
 import { requireStations, arcrunWorkflows, STATIONS_REL } from './ship-stations.mjs';
@@ -229,7 +233,7 @@ import { fill as fillCredentials, describeSources, missingCredentialError } from
 import { cloudflareDeployEnv } from './cf-credential.mjs';
 // inkstone/arcrun-rag#266：登錄簿宣告了 `dist` 的目標（今天只有 stage），桌面安裝檔與「最新版」
 // 指標放 R2、不進 git 歷史、不在 Gitea 網址上（細節見 stage-dist.mjs 檔頭）。
-import { publishDist, publishAppsFeed, planAppsFeed, ensureLocalExclude, assertDistDeclared, downloadSection, bundleDirUrl } from './stage-dist.mjs';
+import { publishDist, publishAppsFeed, planAppsFeed, ensureLocalExclude, assertDistDeclared, downloadSection, bundleDirUrl, verifyRetainedStageDaemon, setTomlVar } from './stage-dist.mjs';
 // 🔴 D36 出口遮蔽（inkstone/arcrun-rag#202 c7599）：09-17 prod 第 21 站失敗時，錯誤訊息把
 //   `extraheader=Authorization: Basic <GITHUB_MIRROR_TOKEN 的 base64>` 整行印了出來。
 //   遮蔽長在**出口**（console）與**錯誤來源**（sh／shLive），不再靠每個呼叫點自己記得。
@@ -299,6 +303,10 @@ if (!TARGET_NAME || !cfg.targets[TARGET_NAME]) {
   process.exit(2);
 }
 const T = cfg.targets[TARGET_NAME];
+const RETAIN_STAGE_DAEMON = opt('--retain-stage-daemon');
+if (flag('--retain-stage-daemon') && (TARGET_NAME !== 'stage' || !/^\d+\.\d+\.\d+$/.test(RETAIN_STAGE_DAEMON || ''))) {
+  throw new Error('--retain-stage-daemon 只限 stage，必須填明示的現行版號');
+}
 const DAEMON_DIST_REL = daemonDistRelFor(TARGET_NAME, T);
 // 🔴 inkstone/arcrun-rag#341：這個目標認**哪個通道**發過的最新小幫手版（登錄簿 `daemonChannel`）。
 //   stage 認 stage 通道發過的（含 changelog 標「僅 stage」的版本段），prod 只認正式站發過的。
@@ -1024,6 +1032,21 @@ const STEPS = [
 { id: 'preflight', title: '對齊目標（打錯目標打不進去）', mutates: false, async run() {
   const lines = [];
 
+  // (a0) #540：整班中止的兩道機械擋，擺在一切之前（連 arm 檢查都在它後面）。
+  //   ① INSTALLER_STAGE_HOLD 存在 ⇒ 這版安裝器不准上測試站（main 缺測試站現役功能，出了等於降版）。
+  //   ② 出貨線來源（本 repo）不含 main、或出貨帳落後 main ⇒ 中止（旁邊分支出貨，#538）。
+  //   兩道都只管「會部署安裝器的測試站目標」；解除＝刪檔／把 main 併進來，不是加旗標。
+  {
+    const hold = checkInstallerStageHold({ repoRoot: REPO_ROOT, targetName: TARGET_NAME, T });
+    if (!hold.ok) throw new Error(hold.message);
+    lines.push(hold.message);
+    if (isStageInstallerTarget(T)) {
+      const onMain = checkShipLineOnMain({ repoRoot: REPO_ROOT, mainRefs: T.stageQueue.shipLineMainRefs || undefined });
+      if (!onMain.ok) throw new Error(onMain.message);
+      lines.push(onMain.message);
+    }
+  }
+
   // (a) publish 目標＝會讓封測者拿到東西 ⇒ 必須 leo 親手開閘。AI 不得自造 .github-armed。
   //     🔴 2026-08-09（arcrun-rag#27）：舊版只查檔案存不存在，**不查過不過期**——
   //     一份三天前的舊保險檔一樣會放行（8/8 23:16 那份至今還在，就是這樣被發現的）。
@@ -1378,6 +1401,14 @@ const STEPS = [
     }
     ctx.stageQueue = { status: q.status, live: q.live || null, carried: q.carried || null, discarded: q.discarded || null, offMain: q.offMain || null };
     lines.push(q.message);
+    // #850：main 含現行引擎不等於含獨立出過的 Portal；放到 preflight，免得先打包才發現雙線分岔。
+    // 正式核准的單獨班仍沿原有 solo-keep 規則，不改現行 Portal，不在這裡偷偷合進另一班。
+    if (T.market && !q.offMain) {
+      const portal = await checkStagePortalSource({ repo: ctx.arcrunRepo, sourceCommit: srcShaFull,
+        installerBase: T.market.installerBase, ledger: readMarketLedger(REPO_ROOT) });
+      if (!portal.ok) throw new Error(portal.message);
+      lines.push(portal.message);
+    }
   }
 
   // (b1.55) prod 佇列（inkstone/arcrun-rag#471，leo 2026-12-18 13:53「stage 和 prod 班車的目的不是累積，是避免互相蓋板」）：
@@ -1754,6 +1785,13 @@ const STEPS = [
   }
   const m = JSON.parse(readFileSync(mPath, 'utf8'));
   const dstDir = join(ctx.bundlesDir, 'daemon');
+  if (RETAIN_STAGE_DAEMON) {
+    const retained = await verifyRetainedStageDaemon({
+      targetName: TARGET_NAME, dist: T.dist, releaseApi: T.instanceUpdate.releaseApi,
+      expectedVersion: RETAIN_STAGE_DAEMON, manifest: m, bundlesDir: ctx.bundlesDir, hydrate:true,
+    });
+    return {status:'done', detail:[retained.detail, '本班只有雲端成品；不宣稱新版小幫手出貨']};
+  }
 
   // 🔴 2026-08-18（D95 第二輪）：這三行以前讀的是 `CHANGELOG_REL`＝docs-site 那份。
   //   D95 第一輪把桌面版那條線搬進 `collector/CHANGELOG.md` 之後，docs-site 只剩雲端
@@ -1909,6 +1947,14 @@ const STEPS = [
 // 🔴 **這一站沒有 `skip` 這個結果**。問不出來就是斷——那正是 ① 的病灶：
 //   「我找不到東西」被寫成「沒事可做」，於是任何一次結構調整都會讓整站無聲失效。
 { id: 'daemon-check', title: '查證這一版的 daemon 真的在成品裡（逐檔算 sha256，不是比版號字串）', mutates: false, async run() {
+  if (RETAIN_STAGE_DAEMON) {
+    const retained = await verifyRetainedStageDaemon({
+      targetName: TARGET_NAME, dist:T.dist, releaseApi:T.instanceUpdate.releaseApi,
+      expectedVersion:RETAIN_STAGE_DAEMON, manifest:JSON.parse(readFileSync(join(ctx.bundlesDir,'manifest.json'),'utf8')),
+      bundlesDir:ctx.bundlesDir,
+    });
+    return {status:'done',detail:[retained.detail,...retained.objects.map(o=>o.key+' sha256='+o.sha256)]};
+  }
   const r = requireDaemonInBundle({
     repoRoot: REPO_ROOT,
     bundlesDir: ctx.bundlesDir,
@@ -3684,7 +3730,7 @@ const STEPS = [
 
 { id: 'instance-update', title: '讓 youlin 實例真的換到這一版（acr update＋讀回 /health 版號與 commit）', mutates: true, async run() {
   const U = T.instanceUpdate;
-  if (!U) return { status: 'skip', detail: ['本目標沒宣告 instanceUpdate（不是 stage）：實例不由出貨線更新（prod 的 leo21c 由 leo 在 Portal 按「立即更新」）'] };
+  if (!U) return { status: 'skip', detail: ['本目標沒宣告 instanceUpdate（不是 stage）：實例不由出貨線更新（prod 的 leo21c 由 leo 在 Portal 按「立即更新」；按完後跑 `node installer/scripts/worker-readback.mjs --target prod` 逐顆讀回，inkstone/arcrun-rag#541）'] };
   const manifest = JSON.parse(readFileSync(join(ctx.bundlesDir, 'manifest.json'), 'utf8'));
   const expect = { version: ctx.release || manifest.release, commit: commitFromManifestSource(manifest.source) };
   const namespace = process.env[U.namespaceEnv];
@@ -3707,7 +3753,11 @@ const STEPS = [
     runUpdate: () => defaultRunAcr({ entry: acr.entry, env }),
     redact: redactSecrets,
   });
-  return { status: 'done', detail: [`期望 ${expect.version}／Arcrun@${expect.commit}｜acr ${acr.entry}`, ...r.detail, ...cred.lines] };
+  // inkstone/arcrun-rag#539：/health 版號對了不代表每顆 worker 真的換了（1.4.505 KBDB 掛 rescue-897-test 沒換、仍報全過）。
+  // 逐顆讀回線上標籤與內容 sha 與 manifest 比對；有被保留而未放行、或內容不符 ⇒ 紅燈（列出是哪顆）。
+  const live = await verifyWorkersLive({ manifest, accountId: T.installer.accountId, token: cred.env.CLOUDFLARE_API_TOKEN });
+  if (!live.ok) throw new Error(`實例 /health 是這一版，但線上 worker 與 manifest 不一致，整班不算過：\n     ${live.lines.join('\n     ')}`);
+  return { status: 'done', detail: [`期望 ${expect.version}／Arcrun@${expect.commit}｜acr ${acr.entry}`, ...r.detail, ...live.lines, ...cred.lines] };
 }},
 
 // ── 正門：站在 AI 的位置，從 MCP 走一遍「寫意圖 → 做出一條會跑的工作流」（inkstone/Arcrun#461）────
@@ -3821,22 +3871,6 @@ function installerSourceHash(installerDir) {
 // （函式本體搬到 migrations-source.mjs，與「讀哪份 Arcrun」同處，才能單測；inkstone/Arcrun#293 c18325）
 
 // ── wrangler.toml 的分段變數寫入（只在指定的 section 內動，不誤傷別段）──────
-function setTomlVar(toml, section, key, value) {
-  const header = section === 'vars' ? '[vars]' : `[${section}]`;
-  const lines = toml.split('\n');
-  const start = lines.findIndex((l) => l.trim() === header);
-  if (start < 0) throw new Error(`wrangler.toml 找不到 ${header} 段——登錄簿的 varsSection 與實際設定對不上`);
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^\s*\[/.test(lines[i])) { end = i; break; }
-  }
-  const re = new RegExp(`^\\s*${key}\\s*=`);
-  for (let i = start + 1; i < end; i++) {
-    if (re.test(lines[i])) { lines[i] = `${key} = "${value}"`; return lines.join('\n'); }
-  }
-  lines.splice(end, 0, `${key} = "${value}"`);
-  return lines.join('\n');
-}
 
 // ══════════════════════════════════════════════════════════════════════════
 // 執行：固定順序、失敗即停

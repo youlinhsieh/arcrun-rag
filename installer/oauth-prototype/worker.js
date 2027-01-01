@@ -300,8 +300,8 @@ const STALL_MS = 300000; // 5 分鐘
 // 對 @<commit> 則**永久不變、永不供舊**。⇒ 推 bundle 的收尾步驟＝
 //   ① cd bundles repo && git rev-parse HEAD ② 換掉下面這行 ③ 部署本 worker（見 install-flow-map §3.5）
 // **漏做 ②③ ＝ 用戶永遠拿舊版**，比 @main 更明確地壞 ⇒ 好處是「壞法可預測、驗一次就知道」。
-const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@1f06feac2da4fb5d87c7460502894efae8b188a2';
-const BUNDLE_BUILT = '2026-12-28'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
+const DEFAULT_BUNDLE_BASE = 'https://cdn.jsdelivr.net/gh/youlinhsieh/arcrun-rag-bundles@6f7d4058817a38931fa9f16b6e722424f59a6a0d';
+const BUNDLE_BUILT = '2026-12-24'; // manifest.built 鏡像（b1305e9），換 bundle 時和上行釘碼一起改
 function bundleBase(env) {
   return (env && env.BUNDLE_BASE ? String(env.BUNDLE_BASE) : DEFAULT_BUNDLE_BASE).replace(/\/+$/, '');
 }
@@ -460,6 +460,7 @@ import { planResources, applyResourcePlan, ResourcePlanBlocked, bindingKey, norm
 import { createCloudflareResourceApi } from './shared/resource-rule/cf-resource-api.mjs';
 // 版本＋commit 兩個印記的唯一產地（Arcrun#106 另一半）——見 version-stamp.mjs 檔頭。
 import { isStampTarget, versionStampVars, sourceCommitOf, commitsAgree } from './version-stamp.mjs';
+import { decideRelease, compareRelease, parseSemver } from './release-guard.mjs'; // inkstone/Arcrun#898：換版准不准的判準，整個系統只有這一份
 // 🔴 安裝器自己那條版本線（inkstone/arcrun-rag#169）。這個檔是機器產生的：
 //   `installer/scripts/installer-line.mjs` 依安裝器原始碼的內容指紋算出號碼寫進去，
 //   出貨線的 version 站呼叫它、release-check 站回頭查證它。
@@ -472,6 +473,7 @@ import { isStampTarget, versionStampVars, sourceCommitOf, commitsAgree } from '.
 //     兩個都對不上原始碼。指紋跟著程式碼走，就不再有第二處要記得。
 import { INSTALLER_VERSION, INSTALLER_SRC_SHA } from './version.mjs';
 import * as AppEntry from './app-entry.mjs';
+import { marketSubmissionRoute } from './market-submissions.mjs';
 import * as Recovery from './recovery.mjs'; // inkstone/arcrun-rag#383：錯誤畫面一律「發生什麼／你的東西現在怎樣／接著做的按鈕」
 // inkstone/arcrun-rag#238（leo 裁決 B）：沒有常駐 CF token 的實例改密碼 → 重新授權一次換一張一次性授權碼
 import { recordInstallEvent, backfillFromKv } from './install-telemetry.mjs'; // inkstone/arcrun-rag#342 匿名安裝遙測
@@ -505,7 +507,7 @@ const COMPAT_DATE = '2026-01-01';
 // paused_continue 自動再打一次 /api/install/start 接力，直到 26 顆全部部署完。
 // 每輪最多新部署幾顆。受 waitUntil 30 秒與免費層 50 subrequests/invocation 雙重限制
 // （每顆約 4 個 subrequest）。6 顆≈24 subrequests，留餘裕給前置步驟。
-const DEPLOY_BUDGET_PER_RUN = 6;
+const DEPLOY_BUDGET_PER_RUN = 5;
 // #179：收尾硬檢查（帳號上真的每一顆都在）發現缺件時，最多自動補裝幾輪。
 // 為什麼要有上限：某顆若是**每次都真的部署失敗**（配額、bundle 壞、名稱被佔），
 // 無上限的補裝會變成永久接力，用戶看到的是一個永遠走不完的進度條——
@@ -1574,6 +1576,9 @@ async function saveInstanceSnapshot(env, accountId, progress) {
   try {
     const r = Object.assign({}, progress.result || {});
     delete r.kbdbToken;                       // 金鑰不進快照
+    delete r.releaseGuard;                    // #898：降版閘的放行判決只屬於「這一趟」，進了快照下一趟就被略過
+    delete r.heldWorkers;                     // #898：同上，單獨換過的清單每趟重讀
+    delete r.heldRetries;                     // #898：同上
     const snap = { at: Date.now(), result: r, bundleBase: bundleBase(env) };
     await env.INSTALLER_KV.put(instanceKey(accountId), JSON.stringify(snap), { expirationTtl: GRANT_TTL }); // kv-ok: 部署現況快取，真相源是使用者自己的 CF 帳號（隨時可重查）；與既有 deployed:<帳號>:<子網域> 同層級同性質，有 TTL
   } catch (_) { /* 快照存不下＝下次更新退回完整安裝，不該讓安裝失敗 */ }
@@ -3064,12 +3069,15 @@ export async function ensureInstanceSecretsToken(token, accountId, opts = {}) {
 
   // ① 先記下現有的（要在建新的之前列，之後才分得出誰是舊的）
   let oldIds = [];
+  let oldIdsNewestFirst = [];
   let listError = null;
   try {
     const list = await cfFetch(token, `/accounts/${accountId}/tokens?per_page=50`);
-    oldIds = (Array.isArray(list) ? list : [])
-      .filter((t) => t && typeof t.name === 'string' && t.name.startsWith(SECRETS_TOKEN_PREFIX) && t.id)
-      .map((t) => t.id);
+    const mine = (Array.isArray(list) ? list : [])
+      .filter((t) => t && typeof t.name === 'string' && t.name.startsWith(SECRETS_TOKEN_PREFIX) && t.id);
+    oldIds = mine.map((t) => t.id);
+    // 名字尾巴是建立時間戳（YYYYMMDDhhmmss），字串排序即時間排序
+    oldIdsNewestFirst = mine.slice().sort((x, y) => String(y.name).localeCompare(String(x.name))).map((t) => t.id);
   } catch (e) {
     listError = String((e && e.message) || e);   // 列不出來不擋建新的，只是這輪清不掉舊的
   }
@@ -3117,9 +3125,14 @@ export async function ensureInstanceSecretsToken(token, accountId, opts = {}) {
   await putWorkerSecretDirect(token, accountId, targetScript, 'CF_SECRETS_API_TOKEN', value);
 
   // ⑤ 新的已就位，才刪舊的
+  // inkstone/Arcrun#898：secret 跟 Worker 版本走，回復到舊版本會帶回「上一代」的 token。
+  //   opts.keepPrevious=N ⇒ 留下最近的 N 把舊 token 不刪（回復窗），只刪更舊的。預設 0＝全刪（既有行為）。
+  const keepPrevious = Math.max(0, Number(opts.keepPrevious) || 0);
+  const kept = new Set(keepPrevious ? oldIdsNewestFirst.slice(0, keepPrevious) : []);
   let retired = 0;
   let retireFailed = 0;
   for (const id of oldIds) {
+    if (kept.has(id)) continue;
     if (id === newId) continue;
     try {
       await cfFetch(token, `/accounts/${accountId}/tokens/${id}`, { method: 'DELETE' });
@@ -4864,6 +4877,49 @@ async function runInstallSteps(env, sid, progress, force) {
     return;
   }
 
+  // 🔴 inkstone/Arcrun#898：降版閘。所有會換版的路（更新、背景準備、接力、安裝頁重裝）都經過這裡，
+  // 實例比這包新就當場停，什麼都不建、不部署、不輪替金鑰。判準只在 release-guard.mjs。
+  // 複核 #898 點3/4：同一趟安裝已被閘放行過（progress 帶著放行判決），後面的接力棒不再重問——
+  // 否則中途一次瞬斷會停在半新半舊，全新帳號第 2 棒也會去問還沒生效的新子網域。
+  const guardAlreadyPassed = !!(progress.result.releaseGuard && progress.result.releaseGuard.allowed === true);
+  if (!guardAlreadyPassed) {
+    let subdomain = null;
+    let subdomainState = 'failed';
+    try {
+      const snap = await env.INSTALLER_KV.get(instanceKey(accountId), 'json');
+      subdomain = (snap && snap.result && snap.result.subdomain) || progress.result.subdomain || null;
+      if (subdomain) subdomainState = 'known';
+      else if (!snap) {
+        // 沒有安裝紀錄：問 Cloudflare 這個帳號有沒有 workers.dev 子網域。回說沒有＝全新帳號；問不到＝不當全新處理
+        let noSub = false;
+        let subErr = false;
+        const sub = await cfFetch(token, `/accounts/${accountId}/workers/subdomain`).catch((e) => { subErr = true; noSub = !!(e && e.code === CF_ERR_NO_SUBDOMAIN); return null; });
+        subdomain = (sub && sub.subdomain) || null;
+        // 呼叫成功但沒有 subdomain（result 為空或沒欄位）＝尚未註冊；呼叫出錯只有 10007 才算未註冊（與 ensureWorkersSubdomain 同判準）
+        subdomainState = subdomain ? 'known' : ((!subErr || noSub) ? 'none' : 'failed');
+      }
+    } catch (_) { /* 問不到網域＝問不到實例，判準會停下來請稍後再試（全新帳號才放行） */ }
+    const g = await releaseGuardFor(env, { subdomain, manifest, accountId, subdomainState });
+    progress.result.releaseGuard = { verdict: g.verdict, verified: g.verified, installed: g.installed, target: g.target, allowed: !!g.allow };
+    if (!g.allow) {
+      const retry = g.verdict === 'unverified_retry';
+      const code = retry ? 'unverified_retry' : (g.verdict === 'same_version_different_content' ? 'same_version_different_content' : 'downgrade_blocked');
+      await writeUpdateLog(env, accountId, { state: 'refused', reason: code, installed: g.installed, target: g.target });
+      // 複核 #898：cron 每 2 分鐘掃一次，被擋的帳號同一個目標不再重試（換了釘點才會再試）。
+      // 連不上實例只是暫時的，備份標記短一點（10 分鐘）；降版 6 小時。
+      await env.INSTALLER_KV.put('blockedbase:' + accountId, bundleBase(env), { expirationTtl: retry ? 600 : 21600 }).catch(() => {}); // kv-ok: 退避標記，過期自動消失，不是資料
+      const err = new InstallError(g.reason);
+      err.hint = retry
+        ? '現在連不上你的實例，所以沒有動它；你的資料與設定都維持原樣。請過幾分鐘再按一次更新。'
+        : (g.verdict === 'same_version_different_content' ? g.reason + '你的資料與設定都維持原樣。' : '你的實例比這次要裝的版本新，所以沒有動它；你的資料與設定都維持原樣。不需要做任何事。');
+      err.detail = `release-guard ${g.verdict}: installed=${g.installed} target=${g.target}`;
+      await fail('cache', err);
+      progress.error.code = code;
+      await writeProgress(env, sid, progress);
+      return;
+    }
+  }
+
   // --- b+c. 資源解析：KV／D1／Vectorize 一次決定 -----------------------------
   //
   // 🔴 `Leo/Arcrun#97` 的根治點。這裡以前是「照安裝器自己算出來的名字找，找不到就建」
@@ -5342,6 +5398,13 @@ async function runInstallSteps(env, sid, progress, force) {
       // tier1 先、tier2 後（manifest 已排序）；逐顆回寫進度＋游標（deployedNames）
       for (let i = 0; i < manifest.core.length; i++) {
         const entry = manifest.core[i];
+        if ((progress.result.heldWorkers || []).includes(entry.name)) {
+          // #898：這顆被簽核過的救援／熱修單獨換過，不蓋回舊的；記在進度裡讓畫面說得出來
+          if (!progress.result.deployedNames.includes(entry.name)) progress.result.deployedNames.push(entry.name);
+          const sH = progress.steps.find((x) => x.id === 'deploy');
+          if (sH) sH.note = `${progress.result.deployedNames.length}/${manifest.core.length}：${entry.name}（已被單獨換成較新的版本，保留不動）`;
+          continue;
+        }
         if (progress.result.deployedNames.includes(entry.name)) {
           // #179：游標同樣是帳本。上一輪可能是「被跳過」而不是「真的裝了」
           //（整批跳過那條路就會把整份 manifest 寫進游標）⇒ 帳號上沒有就不准信它。
@@ -5421,6 +5484,44 @@ async function runInstallSteps(env, sid, progress, force) {
           if (s2) s2.note = `已裝 ${progress.result.deployedNames.length}/${manifest.core.length}，接力中…`;
           await writeProgress(env, sid, progress);
           return;
+        }
+        // 🔴 #898：單獨換過的 worker 不蓋回舊的。只在「這一顆真的要部署」時才讀它的版本標籤（略過的顆不花額度）：
+        //   安裝器 Worker 要顧免費層每次呼叫 50 個 subrequest，一次讀完 26 顆會超過；逐顆讀每顆 +2～3 個，
+        //   所以 DEPLOY_BUDGET_PER_RUN 同步從 6 降到 5。讀不到標籤＝停，請稍後再試（不當成沒標籤）。
+        {
+          const hw = await findHeldWorkers(token, accountId, [entry.name], manifest);
+          if (hw.unknown.length || hw.limited.length) {
+            // 讀不到標籤：不當成沒標籤。前幾顆可能已經換了新版（這是逐顆讀的代價），所以先交棒下一輪自己重試（額度類不計次），
+            // 連續 3 次讀不到才停下來，並講清楚前面已更新的維持新版。
+            // 讀不到（unknown）每次計一次；撞額度（limited）只在這一棒一顆都沒推進時計次——有推進就不算原地打轉（#408 同一型）
+            if (hw.unknown.length || workedThisRun === 0) progress.result.heldRetries = (progress.result.heldRetries || 0) + 1;
+            if ((progress.result.heldRetries || 0) >= 3) {
+              await writeUpdateLog(env, accountId, { state: 'refused', reason: 'unverified_retry', installed: '', target: String(manifest.release || '') });
+              const errH = new InstallError('現在讀不到你的實例上這個元件的版本標籤，沒辦法確認有沒有被單獨換過，所以停在這一顆，這一顆沒有動到它；前面已經更新的元件維持新版。');
+              errH.hint = '你的資料與設定都維持原樣。請過幾分鐘再按一次更新，會從這裡接著做。';
+              errH.detail = 'held-check unreadable: ' + hw.unknown.join(',') + (hw.limited.length ? ' / budget: ' + hw.limited.join(',') : '');
+              await fail('cache', errH);
+              progress.error.code = 'unverified_retry';
+              await writeProgress(env, sid, progress);
+              return;
+            }
+            progress.state = 'paused_continue';
+            progress.result.pausedAt = entry.name;
+            progress.result.pauseReason = hw.limited.length ? 'held_check_budget' : 'held_check_retry';
+            const sR = progress.steps.find((x) => x.id === 'deploy');
+            if (sR) sR.note = `已裝 ${progress.result.deployedNames.length}/${manifest.core.length}，接力中…`;
+            await writeProgress(env, sid, progress);
+            return;
+          }
+          progress.result.heldRetries = 0;
+          if (hw.held.length) {
+            progress.result.heldWorkers = [...(progress.result.heldWorkers || []), entry.name];
+            progress.result.deployedNames.push(entry.name);
+            const sK = progress.steps.find((x) => x.id === 'deploy');
+            if (sK) sK.note = `${progress.result.deployedNames.length}/${manifest.core.length}：${entry.name}（已被單獨換成較新的版本，保留不動）`;
+            await writeProgress(env, sid, progress);
+            continue;
+          }
         }
         const s2 = progress.steps.find((x) => x.id === 'deploy');
         // #179：補裝的顆**不要套進度計數器**。游標被污染時 `deployedNames.length + 1`
@@ -5756,7 +5857,7 @@ async function runInstallSteps(env, sid, progress, force) {
     // （09-26 實錄「重裝後消失」），所以每次都要重種；也因此每次更新會輪替一把、刪舊的。
     // 失敗不擋安裝（改密碼仍可走 #238 的重新授權備援），但記進結果、畫面看得到。
     try {
-      const m = await ensureInstanceSecretsToken(token, accountId);
+      const m = await ensureInstanceSecretsToken(token, accountId, { keepPrevious: 1 }); // #898：留上一代一個回復窗
       progress.result.secretsTokenSeeded = true;
       progress.result.secretsToken = m;          // 只含 token id／輪替數，不含值
     } catch (e) {
@@ -6210,6 +6311,7 @@ async function sweepUpdates(env, budget) {
     const snap = await env.INSTALLER_KV.get(instanceKey(accountId), 'json').catch(() => null);
     if (!snap) continue;
     if (snap.bundleBase === bundleBase(env)) continue;   // 已經是這一版，沒事做
+    if ((await env.INSTALLER_KV.get('blockedbase:' + accountId).catch(() => null)) === bundleBase(env)) continue; // #898：這個目標被降版閘擋過，不空轉
     // #163（Arcrun#184 第二條）：背景只「準備」新版，不啟用——按下「立即更新」才切換。
     //   UPDATE_MODE=auto 才維持舊行為（背景直接部署）。預設是 prepare。
     if (String(env.UPDATE_MODE || 'prepare') !== 'auto') {
@@ -6352,7 +6454,9 @@ function alreadyInstalledPage(env, email) {
   );
 }
 
-function pageShell(title, bodyHtml, extraHead = '', env = null, app = null) {
+function pageShell(title, bodyHtml, extraHead = '', env = null, app = null, opts = {}) {
+  // inkstone/arcrun-rag#464：opts.bare＝Stitch 稿（20261217-安裝與登入改Google-Stitch）的頁框——頂列只有 Arcrun 字樣，沒有導覽列、沒有頁尾說明。
+  const bare = !!(opts && opts.bare);
   // inkstone/arcrun-rag#420：從 App 網址進來時，頁籤標題、圖示、頁首都是那個 App（取自市集目錄同一行），不是「Arcrun 知識庫」。
   const appFavicon = app ? `<link rel="icon" href="${AppEntry.appFaviconHref(app.icon)}">` : '';
   // 設計稿（20261210-App介紹頁與安裝頁）：頁首固定是 arc >>run 字標，App 圖示改成表單上方的大圖示（不重複放兩個）。
@@ -6388,21 +6492,22 @@ ${extraHead}
 .xnav a.on{opacity:1;color:#FDFCFB;background:#B04A2F;font-weight:700}
 body{margin-top:0 !important}
 </style>
-<nav class="xnav">
+${bare ? '' : `<nav class="xnav">
   <div class="xwrap">
     <a href="${navSite}/">首頁</a>
     <a href="${navSite}/apps">App</a>
     <a href="/" class="on">安裝</a>
     <a href="${navDocs}/">📖 說明文件</a>
   </div>
-</nav>
-<div class="wrap">
+</nav>`}
+${bare ? `<header class="ar-top"><span>Arcrun</span></header>
+<div class="ar-wrap">${bodyHtml}</div>` : `<div class="wrap">
   <header class="brand">
     ${brandHtml}
   </header>
   ${bodyHtml}
   <footer>${app ? '' : '安裝過程中我們不會保存你的 Cloudflare 密碼，也不會讀取你既有的任何資料。<br>'}<a href="${navSite}/license" target="_blank" rel="noopener">授權條款</a></footer>
-</div>
+</div>`}
 </body>
 </html>`;
 }
@@ -6525,13 +6630,24 @@ token 保存：access_token 存在本安裝器自己的資料儲存（inkstone/a
   );
 }
 
+// inkstone/arcrun-rag#464：安裝 AR 本身（不是裝某個 App）的卡頭與第三步「管理員」，沿用 App 安裝卡同一套元件。
+const AR_HEAD_ROW = {
+  name: 'AR',
+  tile: '#B04A2F',
+  icon_path: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5',
+};
+const AR_ADMIN_ROW = {
+  name: '管理員',
+  icon_path: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20a7.5 7.5 0 0115 0',
+};
+
 function installPage(env, app = null) {
   // #448：新裝 App 時，同一張卡＋CF → AR → App 三步條（這時在第 2 步）；App 的進度條等主程式裝完才露出（app-install.js 換步）。
   const inner = `
 <h2 id="title">安裝中</h2>
 <p class="lead" id="subtitle"></p>
 
-<div class="card">
+<div class="card" id="steps-card">
   <ul class="plain" id="steps">
     <li>…</li>
   </ul>
@@ -6542,7 +6658,8 @@ function installPage(env, app = null) {
 `;
   const body = app
     ? `<style>${AppEntry.INSTALL_CSS}</style><div class="in-card">${AppEntry.appHeadHtml(app, escapeHtml)}${AppEntry.stepBarHtml(app, 2, escapeHtml)}${inner}<div id="app-wrap" hidden>${AppEntry.appProgressBody(app, { esc: escapeHtml, bare: true })}</div></div>`
-    : inner;
+    // inkstone/arcrun-rag#464：Stitch 稿 20261217-安裝與登入改Google-Stitch——整頁一張卡：卡頭「安裝 AR」＋CF → AR → 管理員三步條＋內容。
+    : `<style>${AppEntry.INSTALL_CSS}</style><div class="in-card ar-card" id="ar-card">${AppEntry.appHeadHtml(AR_HEAD_ROW, escapeHtml)}${AppEntry.stepBarHtml(AR_ADMIN_ROW, 2, escapeHtml)}${inner}</div>`;
   return pageShell(
     app ? `安裝 ${app.name}` : '正在安裝…',
     body,
@@ -6558,18 +6675,6 @@ function installPage(env, app = null) {
 #steps li[data-state=error]::before{border-color:var(--err);background:var(--err)}
 #steps .note{display:block;font-size:13px;color:var(--muted);margin-top:2px}
 @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.75)}}
-.url-box{
-  background:linear-gradient(135deg,rgba(176,74,47,.14),rgba(217,120,79,.08));
-  border:1px solid var(--accent);border-radius:var(--radius);
-  padding:26px;text-align:center;margin-bottom:20px;
-}
-.url-box .cap{font-size:14px;color:var(--muted);margin:0 0 12px}
-.url-box a{
-  display:inline-block;font-size:19px;font-weight:700;color:var(--accent);
-  text-decoration:none;word-break:break-all;line-height:1.5;
-}
-.url-box a:hover{text-decoration:underline}
-.copy{margin-top:16px;font-size:14px;padding:10px 18px;border-radius:9px;border:1px solid var(--line);background:var(--panel-2);color:var(--text);cursor:pointer;font-family:inherit}
 .err-card{background:var(--panel);border:1px solid var(--err);border-radius:var(--radius);padding:24px;margin-bottom:20px}
 .err-card h3{color:var(--err);margin:0 0 10px;font-size:17px}
 /* inkstone/arcrun-rag#217 comment 11421（leo 2026-09-26）：安裝完成之後的「下一步」
@@ -6578,16 +6683,33 @@ function installPage(env, app = null) {
    離開網址卡、落在「你還有一步」上。同一顆 worker 做沒問題（leo 原話准了），
    紅線只在「不能只是往下面加一張卡」。 */
 #acct-modal-overlay{
-  position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;
-  background:rgba(0,0,0,.72);padding:20px;
+  position:fixed;inset:0;z-index:9999;background:var(--bg);overflow:auto;
 }
-#acct-modal-overlay .card{max-width:440px;width:100%;margin:0;animation:modal-in .18s ease-out}
+#acct-modal-overlay .in-card{animation:modal-in .18s ease-out}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @keyframes modal-in{from{opacity:0;transform:translateY(12px) scale(.98)}to{opacity:1;transform:none}}
 .modal-skip{display:block;text-align:center;margin-top:14px;font-size:13px;color:var(--muted);cursor:pointer;background:none;border:0;font-family:inherit;text-decoration:underline}
 .modal-skip:hover{color:var(--text)}
+.ar-top{max-width:1280px;margin:0 auto;padding:16px 32px}
+.ar-top span{font-size:20px;font-weight:700;letter-spacing:-.01em;color:var(--text)}
+.ar-wrap{padding:40px 16px 60px}
+.ar-card h2#title{font-size:18px;line-height:26px;font-weight:500;margin:0 0 14px;text-align:center}
+.ar-card #subtitle{display:none}
+.ar-card #title.done::before{content:"";display:block;width:56px;height:56px;margin:0 auto 12px;border-radius:50%;background:#3A8F5C url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/32px no-repeat}
+.ar-rows{border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 0 24px}
+.ar-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0}
+.ar-row+.ar-row{border-top:1px solid var(--line)}
+.ar-k{color:var(--muted);flex:none}
+.ar-v{display:flex;align-items:center;gap:8px;word-break:break-all;text-align:right}
+.ar-v a{color:var(--text);text-decoration:none}
+.ar-v a:hover{text-decoration:underline}
+.ar-ok{flex:none}
+.ar-gap{height:12px}
+@media (max-width:520px){.ar-top{padding:14px 18px}.ar-wrap{padding:24px 12px 40px}}
 </style>`,
     env,
-    app
+    app,
+    { bare: !app }
   );
 }
 
@@ -6653,6 +6775,9 @@ function renderSteps(steps){
 function renderDone(p){
   var warns = p.warnings || [];
   titleEl.textContent = '安裝完成';
+  titleEl.className = 'done';
+  var stepsCard = document.getElementById('steps-card');
+  if (stepsCard) stepsCard.hidden = true;
   // inkstone/Arcrun#190：**有東西沒裝起來的時候，這句話不准照樣講「準備好了」**。
   // leo 2026-08-31 的判準：用戶拿到「安裝成功」卻其實少了東西，不准只寫在變數裡。
   subEl.textContent = warns.length ? '⚠ ' + warns.length : '✓';
@@ -6660,23 +6785,19 @@ function renderDone(p){
   var html = '';
 
   if (r.url) {
-    html += '<div class="url-box">'
-      + '<p class="cap">網址</p>'
-      + '<a href="' + esc(r.url) + '" target="_blank" rel="noopener" id="inst-url">' + esc(r.url) + '</a>'
-      + '<div><button class="copy" id="copy-btn">複製</button></div>'
-      + '</div>';
-    // #45（2026-08-09）：**裝到哪個帳號要看得見**。以前只藏在下面「技術細節」的 JSON 裡，
-    // 等於選錯了也看不出來——而多帳號的人挑錯就是整套裝到別台。
-    // 這不違 t79「完成頁只給網址」：t79 拔掉的是「之後還要做的事」那類卡（該去 portal），
-    // 這一行講的是**這次安裝本身的結果**，跟版本號同一性質、同一個位置。
-    var extras = [];
-    if (r.accountName) extras.push('☁ ' + esc(r.accountName));
-    var bv = r.health && r.health.bundle_version;
-    if (bv) extras.push('v' + esc(bv));
-    if (extras.length) {
-      html += '<p style="text-align:center;color:var(--muted);font-size:13px;margin:-10px 0 20px">'
-        + extras.join('<br>') + '</p>';
-    }
+    // inkstone/arcrun-rag#464 Stitch 稿 20261217-安裝與登入改Google-Stitch／03：完成頁＝三步全打勾、「安裝完成」、
+    // 列「管理員」「網址」、唯一主按鈕「開啟管理後台」（畫面不出現 Console）。管理員那一格要等帳號建好才露出（ar-final）。
+    var host = r.url;
+    try { host = new URL(r.url).host; } catch (e) { /* 網址格式怪就原樣顯示 */ }
+    html += '<div id="ar-final" hidden>'
+      + '<div class="ar-rows">'
+      + '<div class="ar-row"><span class="ar-k">管理員</span><span class="ar-v" id="ar-admin-email"></span></div>'
+      + '<div class="ar-row"><span class="ar-k">網址</span><span class="ar-v"><a href="' + esc(r.url) + '" target="_blank" rel="noopener" id="inst-url">' + esc(host) + '</a></span></div>'
+      + '</div>'
+      + '<a class="in-btn" id="open-admin-btn" href="' + esc(r.url) + '">開啟管理後台</a>'
+      + '</div>'
+      + '<div class="ar-gap"></div>';
+    // #464（第 24 則）：稿 03 的主按鈕下面什麼都沒有——原本的帳號名／版本小字拿掉。
   } else if (r.urlNote) {
     html += '<div class="card"><h3 title="' + esc(clip(r.urlNote, 25)) + '">網址 —</h3></div>';
   }
@@ -6734,23 +6855,14 @@ function renderDone(p){
   }
 
   if (r.urlNote) detail['網址說明'] = r.urlNote;
-  html += '<details class="tech"><summary>細節</summary><pre>'
-    + esc(JSON.stringify(detail, null, 2)) + '</pre></details>';
+  // #464（第 24 則）：順利裝完的完成頁照稿 03，沒有「細節」摺疊。
+  // 只有出了狀況才印：沒給用戶看的內部狀況（#196/6144）、健檢提醒、拿不到網址。
+  if (internal.length || r.healthWarning || !r.url) {
+    html += '<details class="tech"><summary>細節</summary><pre>'
+      + esc(JSON.stringify(detail, null, 2)) + '</pre></details>';
+  }
 
   resultEl.innerHTML = html;
-
-  var btn = document.getElementById('copy-btn');
-  if (btn) {
-    btn.addEventListener('click', function(){
-      var u = document.getElementById('inst-url').textContent;
-      navigator.clipboard.writeText(u).then(function(){
-        btn.textContent = '已複製';
-        setTimeout(function(){ btn.textContent = '複製'; }, 1800);
-      }).catch(function(){
-        btn.textContent = '手動複製';
-      });
-    });
-  }
 
   // t152：MCP 密碼卡的複製鈕已隨卡一併移除（t79：完成頁只給網址）。
 
@@ -6775,6 +6887,33 @@ function renderDone(p){
 // 「你完成首次帳密登入就直接跳到你的 portal 頁面了，所以跳出你的網址這件事完全
 // 沒用」——不再要求使用者自己點連結。
 function showAccountModal(r){
+  // inkstone/arcrun-rag#464：Stitch 稿的卡頭與 CF → AR → 管理員三步條（跟頁面上那條同一套 in-* 樣式）。
+  function arSvg(d, size, stroke){
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="' + (stroke || 'currentColor') + '" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"></path></svg>';
+  }
+  var AR_CLOUD = 'M7 18a4 4 0 010-8 5.5 5.5 0 0110.6 1.5A3.5 3.5 0 0117 18z';
+  var AR_CUBE = 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5';
+  var AR_USER = 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20a7.5 7.5 0 0115 0';
+  var AR_TICK = 'M5 12.5l4.5 4.5L19 7.5';
+  function arBar(n){
+    var defs = [['CF', AR_CLOUD], ['AR', AR_CUBE], ['管理員', AR_USER]];
+    var cells = defs.map(function(d, i){
+      var k = i + 1;
+      var st = k < n ? 'done' : (k === n ? 'now' : 'todo');
+      return '<div class="in-s ' + st + '"><span class="in-dot"><span class="ic">' + arSvg(d[1], 18) + '</span><span class="ck">' + arSvg(AR_TICK, 18) + '</span></span><span class="in-sl">' + d[0] + '</span></div>';
+    });
+    return '<div class="in-steps" role="group" aria-label="CF、AR、管理員">' + cells[0] + '<i class="in-ln" aria-hidden="true"></i>' + cells[1] + '<i class="in-ln" aria-hidden="true"></i>' + cells[2] + '</div>';
+  }
+  // 頁面上那條三步條換步：小於 n 的打勾、等於 n 的實心、其餘淡灰（n=4 ＝全部打勾）。
+  function setArStep(n){
+    if (!document.querySelectorAll) return;
+    var l = document.querySelectorAll('#in-steps [data-s]');
+    for (var i = 0; i < l.length; i++) {
+      var k = +l[i].getAttribute('data-s');
+      l[i].className = 'in-s ' + (k < n ? 'done' : (k === n ? 'now' : 'todo'));
+    }
+  }
+  var AR_OK_ICON = '<svg class="ar-ok" viewBox="0 0 24 24" width="18" height="18" aria-label="已驗證" role="img"><path fill="#3A8F5C" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1.4 14.4-4-4 1.4-1.4 2.6 2.6 5.6-5.6 1.4 1.4-7 7Z"/></svg>';
   if (document.getElementById('acct-modal-overlay')) return; // 避免重複觸發（poll 可能不只打一次 done）
   // 安裝當下讀回的 /health：auth_store.console.configured===false ＝這台還沒有任何管理員（arcrun-rag#289）。
   // 讀不到欄位（舊實例）就照舊給略過，不因新欄位沒鋪到而把更新的人困住。
@@ -6782,23 +6921,31 @@ function showAccountModal(r){
   var needsAdmin = !!hc && hc.configured === false;
   var overlay = document.createElement('div');
   overlay.id = 'acct-modal-overlay';
+  var inApp = !!window.ARCRUN_APP;
+  // inkstone/arcrun-rag#464 Stitch 稿 01：頂列 Arcrun、卡頭「安裝 AR」、CF → AR → 管理員三步條（AR 現在）、
+  // 「登入帳號」固定列（信箱純文字＋綠勾、不能改）、「Cloudflare 帳號 ✓ 已連結」列、唯一主按鈕「繼續」。
+  // 「用 Google 登入」（稿 02）要等 leo 建 Google 用戶端，這輪不做；所以密碼兩格還在。
   overlay.innerHTML =
-    '<div class="card" role="dialog" aria-modal="true" aria-labelledby="acct-modal-title">'
-    + '<h3 id="acct-modal-title" style="font-size:20px">' + (needsAdmin ? '建立管理員帳號' : '管理員') + '</h3>'
-    + '<label for="acct-email">Email</label>'
-    + '<input id="acct-email" type="email" placeholder="you@example.com" autocomplete="email" spellcheck="false" required>'
-    + '<div style="height:12px"></div>'
+    '<header class="ar-top"><span>Arcrun</span></header>'
+    + '<div class="ar-wrap"><div class="in-card" role="dialog" aria-modal="true" aria-labelledby="acct-modal-title">'
+    + '<h3 id="acct-modal-title" class="sr-only">' + (needsAdmin ? '建立管理員帳號' : '管理員') + '</h3>'
+    + '<div class="in-headrow"><div class="in-tile" aria-hidden="true" style="background:#B04A2F">' + arSvg(AR_CUBE, 22, '#fff') + '</div><h2 class="in-title">安裝 AR</h2></div>'
+    + (inApp ? '' : arBar(2))
+    + '<div class="ar-rows">'
+    + '<div class="ar-row" id="acct-email-box"><span class="ar-k">登入帳號</span><span class="ar-v"><span id="acct-email-fixed">…</span>' + AR_OK_ICON + '</span></div>'
+    + '<div class="ar-row"><span class="ar-k">Cloudflare 帳號</span><span class="ar-v">✓ 已連結</span></div>'
+    + '</div>'
     + '<label for="acct-pw">密碼</label>'
     + '<input id="acct-pw" type="password" placeholder="至少 8 碼" autocomplete="new-password" required>'
     + '<div style="height:12px"></div>'
     + '<label for="acct-pw2">確認密碼</label>'
     + '<input id="acct-pw2" type="password" autocomplete="new-password" required>'
     + '<div style="height:16px"></div>'
-    + '<button class="btn" id="acct-submit">建立登入</button>'
+    + '<button class="in-btn" id="acct-submit">繼續</button>'
     + '<p id="acct-status" style="margin:12px 0 0;color:var(--muted);font-size:14px"></p>'
     // inkstone/arcrun-rag#289：實例還沒有管理員時不給「略過」——略過就落到 Portal 一個建不出帳號的頁面。
     + (needsAdmin ? '' : '<button type="button" class="modal-skip" id="acct-skip" title="這是更新，已有帳號，直接前往 Portal">略過 →</button>')
-    + '</div>';
+    + '</div></div>';
   document.body.appendChild(overlay);
 
   // #385：從 App 頁進來的新裝（window.ARCRUN_APP.wait），App 是在這一頁的背景接力裝的（app-install.js）。
@@ -6819,10 +6966,29 @@ function showAccountModal(r){
   var skipBtn = document.getElementById('acct-skip');
   if (skipBtn) skipBtn.addEventListener('click', goToPortal);
 
+  // #464：已在安裝入口驗過信箱 → 這裡直接帶入、唯讀，不給改（打錯的來源就是這一格）。
+  var lockedEmail = '';
+  fetch('/api/setup-account/email', { credentials: 'same-origin' }).then(function(res){ return res.json(); }).then(function(d){
+    if (d && d.locked && d.email) {
+      lockedEmail = d.email;
+      var fixed = document.getElementById('acct-email-fixed');
+      if (fixed) fixed.textContent = lockedEmail;
+    } else { askEmail(); }
+  }).catch(function(){ askEmail(); /* 讀不到就維持手填（舊路） */ });
+  // 沒有驗過的信箱（更新者無碼進來）：那一列退回輸入框，跟改動前一樣。
+  function askEmail(){
+    var box = document.getElementById('acct-email-box');
+    if (!box) return;
+    box.className = '';
+    box.innerHTML = '<label for="acct-email">Email</label>'
+      + '<input id="acct-email" type="email" placeholder="you@example.com" autocomplete="email" spellcheck="false" required>';
+  }
+
   var acctBtn = document.getElementById('acct-submit');
   if (!acctBtn) return;
   acctBtn.addEventListener('click', function(){
-    var email = document.getElementById('acct-email').value.trim();
+    var emailEl = document.getElementById('acct-email');
+    var email = lockedEmail || (emailEl ? emailEl.value.trim() : '');
     var pw = document.getElementById('acct-pw').value;
     var pw2 = document.getElementById('acct-pw2').value;
     var st = document.getElementById('acct-status');
@@ -6838,8 +7004,16 @@ function showAccountModal(r){
       return res.json().catch(function(){ return {}; }).then(function(d){ return { ok: res.ok, status: res.status, d: d }; });
     }).then(function(x){
       if (x.ok && x.d && x.d.ok) {
-        st.textContent = '✓ 進入中…';
-        goToPortal();
+        st.textContent = '✓';
+        // 從 App 頁進來的新裝照舊接力進 Portal；裝 AR 本身的人停在完成頁（稿 03），自己按「開啟管理後台」。
+        if (window.ARCRUN_APP) { goToPortal(); return; }
+        overlay.remove();
+        setArStep(4);
+        var fin = document.getElementById('ar-final');
+        if (fin) fin.hidden = false;
+        var adm = document.getElementById('ar-admin-email');
+        if (adm) adm.textContent = email;
+        if (window.scrollTo) window.scrollTo(0, 0);
         return;
       }
       acctBtn.disabled = false;
@@ -6864,6 +7038,7 @@ function showAccountModal(r){
 
 function renderError(p){
   titleEl.textContent = '未完成';
+  titleEl.className = '';
   subEl.textContent = '';
   var e = p.error || {};
   // 一行標題＋展開（≤3 行）；完整原因與出路在「細節」，不常駐
@@ -7061,6 +7236,11 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
+    // #806 private intake, never under public /apps or /dist.
+    if (pathname === '/api/market/submissions' || pathname === '/api/market/submissions/mail-verify' || pathname === '/api/market/submissions/confirm') {
+      return marketSubmissionRoute(request, env, url.origin, mailRelayBase(env));
+    }
+
     // 品牌 icon（照抄 landing/worker.js 既有寫法）：放在 INSTALLER_KV 檢查之前，
     // 圖示不該依賴任何 binding 才能回應。
     if (pathname === "/logo.svg" || pathname === "/favicon.svg") {
@@ -7180,6 +7360,8 @@ export default {
           return handleInstallStatus(request, env);
         case 'POST /api/setup-account':
           return handleSetupAccount(request, env);
+        case 'GET /api/setup-account/email':
+          return handleSetupAccountEmail(request, env);
         case 'POST /api/grant/redeem':
           return handleGrantRedeem(request, env);
         case 'GET /admin/logs':
@@ -7190,6 +7372,8 @@ export default {
           return handleInstallStats(env, url);
         case 'POST /api/grant/revoke':
           return handleGrantRevoke(request, env);
+        case 'POST /api/release-guard':
+          return handleReleaseGuard(request);
         case 'POST /api/instance/update-status':
           return handleInstanceUpdateStatus(request, env);
         case 'POST /api/instance/update':
@@ -7948,6 +8132,116 @@ async function handleGrantRevoke(request, env) {
 }
 
 /**
+ * inkstone/Arcrun#898：要把實例換成 manifest 那一版之前，先問實例現在是哪一版，交給唯一的判準（release-guard.mjs）。
+ * 問不到實例（沒有快照、連不上）→ unreachable，判準會放行並明標「沒驗到」；比得出來而且是降版 → 擋。
+ * 只讀 `/health`，不寫任何東西、不帶任何憑證。
+ * @returns {Promise<{allow:boolean, verdict:string, verified:boolean, reason:string, installed:string, target:string}>}
+ */
+// ── inkstone/Arcrun#898：外部單獨換過的 worker（KBDB、Executor、App…）不准被更新蓋回舊的 ──────────
+// 做法：簽核過的救援或熱修會把新版本掛上 Cloudflare 的版本標籤（workers/tag，例 rescue-897）。
+// 更新前讀每顆線上版本的標籤，標籤以 rescue-／hold- 開頭＝有人刻意換過 ⇒ 這顆跳過、不蓋回。
+// 官方版含了那個修正之後，在 manifest.supersedes 列出該標籤，這顆就恢復跟著更新。
+const HOLD_TAG_RE = /^(rescue|hold)-/i;
+export function isHeldTag(tag, manifest) {
+  const t = String(tag || '');
+  if (!HOLD_TAG_RE.test(t)) return false;
+  const sup = manifest && Array.isArray(manifest.supersedes) ? manifest.supersedes.map((x) => String(x).toLowerCase()) : [];
+  return !sup.includes(t.toLowerCase());
+}
+/** @returns {Promise<{held:string[], unknown:string[], limited:string[]}>} unknown＝讀不到標籤（停，不當成沒有）；limited＝撞到 subrequest 額度（下一輪重試） */
+export async function findHeldWorkers(token, accountId, names, manifest) {
+  const held = [];
+  const unknown = [];
+  const limited = []; // 撞到單次呼叫的 subrequest 額度＝新的一輪就有新額度，不是讀不到
+  await Promise.all(names.map(async (name) => {
+    try {
+      // 現役版本可能不只一個（漸進式部署分流）：每一個都看，任何一個被保留就整顆保留
+      let vids = [];
+      try {
+        const d = await cfFetch(token, `/accounts/${accountId}/workers/scripts/${name}/deployments`);
+        const deps = (d && (d.deployments || (d.result && d.result.deployments))) || [];
+        vids = ((deps[0] && deps[0].versions) || []).map((x) => x && x.version_id).filter(Boolean);
+      } catch (e) { if (e && (e.status === 404 || e.code === 10007)) return; throw e; }
+      if (!vids.length) return;
+      // 2026-12-31 在 stage 實測：寫一次 secret 會建新版本，新版本的標籤是空的（triggered_by＝secret）。
+      // 安裝器每次更新都會寫 cypher 的 secret，所以不能只看現役版本——
+      // 從現役版本往前找「最近一次上傳程式的版本」（triggered_by 是 upload／version_upload），看它的標籤；
+      // secret、設定、綁定這類沒帶程式的版本一律跳過。版本清單預設一頁只有 10 筆，實測 per_page=50 與 page 可用，所以翻頁讀完。
+      const items = [];
+      for (let page = 1; page <= 8; page++) {
+        const lr = await cfFetch(token, `/accounts/${accountId}/workers/scripts/${name}/versions?per_page=50&page=${page}`);
+        const got = ((lr && (lr.items || (lr.result && lr.result.items))) || []).filter((it) => it && it.id);
+        items.push(...got);
+        if (got.length < 50) break;
+      }
+      items.sort((x, y) => (y.number || 0) - (x.number || 0));
+      let isHeld = false;
+      for (const vid of vids) {
+        const at = items.findIndex((it) => it.id === vid);
+        if (at < 0) throw new Error('live version not in list');
+        let codeVer = null;
+        for (let k = at; k < items.length; k++) {
+          const ann = items[k].annotations;
+          if (!ann || typeof ann !== 'object') throw new Error('no annotations field'); // 找不到欄位＝停，不當成沒標籤
+          const by = ann['workers/triggered_by'];
+          if (by === 'upload' || by === 'version_upload') { codeVer = ann; break; }
+        }
+        if (!codeVer) throw new Error('no upload version in list');
+        if (isHeldTag(codeVer['workers/tag'], manifest)) isHeld = true;
+      }
+      if (isHeld) held.push(name);
+    } catch (e) {
+      if (/too many subrequests/i.test(String((e && (e.detail || e.message)) || ''))) limited.push(name); else unknown.push(name);
+    }
+  }));
+  return { held: held.sort(), unknown: unknown.sort(), limited: limited.sort() };
+}
+
+async function releaseGuardFor(env, { subdomain, manifest, accountId, sleep, subdomainState }) {
+  const target = manifest && manifest.release ? String(manifest.release) : '';
+  // 問實例現在是哪一版，結果分四種（協調者 2026-12-31 13:27Z）：
+  //   ok          拿到版號
+  //   no_endpoint 實例有明確回應（含 404），但沒有版號欄位＝很舊的實例，照常升級
+  //   unreachable 連線失敗、逾時、5xx（也問不到快照版號）＝停，請稍後再試
+  //   fresh       沒有實例可問（Cloudflare 回說帳號還沒有 workers.dev 子網域）＝全新安裝
+  let installed = '';
+  let installedCommit = '';
+  let lookup = subdomain ? 'unreachable' : (subdomainState === 'none' ? 'fresh' : 'unreachable');
+  if (subdomain) {
+    for (let i = 0; i < 2 && lookup !== 'ok'; i++) {
+      try {
+        const r = await fetch(`https://arcrun-cypher-executor.${subdomain}.workers.dev/health`, { signal: AbortSignal.timeout(5000) });
+        // 只有「2xx 的 JSON 沒有版號欄位」或 404 才算很舊的實例；其餘非 2xx（403／429／1015／5xx）、非 JSON 都是問不到
+        if (r.status === 404) { lookup = 'no_endpoint'; break; }
+        if (r.status < 200 || r.status >= 300) throw new Error('health ' + r.status);
+        const h = await r.json().catch(() => null);
+        if (!h || typeof h !== 'object') throw new Error('health 非 JSON');
+        if (h && typeof h.bundle_version === 'string' && h.bundle_version) { installed = h.bundle_version; installedCommit = typeof h.bundle_commit === 'string' ? h.bundle_commit : ''; lookup = 'ok'; }
+        else lookup = 'no_endpoint';
+        break;
+      } catch (_) { lookup = 'unreachable'; /* 重試一次 */ }
+      if (i === 0) await (sleep || ((ms) => new Promise((res) => setTimeout(res, ms))))(1500);
+    }
+  }
+  // 第二證據：安裝器上一趟完成時記下的版號（取較大值；任何一份比目標新就擋）
+  if (accountId) {
+    try {
+      const snap = await env.INSTALLER_KV.get(instanceKey(accountId), 'json');
+      const rel = snap && snap.result && snap.result.release ? String(snap.result.release) : '';
+      if (rel && parseSemver(rel) && (!installed || !parseSemver(installed) || compareRelease(rel, installed) > 0)) installed = rel;
+    } catch (_) { /* 快照讀不到不影響其他證據 */ }
+  }
+  // 複核 #898 點2：health 問不到時，快照只能用來「擋」（快照比目標新才擋），不能拿來放行——
+  // 快照可能落後（救援版 1.4.502 的快照仍寫 1.4.498），拿它當證據放行就是這次事故的原貌。
+  if (lookup === 'unreachable' && target && !(installed && parseSemver(installed) && compareRelease(installed, target) > 0)) {
+    return { ...decideRelease({ installed: '', unreachable: true, target }), installed, target };
+  }
+  // manifest 沒有 release（舊格式 日期+短碼）＝這條通道不發 semver，比不出來 ⇒ 不擋（跟舊行為一致），但明標沒驗
+  if (!target) return { allow: true, verdict: 'unverified', verified: false, reason: '這包沒有版號，沒有比對到。', installed, target };
+  return { ...decideRelease({ installed, unreachable: lookup === 'unreachable', noEndpoint: lookup === 'no_endpoint', fresh: lookup === 'fresh', target, installedCommit, targetCommit: sourceCommitOf(manifest && manifest.source) }), installed, target };
+}
+
+/**
  * inkstone/Arcrun#318：這台實例現在是不是**真的**已經是最新——快速、唯讀、不開始任何更新。
  *
  * 五格全部成立才回 current:true，任何一格不成立或問不到都回 false（呼叫端照舊跑完整更新）：
@@ -8018,6 +8312,55 @@ async function seedVapidWhenCurrent(env, accountId, deps = {}) {
 }
 
 /**
+ * inkstone/Arcrun#898：實例的寫入金鑰（CF_SECRETS_API_TOKEN）被 Cloudflare 拒絕時，**不換版、不動程式**，
+ * 只用安裝器持有的授權重種那一把。回復到舊版本會帶回已被刪的 token，過去唯一的補法是再跑一次完整更新
+ * （而完整更新對救援版實例是降版）。現在「更新」被降版閘擋下或「已是最新」時，這支會先看實例自報的
+ * auth_store.write_token：明確回報 rejected／absent 才重種一把（沒有這個欄位的舊版、unknown、valid 一律不動），並保留上一代 token 一個回復窗。
+ * 值不落地、不進回傳。失敗只記不擋（回應仍照原本的話）。
+ */
+/** 被降版閘擋下時給使用者看的話：有補金鑰就照實說，沒補才說「沒有動到任何東西」（#898）。 */
+export function blockedUpdateMessage(reseedState) {
+  return reseedState === 'reseeded'
+    ? '寫入金鑰已補好，版本沒有更新。'
+    : '你的 Arcrun 已經比官方公開版新，所以沒有更新，也沒有動到任何東西。';
+}
+
+export async function reseedSecretsTokenIfNeeded(env, accountId, subdomain, deps = {}) {
+  try {
+    if (!subdomain) return { state: 'skipped', reason: 'no_subdomain' };
+    const f = deps.fetchImpl || fetch;
+    const res = await f(`https://arcrun-cypher-executor.${subdomain}.workers.dev/health`, { signal: AbortSignal.timeout(6000) });
+    const h = await res.json().catch(() => null);
+    const wt = h && h.auth_store && h.auth_store.write_token;
+    if (wt === 'valid') return { state: 'skipped', reason: 'token_valid' };
+    // 只有實例自己明確回報「金鑰被拒（rejected）／不存在（absent）」才重種。
+    // 沒有這個欄位（舊引擎，例如正式站 1.4.502）、或 unknown（網路逾時／CF 5xx）都不是金鑰壞掉的證據：
+    // 什麼都不動——「沒有更新，也沒有動到任何東西」這句話才是真的（研發部 2027-01-01 與總監確認；先前是每 6 小時最多試一次）。
+    if (wt !== 'rejected' && wt !== 'absent') return { state: 'skipped', reason: wt ? 'token_state_' + wt : 'token_state_unreported' };
+    const grant = deps.grant || grantAccessToken;
+    const ensure = deps.ensure || ensureInstanceSecretsToken;
+    const tok = await grant(env, accountId);
+    const m = await ensure(tok.access_token, accountId, { keepPrevious: 1 });
+    await writeUpdateLog(env, accountId, { state: 'secrets_token_reseeded', reason: `write_token_${wt}` });
+    return { state: 'reseeded', tokenId: m.tokenId, retired: m.retired };
+  } catch (e) {
+    return { state: 'failed', message: String((e && e.message) || e).slice(0, 200) };
+  }
+}
+
+/**
+ * POST /api/release-guard — 把唯一的換版判準開出去（純函式，不讀不寫任何實例、不需憑證）。
+ * body: { installed, target }。沒有其他欄位：leo 2026-12-31「版號只能往上」，不存在退版通道，
+ * 任何旗標都不改變判定。呼叫端：Portal 更新中心、cli、雲端出貨正門。
+ */
+async function handleReleaseGuard(request) {
+  let b = {};
+  try { b = await request.json(); } catch (_) { /* 空 body 照樣判，會回 target_unreadable */ }
+  const d = decideRelease({ installed: String((b && b.installed) || ''), target: String((b && b.target) || '') });
+  return json({ ok: true, ...d });
+}
+
+/**
  * POST /api/instance/update — **Portal 的「更新到最新版」按鈕打的就是這支。**
  *
  * leo 2026-08-29：「如果他已經在 portal 登入狀態，應該可以直接更新」
@@ -8074,6 +8417,29 @@ async function handleInstanceUpdate(request, env, ctx) {
   // 過去這裡一律跑完整一趟 runUpdate；「什麼都沒變」的那一趟光是問帳號現實／探針／schema 就常超過 FIRST_BATCH_WAIT_MS，
   // 於是 leo 在已是最新版（1.4.418）按下去，畫面卻顯示「更新中」。
   // 判準偏保守：任何一格問不到或不一致 ⇒ 不當成最新，照舊跑完整更新（寧可多跑，不假裝最新）。
+  // inkstone/Arcrun#898：實例比官方版新（救援版、先行版）→ 一開始就回清楚的話，不開始更新、不佔冷卻。
+  // 實際的閘在 runInstallSteps（所有換版的路共用）；這裡只是讓按鈕馬上得到答案。
+  try {
+    const snapForGuard = await env.INSTALLER_KV.get(instanceKey(accountId), 'json');
+    const subForGuard = snapForGuard && snapForGuard.result && snapForGuard.result.subdomain;
+    if (subForGuard) {
+      const g = await releaseGuardFor(env, { subdomain: subForGuard, manifest: await fetchBundleManifest(env), accountId });
+      if (!g.allow && g.verdict === 'unverified_retry') {
+        // 連不上實例、也沒有別的版號證據：停，不換版、不動金鑰，請對方稍後再按
+        return json({ ok: false, state: 'refused', reason: 'unverified_retry', installed: g.installed, target: g.target,
+          secretsToken: 'skipped', message: g.reason });
+      }
+      if (!g.allow) {
+        // #898：沒換版，但實例的寫入金鑰若被拒絕就只重種那一把（不動程式、不動資料）
+        const reseed = await reseedSecretsTokenIfNeeded(env, accountId, subForGuard);
+        const sameVer = g.verdict === 'same_version_different_content';
+        return json({ ok: false, state: 'refused', reason: sameVer ? 'same_version_different_content' : 'downgrade_blocked', installed: g.installed, target: g.target,
+          secretsToken: reseed.state,
+          message: sameVer ? g.reason : blockedUpdateMessage(reseed.state) });
+      }
+    }
+  } catch (_) { /* 問不到不擋；真正的閘在 runInstallSteps */ }
+
   const current = await instanceAlreadyCurrent(env, accountId);
   if (current.current) {
     // inkstone/Arcrun#650：「已是最新」不跑 runInstall，種金鑰那一段也就走不到——
@@ -8624,6 +8990,7 @@ async function handleInstallStart(request, env, ctx) {
     if (progress.result && (existing.state === 'error' || body.restart || body.force)) {
       progress.result.workflowsWaitRounds = 0;
       progress.result.routedAttempts = 0;
+      progress.result.heldRetries = 0; // #898：重新來一次，讀版本標籤的重試次數也歸零
     }
   } else {
     progress = freshProgress();
@@ -9074,6 +9441,19 @@ async function postJson(url, payload, extraHeaders) {
 }
 
 /**
+ * inkstone/arcrun-rag#464：建管理員的彈窗要顯示「已驗過的那個信箱」（唯讀），不讓用戶再打。
+ * 只回這個瀏覽器自己 session 裡、已通過辨識碼驗證的 Email；沒有就回 email:null（前端退回手填）。
+ */
+async function handleSetupAccountEmail(request, env) {
+  const sid = getCookie(request, SESSION_COOKIE);
+  if (!sid) return json({ ok: false, error: 'no_session' }, 401);
+  const sess = await env.INSTALLER_KV.get(`sess:${sid}`, 'json');
+  if (!sess) return json({ ok: false, error: 'no_session' }, 401);
+  const email = sess.inviteVerified === true && sess.inviteEmail ? String(sess.inviteEmail).trim().toLowerCase() : null;
+  return json({ ok: true, email, locked: !!email });
+}
+
+/**
  * 帳密精靈代理：console setup（首次）→ 若沒拿到 session 則 login → portal admin bootstrap。
  * 手法逐字對齊工地主任 handleConsole（installer/src/index.js）。
  * - cypher base＝該 session 安裝結果的 result.apiUrl（progress KV），不吃前端傳的網址（防 SSRF/指鹿為馬）。
@@ -9086,7 +9466,12 @@ async function handleSetupAccount(request, env) {
   if (!sess) return json({ ok: false, error: 'no_session' }, 401);
 
   const body = await request.json().catch(() => null);
-  const email = String((body && body.email) || '').trim().toLowerCase();
+  // inkstone/arcrun-rag#464：管理員 Email 不讓用戶再打一次——已在安裝入口用「Email＋辨識碼」驗過的那個
+  // （session.inviteEmail，inviteVerified===true）就是管理員 Email，前端傳來的 email 在這種情況下一律忽略。
+  // 只有「沒驗過」的舊路（更新者無碼進來）才退回吃前端的值。
+  const verifiedEmail = sess.inviteVerified === true && sess.inviteEmail
+    ? String(sess.inviteEmail).trim().toLowerCase() : '';
+  const email = verifiedEmail || String((body && body.email) || '').trim().toLowerCase();
   const password = String((body && body.password) || '');
   const displayName = String((body && body.display_name) || '').trim() || email;
   if (!email || password.length < 8) {

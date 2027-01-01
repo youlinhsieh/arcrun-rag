@@ -1,0 +1,65 @@
+# #806 platform workflow; input only ID of exact human-authorized private submission.
+# The trusted transfer Recipe resolves private proof and contact at the API boundary, not in graph trace.
+name: market_submission_send
+description: 投稿本人確認後依宣告流程送官方私有收件、確認收到、觸發一次確認信並回傳收據；不公開，不帶機敏值進工作流。
+flow:
+  - "input >> ON_SUCCESS >> validate_id"
+  - "validate_id >> ON_SUCCESS >> official_receive"
+  - "official_receive >> ON_SUCCESS >> validate_receipt"
+  - "official_receive >> ON_FAIL >> receive_unknown"
+  - "validate_receipt >> ON_FAIL >> invalid_receipt"
+  - "validate_receipt >> ON_SUCCESS >> official_confirm_mail"
+  - "official_confirm_mail >> ON_SUCCESS >> validate_mail_receipt"
+  - "official_confirm_mail >> ON_FAIL >> mail_unknown"
+  - "validate_mail_receipt >> ON_SUCCESS >> return_receipt"
+  - "validate_mail_receipt >> ON_FAIL >> mail_receipt_unknown"
+config:
+  validate_id:
+    component: check_fields
+    input:
+      submission_id: "{{input.submission_id}}"
+    fields:
+      submission_id: {type: string, required: true, min_length: 64, max_length: 64}
+  official_receive:
+    component: market_submission_transfer
+    submission_id: "{{input.submission_id}}"
+    operation: receive
+  validate_receipt:
+    component: check_fields
+    input: "{{official_receive.data}}"
+    fields:
+      state: {type: string, required: true, enum: [received]}
+      submission_id: {type: string, required: true, min_length: 64, max_length: 64}
+  official_confirm_mail:
+    component: market_submission_transfer
+    submission_id: "{{input.submission_id}}"
+    operation: notify
+  validate_mail_receipt:
+    component: check_fields
+    input: "{{official_confirm_mail.data}}"
+    fields:
+      state: {type: string, required: true, enum: [received]}
+      mail_status: {type: string, required: true, enum: [pending, sent, failed, unknown]}
+  return_receipt:
+    component: set
+    context: {}
+    values:
+      submission_id: "{{input.submission_id}}"
+      state: received
+      mail_status: "{{official_confirm_mail.data.mail_status}}"
+  receive_unknown:
+    component: set
+    context: {}
+    values: {submission_id: "{{input.submission_id}}", state: unknown}
+  invalid_receipt:
+    component: set
+    context: {}
+    values: {submission_id: "{{input.submission_id}}", state: unknown}
+  mail_unknown:
+    component: set
+    context: {}
+    values: {submission_id: "{{input.submission_id}}", state: received, mail_status: unknown}
+  mail_receipt_unknown:
+    component: set
+    context: {}
+    values: {submission_id: "{{input.submission_id}}", state: received, mail_status: unknown}

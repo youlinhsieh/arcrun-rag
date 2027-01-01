@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   compareEnv, diffVars, diffBindings, resolveEnv, isIdentityShaped, bindingKeyField,
-  stripJsonComments, parseWranglerConfig, findConfigs, runGate, applyWaivers, runSelfTest, REPO_ROOT,
+  stripJsonComments, parseWranglerConfig, findConfigs, runGate, applyWaivers, runSelfTest, REPO_ROOT, WAIVERS,
 } from './env-parity-gate.mjs';
 
 /** 最小可用的設定骨架：兩邊都宣告了不可繼承的鍵，所以基準線是乾淨的。 */
@@ -259,4 +259,48 @@ test('真檔＋反向演練：把 prod 的 compatibility_flags 拿掉 ⇒ 這道
   const g = runGate(dir);
   assert.equal(g.ok, false);
   assert.match(g.sections[0].problems.join('\n'), /compatibility_flags/);
+});
+
+const exactSourceWaiver=WAIVERS.find(w=>w.鍵==='services');
+const svc={binding:'SUBMISSION_SOURCE',service:'arcrun-cypher-executor'};
+function sourceServiceCase(stageServices=[svc], prodServices=[], envName='youlin-stage') {
+ const c=base();
+ c.services=prodServices;
+ c.env[envName]={...c.env.staging,services:stageServices};
+ return [compareEnv(c,envName,'installer/oauth-prototype/wrangler.toml')];
+}
+test('#806 waiver is only the exact additional source binding in youlin-stage before expiry',()=>{
+ const r=applyWaivers(sourceServiceCase(),[exactSourceWaiver],'2026-12-30');
+ assert.equal(r.problems.length,0);
+ assert.equal(r.results[0].ok,true);
+ assert.match(r.results[0].waived[0],/2027-01-07/);
+});
+test('#806 extra/wrong/duplicate or missing prod service, wrong stage and expired waiver fail closed',()=>{
+ for(const fixture of [
+  sourceServiceCase([svc,{binding:'EXTRA',service:'elsewhere'}]),
+  sourceServiceCase([{...svc,service:'wrong'}]),
+  sourceServiceCase([{...svc,entrypoint:'Other'}]),
+  sourceServiceCase([svc,svc]),
+  sourceServiceCase([svc],[{binding:'OTHER',service:'existing'}]),
+  sourceServiceCase([svc],[],'staging'),
+ ]) {
+  const r=applyWaivers(fixture,[exactSourceWaiver],'2026-12-30');
+  assert.ok(r.problems.length>0);
+  assert.equal(r.results[0].ok,false);
+ }
+ const r=applyWaivers(sourceServiceCase(),[exactSourceWaiver],'2027-01-08');
+ assert.equal(r.results[0].ok,false);assert.match(r.problems[0],/豁免過期/);
+ const broad={...exactSourceWaiver}; delete broad.限定新增服務;
+ const invalid=applyWaivers(sourceServiceCase(),[broad],'2026-12-30');
+ assert.equal(invalid.results[0].ok,false);assert.match(invalid.problems[0],/確切新增/);
+});
+test('#511 only documented landing empty INVITE_BASE is unchanged origin fallback',()=>{
+ const good=diffVars({INVITE_BASE:'https://arcrun.dev'},{INVITE_BASE:''},'youlin-stage','landing/wrangler.toml');
+ assert.equal(good.problems.length,0);
+ for(const r of [
+  diffVars({INVITE_BASE:'https://arcrun.dev'},{},'youlin-stage','landing/wrangler.toml'),
+  diffVars({INVITE_BASE:'https://arcrun.dev'},{INVITE_BASE:''},'youlin-stage','other/wrangler.toml'),
+  diffVars({OTHER:'https://arcrun.dev'},{OTHER:''},'youlin-stage','landing/wrangler.toml'),
+  diffVars({INVITE_BASE:'https://arcrun.dev'},{INVITE_BASE:'false'},'youlin-stage','landing/wrangler.toml'),
+ ]) assert.equal(r.problems.length,1);
 });

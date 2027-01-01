@@ -469,6 +469,16 @@
         "liveName": "leo21c",
         "liveHealthUrl": "https://arcrun-cypher-executor.leo21c.workers.dev"
       },
+      "workerReadback": {
+        "_": [
+          "inkstone/arcrun-rag#541：prod 沒有 instance-update 站（引擎由 leo 在 Portal 按「立即更新」），出貨線第 26 站的逐顆讀回碰不到它。",
+          "leo 按完更新後跑 `node installer/scripts/worker-readback.mjs --target prod`：同一份 verifyWorkersLive（worker-readback.mjs），判準與 stage 完全相同、不放寬；",
+          "被保留（rescue-／hold- 標籤且 manifest.supersedes 沒放行）或內容 sha 不符 ⇒ exit 1，不報全過。只發 GET，--dry-run 連 GET 都不發。",
+          "這裡只寫環境變數**名字**（D36）：正式站引擎（leo21c）所在 Cloudflare 帳號的 id 與一把能讀 Workers 版本／內容的鑰匙，值由環境給；沒設就 exit 2，不退回別的帳號。"
+        ],
+        "accountIdEnv": "CLOUDFLARE_ACCOUNT_ID_LEO21C",
+        "tokenEnv": "CLOUDFLARE_API_TOKEN_LEO21C_WORKERS_READ"
+      },
       "armTicket": {
         "repo": "InkStoneCo",
         "coversMainPush": true,

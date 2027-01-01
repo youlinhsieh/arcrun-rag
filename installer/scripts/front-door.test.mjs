@@ -13,10 +13,9 @@ function fakeWorld(broken = {}) {
   const toolText = (text, isError = false) => ({ result: { content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) } });
   const fetchImpl = async (url, init) => {
     const body = init && init.body ? JSON.parse(init.body) : {};
-    if (String(url).endsWith('/cypher/search')) {
-      calls.push('cypher/search');
-      if (broken.search) return new Response(JSON.stringify({ nodes: { input: { status: 'found' }, http_request: { status: 'unknown' } } }), { status: 200 });
-      return new Response(JSON.stringify({ nodes: { input: { status: 'found' }, http_request: { status: 'found', componentId: 'http_request', source: 'builtin' } } }), { status: 200 });
+    if (String(url).endsWith('/cypher/search')) {   // #931：只帶租戶名打引擎被閘擋；探針不該再直接打它
+      calls.push('cypher/search-direct');
+      return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 });
     }
     if (broken.unauthorized) return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 });
     let out;
@@ -26,7 +25,9 @@ function fakeWorld(broken = {}) {
       const { name, arguments: a } = body.params;
       calls.push(name);
       if (name === 'arcrun_get_skill') out = toolText(SKILL);
-      else if (name === 'arcrun_search_components') out = broken.components ? toolText('Error: COMPONENT_REGISTRY service binding is not configured.', true) : toolText(JSON.stringify({ data: [{ canonical_id: 'http_request' }] }));
+      else if (name === 'arcrun_search_components') out = broken.components ? toolText('Error: COMPONENT_REGISTRY service binding is not configured.', true) : (/>>/.test(a.query || '')
+        ? toolText(JSON.stringify({ success: true, intent_report: { items: [{ sentence: 'http_request', verdict: broken.search ? 'missing' : 'found', use: broken.search ? undefined : { kind: 'component', id: 'http_request' } }] } }))
+        : toolText(JSON.stringify({ data: [{ canonical_id: 'http_request' }] })));
       else if (name === 'arcrun_get_component') out = broken.components ? toolText('Error: COMPONENT_REGISTRY service binding is not configured.', true) : toolText(JSON.stringify({ data: { canonical_id: 'http_request', input_schema: {} } }));
       else if (name === 'arcrun_list_components') out = broken.list ? toolText('Error querying components: {"success":false,"error":"not found"}', true) : toolText(JSON.stringify({ data: [{ name: 'http_request' }, { name: 'code' }] }));
       else if (name === 'arcrun_validate_yaml') out = toolText(JSON.stringify({ data: { valid: true, nodeCount: 2, edgeCount: 1 } }));
@@ -42,9 +43,10 @@ function fakeWorld(broken = {}) {
 }
 const base = { mcpUrl: 'https://mcp.example/mcp', token: 't', cypherUrl: 'https://cy.example', namespace: 'ns', write: true };
 
-test('全通：十一環全綠，探針推了也收了', async () => {
+test('全通：十一環全綠，探針推了也收了；而且沒有任何一環直接打 /cypher/*（#931 閘）', async () => {
   const w = fakeWorld();
   const r = await walkFrontDoor({ ...base, fetchImpl: w.fetchImpl });
+  assert.ok(!w.calls.includes('cypher/search-direct'), '探針不能直接打被閘的 /cypher/search');
   assert.equal(r.ok, true, formatRings(r).join('\n'));
   assert.equal(r.brokenAt, null);
   assert.deepEqual(r.rings.map((x) => x.status), Array(11).fill('ok'));
@@ -74,10 +76,10 @@ test('連線自帶說明不指路：擋在第 1 環', async () => {
   assert.match(r.brokenAt, /第1環/);
 });
 
-test('意圖媒合回 unknown（不是 found）：擋在第 6 環', async () => {
+test('意圖媒合回 missing（不是 found）：擋在第 6 環', async () => {
   const r = await walkFrontDoor({ ...base, fetchImpl: fakeWorld({ search: true }).fetchImpl });
   assert.match(r.brokenAt, /第6環/);
-  assert.match(r.rings.find((x) => x.id === '6').detail, /unknown/);
+  assert.match(r.rings.find((x) => x.id === '6').detail, /missing/);
 });
 
 test('推不上去／跑失敗／verdict 不是 success：各自擋在第 8／9／10 環，探針推了就一定收', async () => {

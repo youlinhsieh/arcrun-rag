@@ -55,6 +55,8 @@ RETURN_BASES = ""
 # 本次部署對 prod 行為零改變。
 INSTALL_BASE = "https://install.arcrun.dev"
 DOCS_BASE = "https://rag.arcrun.dev/docs"
+# inkstone/arcrun-rag#511：邀請連結的網域（連結＝<INVITE_BASE>/?ref=<碼>）。stage 不設＝用請求自己的網址。
+INVITE_BASE = "https://arcrun.dev"
 # inkstone/Arcrun#649：Next 頁（/apps、/integrations、/api-docs、/login、/dashboard、/mira）轉接到 Pages 自己的網址。
 # 不能是 arcrun.dev：arcrun.dev 改綁到這支 worker 之後會自己轉給自己、繞成迴圈。
 APPS_BASE = "https://arcrun-landing.pages.dev"
@@ -93,6 +95,8 @@ binding = "SIGNUPS"
 id = "8a19ffe38ae246929c563b530e5eb5f7"  # SIGNUPS_STAGING（2026-08-07 建，與 prod SIGNUPS 完全分離）
 
 [env.staging.vars]
+# D90 對齊（inkstone/arcrun-rag#511）：prod 宣告了 INVITE_BASE，測試站也要宣告，程式路徑才一樣；值＝這一站自己的網址，行為等同「沒設用請求自己的網址」。
+INVITE_BASE = "https://arcrun-landing.uncle6-me.workers.dev"
 # inkstone/ISEP#356：測試站只寄給測試信箱（worker.js mailRecipientAllowed）。這一站是公開網址，
 # 不設的話任何人送一個 email 就會從 arcrun.dev 寄出真信。`a@b.c` 也涵蓋 `a+任何字@b.c`。
 MAIL_TO_ALLOW = "leo21c@gmail.com"
@@ -138,6 +142,8 @@ binding = "SIGNUPS"
 id = "885faf2c788744359287348ee9a7c043"  # SIGNUPS_YOULIN_STAGE（2026-09-25 建）
 
 [env.youlin-stage.vars]
+# D90 對齊（inkstone/arcrun-rag#511）：同 staging；值＝這一站自己的網址。
+INVITE_BASE = "https://arcrun-landing-youlin-stage.arcrun-yuga3bse.workers.dev"
 # #360：同 staging，只准指向測試標籤 arcrun-updates-test（26143390）。
 KIT_SYNC_URL = "https://arcrun-cypher-executor.arcrun-yuga3bse.workers.dev/webhooks/named/kit-sync/kit_subscriber_sync/query"
 KIT_SYNC_TAG_ID = "26143390"

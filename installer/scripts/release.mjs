@@ -89,14 +89,34 @@ export function instancePayloadFingerprint(repoRoot) {
 }
 
 /**
+ * 🔴 inkstone/Arcrun#968（2026-01-01）：worker 的「執行期宣告」——Durable Object 綁定（requires.durable_objects）
+ * 與 DO migration（requires.do_migrations）——也是「送到用戶實例上的東西」。
+ * 事故：ASSET_CACHE 的 migration 由 new_classes 改成 new_sqlite_classes，worker.mjs 位元組完全沒變，
+ * 只有 manifest 多了 do_migrations ⇒ 舊指紋不變 ⇒ 版號不動（1.4.508）⇒ 公庫與實例「同版號不同內容」，
+ * 安裝器依 Arcrun#464 拒絕更新，這個修正永遠出不去。
+ * 沒宣告（空／沒有）的 worker ⇒ 後綴是空字串 ⇒ 與舊指紋逐位元相同（不會讓既有版本虛增）。
+ */
+export function runtimeDeclSuffix(c) {
+  const r = (c && c.requires) || {};
+  const dos = Array.isArray(r.durable_objects) ? r.durable_objects : [];
+  const mig = r.do_migrations && typeof r.do_migrations === 'object' ? r.do_migrations : null;
+  const migHas = mig && Object.values(mig).some((v) => (Array.isArray(v) ? v.length : v));
+  if (!dos.length && !migHas) return '';
+  const canon = (v) => Array.isArray(v) ? v.map(canon) : v && typeof v === 'object'
+    ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v;
+  const list = dos.map((d) => JSON.stringify(canon(d))).sort();
+  return `#do:${list.join(',')}#mig:${migHas ? JSON.stringify(canon(mig)) : ''}`;
+}
+
+/**
  * 內容指紋＝manifest.core[] 每顆的 name+sha256 串起來再 hash，
  * **再串上實例酬載的指紋**（見 `instancePayloadFingerprint`）。
  * 只認「真正會送到用戶機器上的東西」，不含 built/release/source 自己
  * （否則指紋會因為自己變動而變動，永遠停不下來）。
  */
-export function contentFingerprint(core, payloadFingerprint = '', daemonVersion = '', appsFingerprint = '') {
+export function contentFingerprint(core, payloadFingerprint = '', daemonVersion = '', appsFingerprint = '', supersedes = []) {
   const flat = [...core]
-    .map((c) => `${c.name}:${c.sha256}`)
+    .map((c) => `${c.name}:${c.sha256}${runtimeDeclSuffix(c)}`)
     .sort()
     .join('|');
   // 空字串 ⇒ 完全不加後綴 ⇒ 與 2026-09-20 之前算出來的指紋逐位元相同
@@ -109,6 +129,9 @@ export function contentFingerprint(core, payloadFingerprint = '', daemonVersion 
   // 🔴 inkstone/Arcrun#471（2026-11-21）：App 市集目錄（AHub／報社／迴圈…的版本與包內容）也是「用戶實例能裝到什麼」。
   //   只換 App、core 與 daemon 沒動時，舊指紋不變 ⇒ AHub 0.50→0.53 出了貨 release 卻不動。空字串 ⇒ 不加後綴 ⇒ 與舊指紋逐位元相同。
   if (appsFingerprint) material += `#apps:${appsFingerprint}`;
+  // manifest.supersedes（官方版宣告已涵蓋的救援標籤）＝安裝器對線上 worker 的處置變了，也是「送到用戶實例上的東西」。
+  // 空陣列 ⇒ 不加後綴 ⇒ 與舊指紋逐位元相同（沒宣告就不會讓既有版本虛增）。
+  if (Array.isArray(supersedes) && supersedes.length) material += `#supersedes:${[...supersedes].map((x) => String(x).toLowerCase()).sort().join(',')}`;
   return createHash('sha256').update(material).digest('hex');
 }
 
@@ -223,7 +246,7 @@ export function syncManifest(bundlesDir, { repoRoot = process.cwd(), quiet = fal
   // #471：App 市集目錄指紋。呼叫端沒給（undefined，例如單跑 build-bundles／build-ui-bundle）＝沿用 manifest 上次記的，
   //   不讓「沒帶」把它靜默丟掉而誤跳號；明確給空字串＝這次沒有目錄。
   let fingerprintApps = appsFingerprint === undefined ? (m.fingerprint_apps ? String(m.fingerprint_apps) : '') : String(appsFingerprint || '');
-  let fingerprint = contentFingerprint(core, payloadFingerprint, fingerprintDaemon, fingerprintApps);
+  let fingerprint = contentFingerprint(core, payloadFingerprint, fingerprintDaemon, fingerprintApps, m.supersedes);
   if (signed && fingerprint !== signed.fingerprint) {
     // 簽核帳上的舊版（#353／#471 之前出的）指紋沒算 daemon／App：退回舊式子比對，對得上才當作同一份內容。
     const noApps = contentFingerprint(core, payloadFingerprint, fingerprintDaemon, '');
@@ -240,8 +263,9 @@ export function syncManifest(bundlesDir, { repoRoot = process.cwd(), quiet = fal
   if (signed && fingerprint !== signed.fingerprint && Array.isArray(signed.daemonCandidates)) {
     for (const cand of signed.daemonCandidates) {
       if (!cand || cand === fingerprintDaemon) continue;
-      const withApps = contentFingerprint(core, payloadFingerprint, cand, fingerprintApps);
-      const noApps = contentFingerprint(core, payloadFingerprint, cand, '');
+      // supersedes 也要帶進去：主指紋（上面 249 行）算了它，stage 那班的帳上指紋也算了它；這裡漏帶就永遠對不上。
+      const withApps = contentFingerprint(core, payloadFingerprint, cand, fingerprintApps, m.supersedes);
+      const noApps = contentFingerprint(core, payloadFingerprint, cand, '', m.supersedes);
       if (withApps === signed.fingerprint || noApps === signed.fingerprint) {
         signedDaemonSplit = { signedDaemon: cand, shippedDaemon: fingerprintDaemon, signedFingerprint: signed.fingerprint };
         break;
@@ -359,7 +383,7 @@ export function verifyManifest(bundlesDir, { repoRoot = process.cwd() } = {}) {
       `daemon 版本變了但 release 沒 bump：指紋算的是 ${fpDaemon}，manifest.daemon.version 是 ${declaredDaemon || '(無)'}`
       + '（漏跑 syncManifest）。只換小幫手也要出新的 release 號（inkstone/arcrun-rag#353）。');
   }
-  const fp = contentFingerprint(core, payloadFp, fpDaemon, m.fingerprint_apps ? String(m.fingerprint_apps) : '');
+  const fp = contentFingerprint(core, payloadFp, fpDaemon, m.fingerprint_apps ? String(m.fingerprint_apps) : '', m.supersedes);
   if (m.fingerprint && m.fingerprint !== fp) {
     problems.push(`指紋不符：內容變了但 release 沒 bump（manifest release=${m.release}）`);
   }

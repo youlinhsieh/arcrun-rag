@@ -34,6 +34,7 @@
  *   出貨報告印得出來，人看得懂「為什麼這顆要進首裝」。
  */
 import { readFileSync } from 'node:fs';
+import { dirname, resolve, relative, isAbsolute } from 'node:path';
 
 /**
  * 引擎底盤——**不是**從工作流推導得出的那幾顆，所以要逐顆寫明「為什麼它非首裝不可」。
@@ -133,6 +134,20 @@ export function loadRecipeIds(arcrunRepoRoot) {
   const path = `${arcrunRepoRoot}/cypher-executor/src/lib/api-recipe-seeds.ts`;
   const src = readFileSync(path, 'utf8');
   const ids = new Set([...src.matchAll(/canonical_id\s*:\s*['"]([A-Za-z0-9_]+)['"]/g)].map((m) => m[1]));
+  // #806: engine seeds now import canonical Recipe JSON declarations rather
+  // than duplicate their definitions in TypeScript. Follow only entries
+  // actually registered in API_RECIPE_SEEDS, never every file in workflows/.
+  const seedArray = src.match(/export\s+const\s+API_RECIPE_SEEDS\b[^=]*=\s*\[([\s\S]*?)^\];/m)?.[1];
+  for (const [, alias, rel] of src.matchAll(/^import\s+([A-Za-z_$][\w$]*)\s+from\s+['"]([^'"]+\.recipe\.json)['"];?\s*$/gm)) {
+    if (!seedArray) throw new Error('API_RECIPE_SEEDS 陣列讀不到，無法辨識匯入的 recipe');
+    if (!seedArray.split('\n').some(line => line.trim() === alias + ',')) continue;
+    const file = resolve(dirname(path), rel);
+    const within = relative(resolve(arcrunRepoRoot), file);
+    if (isAbsolute(within) || within === '..' || within.startsWith('../')) throw new Error('recipe 路徑不在 Arcrun 原稿內');
+    const id = JSON.parse(readFileSync(file, 'utf8'))?.canonical_id;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_]+$/.test(id)) throw new Error('已註冊 recipe canonical_id 無效：' + within);
+    ids.add(id);
+  }
   if (!ids.size) {
     throw new Error(`從 ${path} 讀不到任何 recipe canonical_id——檔案改寫法了？讀不到就不准猜。`);
   }

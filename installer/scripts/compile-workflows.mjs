@@ -60,6 +60,9 @@ const FILES = [
   'rag-entity-lookup.local.yaml',
   // inkstone/arcrun-rag#75：忘記密碼寄信。實例的 /portal/password/forgot 觸發它（舊實例沒裝則退回 relayResetLink）。
   'portal-password-reset-mail.local.yaml',
+  // #806：受保護的投稿 API 僅是一個安全傳輸操作；真正的收件/寄信/回執順序走這兩條系統工作流。
+  'market-submission-send.local.yaml',
+  'market-submission-status.local.yaml',
 ];
 
 const py = `

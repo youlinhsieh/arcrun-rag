@@ -5,7 +5,7 @@ import { writeFileSync, mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { decidePortalSync, portalNeedsSignoff, inspectPortal, publishInspected, checkPortalQueue, floorLower, liveSourceCommit } from './portal-pack-sync.mjs';
+import { decidePortalSync, portalNeedsSignoff, inspectPortal, publishInspected, checkPortalQueue, floorLower, liveSourceCommit, checkStagePortalSource } from './portal-pack-sync.mjs';
 
 const OLD = 'cae20cce'.repeat(8);
 const NEW = 'd00a47bb'.repeat(8);
@@ -163,4 +163,27 @@ test('publishInspected 被閘擋下時：什麼都不上傳、不落帳；放行
   const led = JSON.parse(readFileSync(join(repo, 'installer', 'market-ledger.json'), 'utf8'));
   const e = led.entries[led.entries.length - 1];
   assert.equal(e.source_commit, g.a2); assert.equal(e.floor_down, '測試降 floor');
+});
+
+test('單一 Stage 班車前置閘：現行引擎在 main 但畫面另支，先擋；實際併入後通過', async () => {
+  const g = mkArcrun();
+  const live = liveAt(g.b);
+  const args = { repo: g.d, installerBase: 'https://x', readLive: async () => live, ledger: { entries: [] } };
+  const blocked = await checkStagePortalSource({ ...args, sourceCommit: g.a2 });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.status, 'missing-live');
+  // Fixture branches edit the same file; keep both actual values in the resolution.
+  try { sh(g.d, 'merge', '--no-ff', g.b); } catch { writeFileSync(join(g.d, 'f'), 'A 之後\n畫面 B'); sh(g.d, 'add', 'f'); sh(g.d, 'commit', '-m', 'fixture: preserve both'); }
+  const merged = sh(g.d, 'rev-parse', 'HEAD');
+  const ok = await checkStagePortalSource({ ...args, sourceCommit: merged });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.status, 'descendant');
+});
+
+test('單一 Stage 班車前置閘：讀取期間 Portal 指標被換，先擋', async () => {
+  const g = mkArcrun(); let reads = 0;
+  const live = liveAt(g.a);
+  const r = await checkStagePortalSource({ repo: g.d, sourceCommit: g.a2, installerBase: 'https://x',
+    readLive: async () => (++reads === 1 ? live : { ...live, version: '2026.12.18-1234567' }) });
+  assert.equal(r.ok, false); assert.equal(r.status, 'live-changed');
 });

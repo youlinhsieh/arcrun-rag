@@ -1,4 +1,5 @@
-// inkstone/arcrun-rag#452：三個使用案例頁（/use/line-auto-reply、/use/ai-knowledge-base、/use/utm-short-link）
+// inkstone/arcrun-rag#452：使用案例頁。LINE 自動回覆、短網址兩頁 12-19 已定下架（#452 comment 1797502534188634），只留 /use/ai-knowledge-base；
+// inkstone/InkStoneCo#413：新增 /use/multi-ai（只上 stage，prod 等 #408 結果與 #407 第 3 則 leo 簽）。
 // 文字照票上 AR 行銷最新一則（Stitch 稿 16231459055771995415 的三張桌機稿＋票上更正）；
 // 知識庫頁按鈕下那行以 leo 12-17 的字為準：「要跟同事一起用？HQ 企業版封測中，開放申請。」（Stitch 稿那行寫錯）。
 // 共通規定（票上）：無作者卡、按鈕一律「安裝 Arcrun」不寫免費、用 arcrun.dev 現有頁尾、不嵌 YouTube、
@@ -6,12 +7,10 @@
 // 不進 sitemap、不對外推——上 prod 前要 AHub 簽核（見票）。
 import { USECASE_IMAGES } from './usecase-images.js';
 
-export const USECASE_PATHS = ['/use/line-auto-reply', '/use/ai-knowledge-base', '/use/utm-short-link'];
+export const USECASE_PATHS = ['/use/ai-knowledge-base', '/use/multi-ai'];
 
 const IMG_SIZE = {
-  'line-hero': [831, 190], 'line-s1': [623, 476],
   'kb-hero': [672, 362], 'kb-s1': [647, 266], 'kb-s2': [720, 401], 'kb-feat': [672, 622],
-  'sl-hero': [831, 450], 'sl-s1': [647, 98],
 };
 
 // /use/img/<name>.webp
@@ -47,27 +46,13 @@ const DAQIAN = `
     <div class="num"><b>90%</b><span>查詢效率提升</span></div>
   </div>
   <p class="case-links">
-    <a href="https://money.udn.com/money/story/5737/9926089" target="_blank" rel="noopener">看經濟日報報導 →</a>
+    <a href="https://money.udn.com/money/story/5635/9926089" target="_blank" rel="noopener">看經濟日報報導 →</a>
     <a href="https://youtu.be/nhypVKbiS94" target="_blank" rel="noopener">看大前的專訪影片 →</a>
   </p>
   <p class="src">資料來源：經濟日報，2026-12-16。</p>
 </div></section>`;
 
 export const USECASE_PAGES = {
-  '/use/line-auto-reply': {
-    title: 'LINE 自動回覆：客人半夜傳 LINE，AI 先回 — Arcrun',
-    desc: '用 Arcrun 的 IM 機器人接 LINE 官方帳號：AI 先回客人，你隨時接手，它記得你怎麼說。',
-    h1: '客人半夜傳 LINE，AI 先回。',
-    sub: '你隨時接手，它記得你怎麼說。',
-    hero: ['line-hero', 'IM 機器人的對話頁：LINE 官方帳號的訊息打進來之後，對話會出現在這裡'],
-    pains: ['關鍵字要一字不差才觸發', '下班後訊息堆到隔天', '問法太多，關鍵字補不完'],
-    steps: [
-      ['安裝 Arcrun，加裝「IM 機器人」', ['line-s1', '在 Arcrun 市集加裝 IM 機器人時的確認畫面']],
-      ['填 LINE 金鑰（Messaging API）', null],
-      ['小六開始回；要接手就在同一頁打字', null],
-    ],
-    feature: '<p class="feat-line">談價錢、約開會，小六不自己答應，會等你。</p>',
-  },
   '/use/ai-knowledge-base': {
     title: 'AI 知識庫：跟你公司的知識對話 — Arcrun',
     desc: '用 Arcrun 的知識庫把筆記與文件整理成知識卡，打幾個字問，拿到答案和出處。',
@@ -82,28 +67,6 @@ export const USECASE_PAGES = {
     ],
     feature: `<p class="feat-line">打開總圖，看你的公司知道哪些事。</p>${img('kb-feat', '知識總圖：圓點是人、公司或概念，線是它們之間的關係')}`,
     afterCta: '要跟同事一起用？HQ 企業版封測中，開放申請。',
-  },
-  '/use/utm-short-link': {
-    title: 'UTM 短網址：一條短網址，分清楚人從哪來 — Arcrun',
-    desc: '用 Arcrun 的短網址 App，在你自己的網域上產生帶 UTM 的短網址。',
-    h1: '一條短網址，分清楚人從哪來。',
-    sub: '用你自己的網域，不用別人的。',
-    hero: ['sl-hero', '短網址 App：建立短網址與轉址兩條工作流'],
-    pains: ['UTM 參數太長，貼出去很醜', '公用短網址看不出是你的品牌', '不知道哪個貼文帶來客人'],
-    steps: [
-      ['安裝 Arcrun，加裝「短網址」', ['sl-s1', 'Arcrun 市集裡的短網址']],
-      ['在網站前面接一小段轉接（照 App 說明）', null],
-      ['填網址、管道、媒介、活動 → 拿到 /go/代號', null],
-    ],
-    feature: `
-<table class="cmp">
-  <thead><tr><th></th><th>公用短網址</th><th>Arcrun 短網址</th></tr></thead>
-  <tbody>
-    <tr><th>網域</th><td>別人的</td><td>你的</td></tr>
-    <tr><th>UTM</th><td>要自己組</td><td>填欄位自動帶</td></tr>
-    <tr><th>同樣輸入</th><td>可能不同</td><td>永遠同一個代號</td></tr>
-  </tbody>
-</table>`,
   },
 };
 
@@ -155,8 +118,111 @@ footer a{color:inherit}
 footer span{margin:0 .4rem}
 `;
 
+
+// inkstone/InkStoneCo#413：/use/multi-ai。字照 #407 第 3 則已簽待簽文字；大前段沿用上面 DAQIAN 原文（不用 Stitch 補的字）。
+const MULTI = {
+  title: 'Claude、ChatGPT 都在用？讓它們讀同一份交代 — Arcrun',
+  desc: '很多人同時用好幾個 AI，每個都要重講一遍。Arcrun 幫你在雲端開一座塔台，背景和規則寫進去一次，接上的 AI 開工前都讀得到。',
+  h1: 'Claude、ChatGPT 都在用？讓它們讀同一份交代。',
+  intro: '很多人現在同時用好幾個 AI：一個寫程式、一個寫文案、一個查資料。麻煩的是，每個 AI 都要重新講一次你是誰、在做什麼、有哪些規矩。講漏一句，它就照自己的猜測做。',
+  how: 'Arcrun 幫你在雲端開一座塔台。背景、規則、要做的事寫進去一次，接上塔台的 AI 開工前都讀得到。',
+  steps: [
+    ['⬇', '安裝 Arcrun，拿到你的雲端 MCP 網址。'],
+    ['🔗', '把這個網址加進你用的 AI 的 MCP 連接設定。'],
+    ['📚', '把背景和規則寫進知識庫，之後換哪個 AI 都不用重講。'],
+  ],
+  faq: [
+    ['我要先會寫程式嗎？', '不用。照官網四步裝好，再把網址貼進 AI 的設定。'],
+    ['公司要一起用？', 'HQ 企業版封測中，開放申請。'],
+  ],
+};
+
+const MULTI_CSS = `
+.tower{display:flex;align-items:center;justify-content:center;background:var(--bg2);border:1px solid rgba(127,127,127,.25);border-radius:.8rem;padding:2rem;min-height:300px}
+.tower svg{width:100%;max-width:400px;height:auto}
+.tower .chip{fill:var(--bg);stroke:rgba(127,127,127,.5);stroke-width:1.5}
+.tower .chip-t{fill:var(--ink);font-size:13px;font-weight:600;text-anchor:middle}
+.tower .ln{stroke:rgba(127,127,127,.5);stroke-width:1.5;stroke-dasharray:4 4}
+.tower .hub{fill:var(--bg);stroke:var(--accent);stroke-width:2}
+.tower .hub-in{fill:var(--bg2)}
+.intro{font-size:1.1rem;color:var(--muted);margin-top:1.2rem;max-width:34em}
+.center{text-align:center;max-width:44rem;margin:0 auto}
+.center p{font-size:1.15rem;color:var(--muted)}
+.steps3{display:grid;gap:2rem;max-width:62rem;margin:0 auto}
+@media (min-width:860px){.steps3{grid-template-columns:repeat(3,1fr)}}
+.steps3 .step{align-items:center;text-align:center}
+.steps3 .ic{font-size:1.6rem;line-height:1}
+.faq{max-width:46rem;margin:0 auto;display:grid;gap:.8rem}
+.faq details{background:var(--bg);border:1px solid rgba(127,127,127,.3);border-radius:.7rem;padding:1.1rem 1.3rem}
+.faq summary{cursor:pointer;font-weight:700;font-size:1.1rem;list-style:none}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"＋";float:right;color:var(--muted)}
+.faq details[open] summary::after{content:"－"}
+.faq details p{margin-top:.8rem;color:var(--muted)}
+`;
+
+const TOWER_SVG = `<svg role="img" aria-label="Claude、ChatGPT、Cursor、Gemini 四個 AI 都連到同一座雲端塔台" viewBox="0 0 400 280" fill="none" xmlns="http://www.w3.org/2000/svg">
+<line class="ln" x1="200" y1="140" x2="80" y2="56"/><line class="ln" x1="200" y1="140" x2="320" y2="56"/>
+<line class="ln" x1="200" y1="140" x2="80" y2="224"/><line class="ln" x1="200" y1="140" x2="320" y2="224"/>
+<circle class="hub" cx="200" cy="140" r="38"/><circle class="hub-in" cx="200" cy="140" r="30"/>
+<text class="chip-t" x="200" y="145" style="font-size:14px">塔台</text>
+<rect class="chip" x="34" y="38" width="92" height="36" rx="18"/><text class="chip-t" x="80" y="61">Claude</text>
+<rect class="chip" x="274" y="38" width="92" height="36" rx="18"/><text class="chip-t" x="320" y="61">ChatGPT</text>
+<rect class="chip" x="34" y="206" width="92" height="36" rx="18"/><text class="chip-t" x="80" y="229">Cursor</text>
+<rect class="chip" x="274" y="206" width="92" height="36" rx="18"/><text class="chip-t" x="320" y="229">Gemini</text>
+</svg>`;
+
+function multiAiPage(opts) {
+  const m = MULTI;
+  const install = opts.installBase + '/';
+  const steps = m.steps.map(([ic, t], i) => `
+    <div class="step"><span class="no">${i + 1}</span><span class="ic" aria-hidden="true">${ic}</span><p>${esc(t)}</p></div>`).join('');
+  const faq = m.faq.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('');
+  return `<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(m.title)}</title>
+<meta name="description" content="${esc(m.desc)}">
+<style>${CSS}${MULTI_CSS}</style>
+</head>
+<body>
+<header class="hero"><section><div class="wrap">
+  <div>
+    <h1>${esc(m.h1)}</h1>
+    <p class="intro">${esc(m.intro)}</p>
+    <a class="btn" href="${install}">安裝 Arcrun</a>
+  </div>
+  <div class="tower">${TOWER_SVG}</div>
+</div></section></header>
+
+<section class="alt"><div class="wrap center">
+  <h2>Arcrun 怎麼做</h2>
+  <p>${esc(m.how)}</p>
+</div></section>
+
+<section><div class="wrap">
+  <div class="steps3">${steps}
+  </div>
+</div></section>
+
+<section class="alt"><div class="wrap"><div class="faq">${faq}</div></div></section>
+${DAQIAN}
+<section class="cta"><div class="wrap">
+  <a class="btn" href="${install}">安裝 Arcrun</a>
+</div></section>
+
+<footer><div class="wrap">
+  <a href="/privacy">隱私政策</a><span aria-hidden="true">·</span><a href="/support">技術支援</a><span aria-hidden="true">·</span><a href="/license">授權條款</a><span aria-hidden="true">·</span><a href="${opts.docsBase}/">使用說明</a>
+</div></footer>
+</body>
+</html>`;
+}
+
 // opts: { installBase, docsBase }（不帶結尾斜線）
 export function usecasePage(pathname, opts) {
+  if (pathname.replace(/\/+$/, '') === '/use/multi-ai') return multiAiPage(opts);
   const p = USECASE_PAGES[pathname.replace(/\/+$/, '')];
   if (!p) return null;
   const install = opts.installBase + '/';

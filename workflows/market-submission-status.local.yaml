@@ -1,0 +1,30 @@
+# #806 only read approved private receipt; never send/retry mail from status.
+name: market_submission_status
+description: 查詢已由本人確認的投稿在官方是否收到與寄信狀態；只讀、不發信、不公開。
+flow:
+  - "input >> ON_SUCCESS >> validate_id"
+  - "validate_id >> ON_SUCCESS >> official_status"
+  - "official_status >> ON_SUCCESS >> return_status"
+  - "official_status >> ON_FAIL >> unknown_status"
+config:
+  validate_id:
+    component: check_fields
+    input:
+      submission_id: "{{input.submission_id}}"
+    fields:
+      submission_id: {type: string, required: true, min_length: 64, max_length: 64}
+  official_status:
+    component: market_submission_transfer
+    submission_id: "{{input.submission_id}}"
+    operation: status
+  return_status:
+    component: set
+    context: {}
+    values:
+      submission_id: "{{input.submission_id}}"
+      state: "{{official_status.data.state}}"
+      mail_status: "{{official_status.data.mail_status}}"
+  unknown_status:
+    component: set
+    context: {}
+    values: {submission_id: "{{input.submission_id}}", state: unknown}

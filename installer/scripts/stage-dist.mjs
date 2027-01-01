@@ -117,6 +117,52 @@ export function planDaemonObjects(manifest, bundlesDir) {
   return out;
 }
 
+/**
+ * 明示的 stage 雲端班車保留現行小幫手。不是把舊檔冒充 changelog 最新版：
+ * 線上安裝器、R2 pointer、bundle 的版本與每個平台 SHA 必須一致。
+ * 只接受 stage 登錄簿的公開座標；不能在 prod 或任意網址用。
+ */
+export async function verifyRetainedStageDaemon({ targetName, dist, releaseApi, expectedVersion, manifest, bundlesDir, fetchImpl = fetch, hydrate = false }) {
+  if (targetName !== 'stage' || !/^\d+\.\d+\.\d+$/.test(expectedVersion || '')) throw new Error('保留現行小幫手只限明示 stage 版號');
+  assertDistDeclared(dist);
+  const base = String(dist.publicBase).replace(/\/+$/, '');
+  const origin = new URL(base).origin;
+  if (new URL(releaseApi).origin !== origin) throw new Error('stage installer 與 R2 座標不符');
+  const get = async (url) => {
+    const res = await fetchImpl(url, {redirect:'error', cache:'no-store'});
+    if (!res.ok) throw new Error('stage 現行產物不可讀：' + res.status + ' ' + url);
+    return res;
+  };
+  const live = await (await get(releaseApi)).json();
+  const pointer = await (await get(base + '/manifest.json')).json();
+  const d = manifest?.daemon, p = pointer?.daemon;
+  if (live.daemon?.version !== expectedVersion || d?.version !== expectedVersion || p?.version !== expectedVersion) throw new Error('stage 現行小幫手版號已變，停止本班');
+  for (const key of DAEMON_ASSET_KEYS) {
+    const x = d[key], y = p[key];
+    if (!!x !== !!y || (x && (x.file !== y.file || x.sha256 !== y.sha256))) throw new Error('保留的小幫手平台或 SHA 不同：' + key);
+    if (!x) continue;
+    if (!/^daemon\/[A-Za-z0-9_.-]+$/.test(x.file) || !/^[a-f0-9]{64}$/.test(x.sha256) || !x.file.includes(expectedVersion)) throw new Error('現行小幫手欄位無效：' + key);
+    const url = base + '/' + x.file;
+    if (live.daemon.downloads?.[key] !== url) throw new Error('安裝器現行下載座標不符：' + key);
+    const path = join(bundlesDir, x.file);
+    const remote = await get(url);
+    if (hydrate && !existsSync(path)) {
+      const bytes = Buffer.from(await remote.arrayBuffer());
+      if (createHash('sha256').update(bytes).digest('hex') !== x.sha256) throw new Error('stage 現行小幫手下載 hash 不符：' + key);
+      mkdirSync(join(bundlesDir, 'daemon'), {recursive:true});
+      writeFileSync(path, bytes);
+    } else {
+      // An existing local copy is not proof of what stage is serving now.
+      const digest = createHash('sha256');
+      for await (const chunk of remote.body) digest.update(chunk);
+      if (digest.digest('hex') !== x.sha256) throw new Error('stage 現行小幫手下載 hash 不符：' + key);
+    }
+  }
+  if (!d.mac || !d.win) throw new Error('現行小幫手 Mac/Windows 產物不齊');
+  const objects = planDaemonObjects(manifest, bundlesDir);
+  return { version: expectedVersion, objects, pointerRelease: pointer.release, detail: '保留 stage 小幫手 ' + expectedVersion + '（現行安裝器／指標／實檔 SHA 一致）' };
+}
+
 /** bundle repo 裡**不**上 R2 零件包目錄的檔案：安裝檔（另有 daemon/ 的路）與備份殘檔。 */
 export function isBundleObject(rel) {
   return !/^daemon\//.test(rel) && !/\.bak(-|$)/.test(basename(rel)) && !rel.includes('..') && !rel.startsWith('/');
@@ -256,4 +302,22 @@ export function publishAppsFeed({ dist, feedDir, run }) {
   const objs = planAppsFeed(feedDir);
   for (const o of objs) run(r2PutArgs({ bucket: dist.bucket, key: o.key, file: o.path, contentType: o.contentType, cacheControl: o.cacheControl }), { label: o.key });
   return { count: objs.length - 1, indexUrl: distUrl(String(dist.publicBase).replace(/\/dist\/?$/, ''), 'apps/index.json') };
+}
+
+// Shared stage pin writer: the traditional ship runner and AR transport use the same section guard.
+export function setTomlVar(toml, section, key, value) {
+  const header = section === 'vars' ? '[vars]' : `[${section}]`;
+  const lines = toml.split('\n');
+  const start = lines.findIndex((l) => l.trim() === header);
+  if (start < 0) throw new Error(`wrangler.toml 找不到 ${header} 段——登錄簿的 varsSection 與實際設定對不上`);
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^\s*\[/.test(lines[i])) { end = i; break; }
+  }
+  const re = new RegExp(`^\\s*${key}\\s*=`);
+  for (let i = start + 1; i < end; i++) {
+    if (re.test(lines[i])) { lines[i] = `${key} = "${value}"`; return lines.join('\n'); }
+  }
+  lines.splice(end, 0, `${key} = "${value}"`);
+  return lines.join('\n');
 }

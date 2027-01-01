@@ -166,6 +166,11 @@ test('⑧ 換線（改 INSTALLER_LINE）⇒ patch 歸零；版號形狀不對 �
   assert.equal(nextInstallerVersion('1.0', '1.0.3', 'aa', 'bb'), '1.0.4');
   assert.equal(nextInstallerVersion('1.1', '1.0.3', 'aa', 'aa'), '1.1.0', '人改了 MAJOR.MINOR ⇒ 歸零');
   assert.equal(nextInstallerVersion('1.0', null, null, 'bb'), '1.0.0');
+  // 下限：內容有變時不低於下限；內容沒變不動；換 MAJOR.MINOR 照樣歸零
+  assert.equal(nextInstallerVersion('1.0', '1.0.152', 'aa', 'bb', 154), '1.0.154', '1.0.153 留給正式站 B 版');
+  assert.equal(nextInstallerVersion('1.0', '1.0.152', 'aa', 'aa', 154), '1.0.152', '內容沒變不動');
+  assert.equal(nextInstallerVersion('1.0', '1.0.160', 'aa', 'bb', 154), '1.0.161', '已超過下限就照常 +1');
+  assert.equal(nextInstallerVersion('1.1', '1.0.3', 'aa', 'bb', 154), '1.1.0');
   const { root } = fakeRepo();
   try {
     writeFileSync(join(root, INSTALLER_LINE_REL), '不是版本\n');

@@ -62536,8 +62536,8 @@
    }
   }
  },
- "1.4.498／小幫手 0.18.155／安裝器 1.0.143": {
-  "prod": {
+ "1.4.504／小幫手 0.18.142／安裝器 1.0.151": {
+  "stage": {
    "results": [
     {
      "id": "preflight",
@@ -62561,7 +62561,7 @@
      "id": "daemon-sync",
      "title": "把本機最新已發佈的 daemon 產物搬進 bundle",
      "status": "skip",
-     "note": "bundle 已委任 0.18.155；內容是否真的到位由下一站 daemon-check 逐檔查證"
+     "note": "bundle 已委任 0.18.142；內容是否真的到位由下一站 daemon-check 逐檔查證"
     },
     {
      "id": "daemon-check",
@@ -62597,7 +62597,7 @@
      "id": "notes",
      "title": "產生更新畫面那一行（來源＝changelog）",
      "status": "skip",
-     "note": "已是最新：裝好就看到公司 Portal；長文件壞掉自己重問只補缺段"
+     "note": "已是最新：小幫手的「版本與更新」兩個平台都有按得動的「更新」鈕，最新版本看得到數字"
     },
     {
      "id": "version",
@@ -62614,8 +62614,8 @@
     {
      "id": "visa-gate",
      "title": "海關：這一版有沒有有效的意圖完成簽證（只 prod 查；缺了退回並列出缺哪些票）",
-     "status": "done",
-     "note": null
+     "status": "skip",
+     "note": "stage 沒宣告 visaGate（不是 prod）：測試版不查簽證"
     },
     {
      "id": "readme",
@@ -62632,20 +62632,20 @@
     {
      "id": "push",
      "title": "推上 bundle repo",
-     "status": "skip",
-     "note": "已與遠端同步，沒有要推的"
+     "status": "done",
+     "note": null
     },
     {
      "id": "pin",
      "title": "換安裝器釘子（真身是 wrangler.toml 的 vars）",
      "status": "skip",
-     "note": "釘子沒動（built 2026-12-28）；安裝器原始碼指紋 03185c491a31（烙在 version.mjs，不寫這裡）"
+     "note": "釘子沒動（built 2026-12-31）；安裝器原始碼指紋 357ef9320f4e（烙在 version.mjs，不寫這裡）"
     },
     {
      "id": "deploy",
      "title": "部署安裝器（帳號由登錄簿釘死）",
      "status": "skip",
-     "note": "線上已是 1.4.498／pin 1f06fea／安裝器原始碼 03185c491a31 未變，且釘子沒動 ⇒ 不重複部署"
+     "note": "線上已是 1.4.504／pin 17c3425／安裝器原始碼 357ef9320f4e 未變，且釘子沒動 ⇒ 不重複部署"
     },
     {
      "id": "docs",
@@ -62674,42 +62674,1876 @@
     {
      "id": "release-record",
      "title": "在這個環境對應的 repo 留一份使用者點得到的版本發佈（每條版本線各一筆）",
-     "status": "failed"
+     "status": "skip",
+     "note": "⏭ 內部版本物件｜安裝器 1.0.151 已存在：https://arcrun-cypher-executor.leo21c.workers.dev/inkstone/arcrun-rag/releases/tag/installer-1.0.151"
     },
     {
      "id": "release-check",
      "title": "回頭查證：每條版本線在產品 repo 都真的有版本發佈（不聽上一站說）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "user-path-update",
      "title": "走使用者那條路更新 youlin（安裝頁認得已授權帳號＋Portal「立即更新」＋讀回版號與耗時）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "instance-update",
      "title": "讓 youlin 實例真的換到這一版（acr update＋讀回 /health 版號與 commit）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "front-door",
      "title": "正門：從 MCP 走一遍寫意圖到跑起一條工作流（任何一環斷＝這版不算 stage 驗過）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "stage-record",
      "title": "把這一版寫進 AHub 的 stage 現況（只在出貨那一下寫一次）",
-     "status": "not-run"
+     "status": "done",
+     "note": null
     },
     {
      "id": "prod-record",
      "title": "把這一版寫進 AHub 的 prod 現況（出 prod 那一下寫一次）",
-     "status": "not-run"
+     "status": "skip",
+     "note": "不是 prod 目標：不寫 prod 現況"
     }
    ],
-   "sourceCommit": "Arcrun@1fda5da43870",
+   "sourceCommit": "Arcrun@690e66d9cee2",
    "machine": "b603c18c637e",
-   "ts": 1798477943444
+   "ts": 1798696686765,
+   "queue": {
+    "status": "off-main",
+    "live": "690e66d9cee2",
+    "carriedTickets": [
+     "inkstone/Arcrun#897"
+    ],
+    "carriedCommits": [
+     {
+      "sha": "9f4c5b98",
+      "subject": "build(inkstone/Arcrun#897): 重編 arcrun-kbdb／arcrun-cypher-executor 成品，來源 live 778224e＋fe62f0bc（690e66d9）",
+      "tickets": [
+       "inkstone/Arcrun#897"
+      ]
+     }
+    ],
+    "offMain": {
+     "source": "9f4c5b986755",
+     "branch": "claude/897-on-live",
+     "main": "4d787bea5783",
+     "behind": 12,
+     "ahead": 132,
+     "reason": "https://arcrun-cypher-executor.leo21c.workers.dev/inkstone/Arcrun/issues/897?comment=1798689557385000",
+     "aheadTickets": [
+      "inkstone/Arcrun#897",
+      "inkstone/Arcrun#873",
+      "inkstone/Arcrun#870",
+      "inkstone/Arcrun#867",
+      "inkstone/Arcrun#807",
+      "inkstone/Arcrun#825",
+      "#422",
+      "inkstone/Arcrun#802",
+      "inkstone/Arcrun#857",
+      "inkstone/Arcrun#221",
+      "inkstone/Arcrun#856",
+      "inkstone/Arcrun#858",
+      "inkstone/Arcrun#859",
+      "inkstone/Arcrun#852",
+      "inkstone/Arcrun#868",
+      "#452",
+      "inkstone/Arcrun#850",
+      "inkstone/Arcrun#806",
+      "inkstone/Arcrun#837",
+      "inkstone/Arcrun#851",
+      "inkstone/Arcrun#759",
+      "inkstone/Arcrun#840",
+      "inkstone/Arcrun#854",
+      "inkstone/Arcrun#839",
+      "inkstone/Arcrun#524"
+     ]
+    }
+   }
+  }
+ },
+ "1.4.504／小幫手 0.18.142／安裝器 1.0.152": {
+  "stage": {
+   "results": [
+    {
+     "id": "preflight",
+     "title": "對齊目標（打錯目標打不進去）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "unmerged-fixes",
+     "title": "點名已交回卻沒進這一版來源的分支（緊急或放太久的不處理就切不了版）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "public-docs",
+     "title": "掃公開樹：說明這一版的東西還成不成立（README／安裝手冊／Portal 導覽…）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-sync",
+     "title": "把本機最新已發佈的 daemon 產物搬進 bundle",
+     "status": "skip",
+     "note": "bundle 已委任 0.18.142；內容是否真的到位由下一站 daemon-check 逐檔查證"
+    },
+    {
+     "id": "daemon-check",
+     "title": "查證這一版的 daemon 真的在成品裡（逐檔算 sha256，不是比版號字串）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-source-check",
+     "title": "核對 changelog 宣告的那一版，成品就是照這份源碼打的（比指紋，不查歷史）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "fetch-artifacts",
+     "title": "向 Arcrun 取用編好的零件（這一站不編任何東西）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "no-local-build",
+     "title": "確認這些零件不是我們自己編的（D91：成品只有一個產地）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "parity",
+     "title": "核對 bundle 內容＝唯一真相源（stage 與 prod 因此必然一一對應）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "notes",
+     "title": "產生更新畫面那一行（來源＝changelog）",
+     "status": "skip",
+     "note": "已是最新：小幫手的「版本與更新」兩個平台都有按得動的「更新」鈕，最新版本看得到數字"
+    },
+    {
+     "id": "version",
+     "title": "算版本並過機械閘（內容一變版本一定變；跨目標共用同一個號碼）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "docs-changelog",
+     "title": "確認這版已經寫進說明文件（缺了就中止，不安靜跳過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "visa-gate",
+     "title": "海關：這一版有沒有有效的意圖完成簽證（只 prod 查；缺了退回並列出缺哪些票）",
+     "status": "skip",
+     "note": "stage 沒宣告 visaGate（不是 prod）：測試版不查簽證"
+    },
+    {
+     "id": "readme",
+     "title": "bundle repo 的 README 由零件清單算出來（不留會過期的手寫數字）",
+     "status": "skip",
+     "note": "README 已是最新（零件清單與版本都沒變）"
+    },
+    {
+     "id": "commit",
+     "title": "把產物寫進 bundle repo 的版控",
+     "status": "skip",
+     "note": "工作區乾淨——這一版的產物已經在版控裡了"
+    },
+    {
+     "id": "push",
+     "title": "推上 bundle repo",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "pin",
+     "title": "換安裝器釘子（真身是 wrangler.toml 的 vars）",
+     "status": "skip",
+     "note": "釘子沒動（built 2026-12-31）；安裝器原始碼指紋 e9d1a32862ac（烙在 version.mjs，不寫這裡）"
+    },
+    {
+     "id": "deploy",
+     "title": "部署安裝器（帳號由登錄簿釘死）",
+     "status": "skip",
+     "note": "線上已是 1.4.504／pin 88a301a／安裝器原始碼 e9d1a32862ac 未變，且釘子沒動 ⇒ 不重複部署"
+    },
+    {
+     "id": "docs",
+     "title": "建＋部署說明文件站（並驗它真的是這份原始碼建的）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "mail-relay",
+     "title": "部署郵差（忘記密碼代寄），並驗證它真的接得起來",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "purge",
+     "title": "讓送貨管道拿到新版並確認它真的收斂了",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "verify",
+     "title": "驗收（用戶端視角，不是部署訊息）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "release-record",
+     "title": "在這個環境對應的 repo 留一份使用者點得到的版本發佈（每條版本線各一筆）",
+     "status": "skip",
+     "note": "⏭ 內部版本物件｜安裝器 1.0.152 已存在：https://arcrun-cypher-executor.leo21c.workers.dev/inkstone/arcrun-rag/releases/tag/installer-1.0.152"
+    },
+    {
+     "id": "release-check",
+     "title": "回頭查證：每條版本線在產品 repo 都真的有版本發佈（不聽上一站說）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "user-path-update",
+     "title": "走使用者那條路更新 youlin（安裝頁認得已授權帳號＋Portal「立即更新」＋讀回版號與耗時）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "instance-update",
+     "title": "讓 youlin 實例真的換到這一版（acr update＋讀回 /health 版號與 commit）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "front-door",
+     "title": "正門：從 MCP 走一遍寫意圖到跑起一條工作流（任何一環斷＝這版不算 stage 驗過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "stage-record",
+     "title": "把這一版寫進 AHub 的 stage 現況（只在出貨那一下寫一次）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "prod-record",
+     "title": "把這一版寫進 AHub 的 prod 現況（出 prod 那一下寫一次）",
+     "status": "skip",
+     "note": "不是 prod 目標：不寫 prod 現況"
+    }
+   ],
+   "sourceCommit": "Arcrun@690e66d9cee2",
+   "machine": "b603c18c637e",
+   "ts": 1798744144729,
+   "queue": {
+    "status": "descendant",
+    "live": "690e66d9cee2",
+    "carriedTickets": [
+     "inkstone/Arcrun#897"
+    ],
+    "carriedCommits": [
+     {
+      "sha": "9f4c5b98",
+      "subject": "build(inkstone/Arcrun#897): 重編 arcrun-kbdb／arcrun-cypher-executor 成品，來源 live 778224e＋fe62f0bc（690e66d9）",
+      "tickets": [
+       "inkstone/Arcrun#897"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "1.4.505／小幫手 0.18.142／安裝器 1.0.152": {
+  "stage": {
+   "results": [
+    {
+     "id": "preflight",
+     "title": "對齊目標（打錯目標打不進去）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "unmerged-fixes",
+     "title": "點名已交回卻沒進這一版來源的分支（緊急或放太久的不處理就切不了版）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "public-docs",
+     "title": "掃公開樹：說明這一版的東西還成不成立（README／安裝手冊／Portal 導覽…）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-sync",
+     "title": "把本機最新已發佈的 daemon 產物搬進 bundle",
+     "status": "skip",
+     "note": "bundle 已委任 0.18.142；內容是否真的到位由下一站 daemon-check 逐檔查證"
+    },
+    {
+     "id": "daemon-check",
+     "title": "查證這一版的 daemon 真的在成品裡（逐檔算 sha256，不是比版號字串）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-source-check",
+     "title": "核對 changelog 宣告的那一版，成品就是照這份源碼打的（比指紋，不查歷史）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "fetch-artifacts",
+     "title": "向 Arcrun 取用編好的零件（這一站不編任何東西）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "no-local-build",
+     "title": "確認這些零件不是我們自己編的（D91：成品只有一個產地）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "parity",
+     "title": "核對 bundle 內容＝唯一真相源（stage 與 prod 因此必然一一對應）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "notes",
+     "title": "產生更新畫面那一行（來源＝changelog）",
+     "status": "skip",
+     "note": "已是最新：小幫手的「版本與更新」兩個平台都有按得動的「更新」鈕，最新版本看得到數字"
+    },
+    {
+     "id": "version",
+     "title": "算版本並過機械閘（內容一變版本一定變；跨目標共用同一個號碼）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "docs-changelog",
+     "title": "確認這版已經寫進說明文件（缺了就中止，不安靜跳過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "visa-gate",
+     "title": "海關：這一版有沒有有效的意圖完成簽證（只 prod 查；缺了退回並列出缺哪些票）",
+     "status": "skip",
+     "note": "stage 沒宣告 visaGate（不是 prod）：測試版不查簽證"
+    },
+    {
+     "id": "readme",
+     "title": "bundle repo 的 README 由零件清單算出來（不留會過期的手寫數字）",
+     "status": "skip",
+     "note": "README 已是最新（零件清單與版本都沒變）"
+    },
+    {
+     "id": "commit",
+     "title": "把產物寫進 bundle repo 的版控",
+     "status": "skip",
+     "note": "工作區乾淨——這一版的產物已經在版控裡了"
+    },
+    {
+     "id": "push",
+     "title": "推上 bundle repo",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "pin",
+     "title": "換安裝器釘子（真身是 wrangler.toml 的 vars）",
+     "status": "skip",
+     "note": "釘子沒動（built 2026-12-31）；安裝器原始碼指紋 e9d1a32862ac（烙在 version.mjs，不寫這裡）"
+    },
+    {
+     "id": "deploy",
+     "title": "部署安裝器（帳號由登錄簿釘死）",
+     "status": "skip",
+     "note": "線上已是 1.4.505／pin 5bd2daf／安裝器原始碼 e9d1a32862ac 未變，且釘子沒動 ⇒ 不重複部署"
+    },
+    {
+     "id": "docs",
+     "title": "建＋部署說明文件站（並驗它真的是這份原始碼建的）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "mail-relay",
+     "title": "部署郵差（忘記密碼代寄），並驗證它真的接得起來",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "purge",
+     "title": "讓送貨管道拿到新版並確認它真的收斂了",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "verify",
+     "title": "驗收（用戶端視角，不是部署訊息）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "release-record",
+     "title": "在這個環境對應的 repo 留一份使用者點得到的版本發佈（每條版本線各一筆）",
+     "status": "skip",
+     "note": "⏭ 內部版本物件｜安裝器 1.0.152 已存在：https://arcrun-cypher-executor.leo21c.workers.dev/inkstone/arcrun-rag/releases/tag/installer-1.0.152"
+    },
+    {
+     "id": "release-check",
+     "title": "回頭查證：每條版本線在產品 repo 都真的有版本發佈（不聽上一站說）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "user-path-update",
+     "title": "走使用者那條路更新 youlin（安裝頁認得已授權帳號＋Portal「立即更新」＋讀回版號與耗時）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "instance-update",
+     "title": "讓 youlin 實例真的換到這一版（acr update＋讀回 /health 版號與 commit）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "front-door",
+     "title": "正門：從 MCP 走一遍寫意圖到跑起一條工作流（任何一環斷＝這版不算 stage 驗過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "stage-record",
+     "title": "把這一版寫進 AHub 的 stage 現況（只在出貨那一下寫一次）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "prod-record",
+     "title": "把這一版寫進 AHub 的 prod 現況（出 prod 那一下寫一次）",
+     "status": "skip",
+     "note": "不是 prod 目標：不寫 prod 現況"
+    }
+   ],
+   "sourceCommit": "Arcrun@0badcb153f2f",
+   "machine": "b603c18c637e",
+   "ts": 1798761639552,
+   "queue": {
+    "status": "descendant",
+    "live": "0badcb153f2f",
+    "carriedTickets": [
+     "inkstone/Arcrun#716",
+     "inkstone/Arcrun#937",
+     "inkstone/arcrun-rag#537"
+    ],
+    "carriedCommits": [
+     {
+      "sha": "17d93890",
+      "subject": "ahub：資料種類 ahub_label_name 補 crud（四項皆 off 並寫實況）；build.mjs 把 templates.json 的 crud 帶進宣告（inkstone/Arcrun#716／#937）",
+      "tickets": [
+       "inkstone/Arcrun#716",
+       "#937",
+       "inkstone/arcrun-rag#537"
+      ]
+     },
+     {
+      "sha": "86ead4c3",
+      "subject": "重編 .worker-builds：notes 1.12.14 進成品（inkstone/Arcrun#937）",
+      "tickets": [
+       "inkstone/Arcrun#937",
+       "inkstone/arcrun-rag#537"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "1.4.506／小幫手 0.18.142／安裝器 1.0.158": {
+  "stage": {
+   "results": [
+    {
+     "id": "preflight",
+     "title": "對齊目標（打錯目標打不進去）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "unmerged-fixes",
+     "title": "點名已交回卻沒進這一版來源的分支（緊急或放太久的不處理就切不了版）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "public-docs",
+     "title": "掃公開樹：說明這一版的東西還成不成立（README／安裝手冊／Portal 導覽…）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-sync",
+     "title": "把本機最新已發佈的 daemon 產物搬進 bundle",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-check",
+     "title": "查證這一版的 daemon 真的在成品裡（逐檔算 sha256，不是比版號字串）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-source-check",
+     "title": "核對 changelog 宣告的那一版，成品就是照這份源碼打的（比指紋，不查歷史）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "fetch-artifacts",
+     "title": "向 Arcrun 取用編好的零件（這一站不編任何東西）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "no-local-build",
+     "title": "確認這些零件不是我們自己編的（D91：成品只有一個產地）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "parity",
+     "title": "核對 bundle 內容＝唯一真相源（stage 與 prod 因此必然一一對應）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "notes",
+     "title": "產生更新畫面那一行（來源＝changelog）",
+     "status": "skip",
+     "note": "已是最新：小幫手的「版本與更新」兩個平台都有按得動的「更新」鈕，最新版本看得到數字"
+    },
+    {
+     "id": "version",
+     "title": "算版本並過機械閘（內容一變版本一定變；跨目標共用同一個號碼）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "docs-changelog",
+     "title": "確認這版已經寫進說明文件（缺了就中止，不安靜跳過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "visa-gate",
+     "title": "海關：這一版有沒有有效的意圖完成簽證（只 prod 查；缺了退回並列出缺哪些票）",
+     "status": "skip",
+     "note": "stage 沒宣告 visaGate（不是 prod）：測試版不查簽證"
+    },
+    {
+     "id": "readme",
+     "title": "bundle repo 的 README 由零件清單算出來（不留會過期的手寫數字）",
+     "status": "skip",
+     "note": "README 已是最新（零件清單與版本都沒變）"
+    },
+    {
+     "id": "commit",
+     "title": "把產物寫進 bundle repo 的版控",
+     "status": "skip",
+     "note": "工作區乾淨——這一版的產物已經在版控裡了"
+    },
+    {
+     "id": "push",
+     "title": "推上 bundle repo",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "pin",
+     "title": "換安裝器釘子（真身是 wrangler.toml 的 vars）",
+     "status": "skip",
+     "note": "釘子沒動（built 2027-01-01）；安裝器原始碼指紋 df7540f4d617（烙在 version.mjs，不寫這裡）"
+    },
+    {
+     "id": "deploy",
+     "title": "部署安裝器（帳號由登錄簿釘死）",
+     "status": "skip",
+     "note": "線上已是 1.4.506／pin 4ec5cc9／安裝器原始碼 df7540f4d617 未變，且釘子沒動 ⇒ 不重複部署"
+    },
+    {
+     "id": "docs",
+     "title": "建＋部署說明文件站（並驗它真的是這份原始碼建的）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "mail-relay",
+     "title": "部署郵差（忘記密碼代寄），並驗證它真的接得起來",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "purge",
+     "title": "讓送貨管道拿到新版並確認它真的收斂了",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "verify",
+     "title": "驗收（用戶端視角，不是部署訊息）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "release-record",
+     "title": "在這個環境對應的 repo 留一份使用者點得到的版本發佈（每條版本線各一筆）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "release-check",
+     "title": "回頭查證：每條版本線在產品 repo 都真的有版本發佈（不聽上一站說）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "user-path-update",
+     "title": "走使用者那條路更新 youlin（安裝頁認得已授權帳號＋Portal「立即更新」＋讀回版號與耗時）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "instance-update",
+     "title": "讓 youlin 實例真的換到這一版（acr update＋讀回 /health 版號與 commit）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "front-door",
+     "title": "正門：從 MCP 走一遍寫意圖到跑起一條工作流（任何一環斷＝這版不算 stage 驗過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "stage-record",
+     "title": "把這一版寫進 AHub 的 stage 現況（只在出貨那一下寫一次）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "prod-record",
+     "title": "把這一版寫進 AHub 的 prod 現況（出 prod 那一下寫一次）",
+     "status": "skip",
+     "note": "不是 prod 目標：不寫 prod 現況"
+    }
+   ],
+   "sourceCommit": "Arcrun@0badcb153f2f",
+   "machine": "b603c18c637e",
+   "ts": 1798770439165,
+   "queue": {
+    "status": "descendant",
+    "live": "0badcb153f2f",
+    "carriedTickets": [
+     "inkstone/Arcrun#716",
+     "inkstone/Arcrun#937",
+     "inkstone/arcrun-rag#537"
+    ],
+    "carriedCommits": [
+     {
+      "sha": "17d93890",
+      "subject": "ahub：資料種類 ahub_label_name 補 crud（四項皆 off 並寫實況）；build.mjs 把 templates.json 的 crud 帶進宣告（inkstone/Arcrun#716／#937）",
+      "tickets": [
+       "inkstone/Arcrun#716",
+       "#937",
+       "inkstone/arcrun-rag#537"
+      ]
+     },
+     {
+      "sha": "86ead4c3",
+      "subject": "重編 .worker-builds：notes 1.12.14 進成品（inkstone/Arcrun#937）",
+      "tickets": [
+       "inkstone/Arcrun#937",
+       "inkstone/arcrun-rag#537"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "1.4.507／小幫手 0.18.142／安裝器 1.0.158": {
+  "stage": {
+   "results": [
+    {
+     "id": "preflight",
+     "title": "對齊目標（打錯目標打不進去）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "unmerged-fixes",
+     "title": "點名已交回卻沒進這一版來源的分支（緊急或放太久的不處理就切不了版）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "public-docs",
+     "title": "掃公開樹：說明這一版的東西還成不成立（README／安裝手冊／Portal 導覽…）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-sync",
+     "title": "把本機最新已發佈的 daemon 產物搬進 bundle",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-check",
+     "title": "查證這一版的 daemon 真的在成品裡（逐檔算 sha256，不是比版號字串）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-source-check",
+     "title": "核對 changelog 宣告的那一版，成品就是照這份源碼打的（比指紋，不查歷史）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "fetch-artifacts",
+     "title": "向 Arcrun 取用編好的零件（這一站不編任何東西）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "no-local-build",
+     "title": "確認這些零件不是我們自己編的（D91：成品只有一個產地）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "parity",
+     "title": "核對 bundle 內容＝唯一真相源（stage 與 prod 因此必然一一對應）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "notes",
+     "title": "產生更新畫面那一行（來源＝changelog）",
+     "status": "skip",
+     "note": "已是最新：小幫手的「版本與更新」兩個平台都有按得動的「更新」鈕，最新版本看得到數字"
+    },
+    {
+     "id": "version",
+     "title": "算版本並過機械閘（內容一變版本一定變；跨目標共用同一個號碼）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "docs-changelog",
+     "title": "確認這版已經寫進說明文件（缺了就中止，不安靜跳過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "visa-gate",
+     "title": "海關：這一版有沒有有效的意圖完成簽證（只 prod 查；缺了退回並列出缺哪些票）",
+     "status": "skip",
+     "note": "stage 沒宣告 visaGate（不是 prod）：測試版不查簽證"
+    },
+    {
+     "id": "readme",
+     "title": "bundle repo 的 README 由零件清單算出來（不留會過期的手寫數字）",
+     "status": "skip",
+     "note": "README 已是最新（零件清單與版本都沒變）"
+    },
+    {
+     "id": "commit",
+     "title": "把產物寫進 bundle repo 的版控",
+     "status": "skip",
+     "note": "工作區乾淨——這一版的產物已經在版控裡了"
+    },
+    {
+     "id": "push",
+     "title": "推上 bundle repo",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "pin",
+     "title": "換安裝器釘子（真身是 wrangler.toml 的 vars）",
+     "status": "skip",
+     "note": "釘子沒動（built 2027-01-01）；安裝器原始碼指紋 df7540f4d617（烙在 version.mjs，不寫這裡）"
+    },
+    {
+     "id": "deploy",
+     "title": "部署安裝器（帳號由登錄簿釘死）",
+     "status": "skip",
+     "note": "線上已是 1.4.507／pin 3255db9／安裝器原始碼 df7540f4d617 未變，且釘子沒動 ⇒ 不重複部署"
+    },
+    {
+     "id": "docs",
+     "title": "建＋部署說明文件站（並驗它真的是這份原始碼建的）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "mail-relay",
+     "title": "部署郵差（忘記密碼代寄），並驗證它真的接得起來",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "purge",
+     "title": "讓送貨管道拿到新版並確認它真的收斂了",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "verify",
+     "title": "驗收（用戶端視角，不是部署訊息）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "release-record",
+     "title": "在這個環境對應的 repo 留一份使用者點得到的版本發佈（每條版本線各一筆）",
+     "status": "skip",
+     "note": "⏭ 內部版本物件｜安裝器 1.0.158 已存在：https://arcrun-cypher-executor.leo21c.workers.dev/inkstone/arcrun-rag/releases/tag/installer-1.0.158"
+    },
+    {
+     "id": "release-check",
+     "title": "回頭查證：每條版本線在產品 repo 都真的有版本發佈（不聽上一站說）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "user-path-update",
+     "title": "走使用者那條路更新 youlin（安裝頁認得已授權帳號＋Portal「立即更新」＋讀回版號與耗時）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "instance-update",
+     "title": "讓 youlin 實例真的換到這一版（acr update＋讀回 /health 版號與 commit）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "front-door",
+     "title": "正門：從 MCP 走一遍寫意圖到跑起一條工作流（任何一環斷＝這版不算 stage 驗過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "stage-record",
+     "title": "把這一版寫進 AHub 的 stage 現況（只在出貨那一下寫一次）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "prod-record",
+     "title": "把這一版寫進 AHub 的 prod 現況（出 prod 那一下寫一次）",
+     "status": "skip",
+     "note": "不是 prod 目標：不寫 prod 現況"
+    }
+   ],
+   "sourceCommit": "Arcrun@c08df308f1d8",
+   "machine": "b603c18c637e",
+   "ts": 1798781698467,
+   "queue": {
+    "status": "descendant",
+    "live": "c08df308f1d8",
+    "carriedTickets": [
+     "inkstone/Arcrun#955"
+    ],
+    "carriedCommits": [
+     {
+      "sha": "eb6bbba5",
+      "subject": "重編 .worker-builds：整合分支 c08df308（只有 cypher-executor 成品位元組改變，其餘 27 顆位元組不變）(inkstone/Arcrun#955)",
+      "tickets": [
+       "inkstone/Arcrun#955"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "1.4.508／小幫手 0.18.142／安裝器 1.0.158": {
+  "stage": {
+   "results": [
+    {
+     "id": "preflight",
+     "title": "對齊目標（打錯目標打不進去）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "unmerged-fixes",
+     "title": "點名已交回卻沒進這一版來源的分支（緊急或放太久的不處理就切不了版）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "public-docs",
+     "title": "掃公開樹：說明這一版的東西還成不成立（README／安裝手冊／Portal 導覽…）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-sync",
+     "title": "把本機最新已發佈的 daemon 產物搬進 bundle",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-check",
+     "title": "查證這一版的 daemon 真的在成品裡（逐檔算 sha256，不是比版號字串）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-source-check",
+     "title": "核對 changelog 宣告的那一版，成品就是照這份源碼打的（比指紋，不查歷史）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "fetch-artifacts",
+     "title": "向 Arcrun 取用編好的零件（這一站不編任何東西）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "no-local-build",
+     "title": "確認這些零件不是我們自己編的（D91：成品只有一個產地）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "parity",
+     "title": "核對 bundle 內容＝唯一真相源（stage 與 prod 因此必然一一對應）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "notes",
+     "title": "產生更新畫面那一行（來源＝changelog）",
+     "status": "skip",
+     "note": "已是最新：小幫手的「版本與更新」兩個平台都有按得動的「更新」鈕，最新版本看得到數字"
+    },
+    {
+     "id": "version",
+     "title": "算版本並過機械閘（內容一變版本一定變；跨目標共用同一個號碼）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "docs-changelog",
+     "title": "確認這版已經寫進說明文件（缺了就中止，不安靜跳過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "visa-gate",
+     "title": "海關：這一版有沒有有效的意圖完成簽證（只 prod 查；缺了退回並列出缺哪些票）",
+     "status": "skip",
+     "note": "stage 沒宣告 visaGate（不是 prod）：測試版不查簽證"
+    },
+    {
+     "id": "readme",
+     "title": "bundle repo 的 README 由零件清單算出來（不留會過期的手寫數字）",
+     "status": "skip",
+     "note": "README 已是最新（零件清單與版本都沒變）"
+    },
+    {
+     "id": "commit",
+     "title": "把產物寫進 bundle repo 的版控",
+     "status": "skip",
+     "note": "工作區乾淨——這一版的產物已經在版控裡了"
+    },
+    {
+     "id": "push",
+     "title": "推上 bundle repo",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "pin",
+     "title": "換安裝器釘子（真身是 wrangler.toml 的 vars）",
+     "status": "skip",
+     "note": "釘子沒動（built 2027-01-01）；安裝器原始碼指紋 df7540f4d617（烙在 version.mjs，不寫這裡）"
+    },
+    {
+     "id": "deploy",
+     "title": "部署安裝器（帳號由登錄簿釘死）",
+     "status": "skip",
+     "note": "線上已是 1.4.508／pin 505d8a4／安裝器原始碼 df7540f4d617 未變，且釘子沒動 ⇒ 不重複部署"
+    },
+    {
+     "id": "docs",
+     "title": "建＋部署說明文件站（並驗它真的是這份原始碼建的）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "mail-relay",
+     "title": "部署郵差（忘記密碼代寄），並驗證它真的接得起來",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "purge",
+     "title": "讓送貨管道拿到新版並確認它真的收斂了",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "verify",
+     "title": "驗收（用戶端視角，不是部署訊息）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "release-record",
+     "title": "在這個環境對應的 repo 留一份使用者點得到的版本發佈（每條版本線各一筆）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "release-check",
+     "title": "回頭查證：每條版本線在產品 repo 都真的有版本發佈（不聽上一站說）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "user-path-update",
+     "title": "走使用者那條路更新 youlin（安裝頁認得已授權帳號＋Portal「立即更新」＋讀回版號與耗時）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "instance-update",
+     "title": "讓 youlin 實例真的換到這一版（acr update＋讀回 /health 版號與 commit）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "front-door",
+     "title": "正門：從 MCP 走一遍寫意圖到跑起一條工作流（任何一環斷＝這版不算 stage 驗過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "stage-record",
+     "title": "把這一版寫進 AHub 的 stage 現況（只在出貨那一下寫一次）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "prod-record",
+     "title": "把這一版寫進 AHub 的 prod 現況（出 prod 那一下寫一次）",
+     "status": "skip",
+     "note": "不是 prod 目標：不寫 prod 現況"
+    }
+   ],
+   "sourceCommit": "Arcrun@1becc565f5d4",
+   "machine": "b603c18c637e",
+   "ts": 1798798093668,
+   "queue": {
+    "status": "descendant",
+    "live": "c08df308f1d8",
+    "carriedTickets": [
+     "inkstone/Arcrun#968",
+     "inkstone/Arcrun#971",
+     "inkstone/Arcrun#962",
+     "inkstone/Arcrun#960",
+     "inkstone/Arcrun#972",
+     "inkstone/Arcrun#964",
+     "inkstone/Arcrun#929",
+     "#543",
+     "#309",
+     "inkstone/Arcrun#897",
+     "inkstone/Arcrun#955",
+     "inkstone/Arcrun#956",
+     "inkstone/Arcrun#961",
+     "#959",
+     "#958"
+    ],
+    "carriedCommits": [
+     {
+      "sha": "ce20eab2",
+      "subject": "重編 .worker-builds：main 1becc565（cypher-executor／kbdb／rag-ui；位元組與 48706a09 那份相同，sha256 一致）(inkstone/Arcrun#968)",
+      "tickets": [
+       "inkstone/Arcrun#968"
+      ]
+     },
+     {
+      "sha": "1becc565",
+      "subject": "fix(cards): 重萃 workflow:ahub__setting_get 的零件卡（#971 改了 description，卡的 hash 沒跟上，出貨線缺卡閘擋在 fetch-artifacts）",
+      "tickets": [
+       "#971",
+       "inkstone/Arcrun#968"
+      ]
+     },
+     {
+      "sha": "b0e632ff",
+      "subject": "build: 重產 kb 宣告（build-screens）：requires_apps.ahub 由 0.144.2 算成 0.145.0（AHub 併入 0.145.x 後）",
+      "tickets": [
+       "inkstone/Arcrun#968"
+      ]
+     },
+     {
+      "sha": "8310335d",
+      "subject": "Merge branch 'q964-write-priority' into train2",
+      "tickets": []
+     },
+     {
+      "sha": "6d5858f5",
+      "subject": "merge: #962 簽核伺服器檢查（AHub 0.145.2，疊在 #960 的 0.145.1 上，ahub.app.json 重編）",
+      "tickets": [
+       "inkstone/Arcrun#962",
+       "#960"
+      ]
+     },
+     {
+      "sha": "c00506b2",
+      "subject": "Merge branch 'q961-usage-brake-once' into train2",
+      "tickets": []
+     },
+     {
+      "sha": "d6cea766",
+      "subject": "merge: #960 看板與搜票窗口讀（AHub 0.145.1，疊在 main 的 0.145.0 上，ahub.app.json 重編）",
+      "tickets": [
+       "inkstone/Arcrun#960"
+      ]
+     },
+     {
+      "sha": "cfbd1ed9",
+      "subject": "Merge branch 'q959b-asset-shared-cache' into train2",
+      "tickets": []
+     },
+     {
+      "sha": "26c61ad3",
+      "subject": "Merge branch 'q959a-read-priority' into train2",
+      "tickets": []
+     },
+     {
+      "sha": "be747540",
+      "subject": "feat(inkstone/Arcrun#971): Portal 主人用 setting_get 讀得回 git_read_scope",
+      "tickets": [
+       "inkstone/Arcrun#971"
+      ]
+     },
+     {
+      "sha": "5af3b92a",
+      "subject": "build: 重編 arcrun-cypher-executor（inkstone/Arcrun#972）",
+      "tickets": [
+       "inkstone/Arcrun#972"
+      ]
+     },
+     {
+      "sha": "10de6cd1",
+      "subject": "fix(inkstone/Arcrun#972): 設了 git_read_scope 後，同一個 git 寫入請求不再回「先前已寫入」舊結果",
+      "tickets": [
+       "inkstone/Arcrun#972"
+      ]
+     },
+     {
+      "sha": "3d4b517d",
+      "subject": "fix(#964): /records/batch-write 不整條當機器路徑——白名單呼叫端的 batch-write 進 write 車道",
+      "tickets": [
+       "inkstone/Arcrun#964"
+      ]
+     },
+     {
+      "sha": "e861c4d0",
+      "subject": "fix(#964): write 車道只收人按的寫入（依呼叫端路由白名單），機器寫入留原車道；保底計數只算真的插隊",
+      "tickets": [
+       "inkstone/Arcrun#964"
+      ]
+     },
+     {
+      "sha": "2c061268",
+      "subject": "fix(inkstone/Arcrun#929): 小地圖維持右下浮著、畫布留可捲空白、composedPath 判連結",
+      "tickets": [
+       "inkstone/Arcrun#929"
+      ]
+     },
+     {
+      "sha": "9103bf0e",
+      "subject": "build: cypher-executor 再次只留 pnpm-lock.yaml，刪除失同步的 package-lock.json（npm ci 缺 @noble/hashes@2.5.1；#543 誤帶回來，同 #309）",
+      "tickets": [
+       "#543",
+       "#309",
+       "inkstone/Arcrun#968"
+      ]
+     },
+     {
+      "sha": "1411f039",
+      "subject": "Merge commit 'dcfc18cc' into m958",
+      "tickets": []
+     },
+     {
+      "sha": "9c9b4490",
+      "subject": "fix(#959b): 複核三點——寫完才刪共用層、註解改正、補開關關閉的測試",
+      "tickets": [
+       "inkstone/Arcrun#897"
+      ]
+     },
+     {
+      "sha": "c618c0c8",
+      "subject": "AHub 0.144.3：帶 sign_seen 但票上找不到那則簽核請求時也擋（409），補複核缺口（inkstone/Arcrun#962）",
+      "tickets": [
+       "inkstone/Arcrun#962"
+      ]
+     },
+     {
+      "sha": "f46fb2de",
+      "subject": "feat(#964): 正門新增第三車道 write——人按的寫入排在畫面讀取前面，背景與讀取有保底上限",
+      "tickets": [
+       "inkstone/Arcrun#964"
+      ]
+     },
+     {
+      "sha": "efd4cf18",
+      "subject": "AHub 0.144.3：簽核送出帶所見指紋（sign_seen），伺服器寫入當下比對，單被改過就 409 不寫入（inkstone/Arcrun#962 審查退回補）",
+      "tickets": [
+       "inkstone/Arcrun#962"
+      ]
+     },
+     {
+      "sha": "73b22fa3",
+      "subject": "feat(#959b): 資產讀取跨 isolate 共用快取改用 Durable Object（記憶體）＋版本號確認，workers.dev 也有效",
+      "tickets": [
+       "inkstone/Arcrun#897"
+      ]
+     },
+     {
+      "sha": "dcfc18cc",
+      "subject": "feat(app-market): notes 與 shortlink 補「這一版新增」，讓市集上架讀回檢查能正常結束",
+      "tickets": [
+       "inkstone/Arcrun#955"
+      ]
+     },
+     {
+      "sha": "7e11d4e5",
+      "subject": "feat(#959a): 看板與大範圍搜票的讀取走背景道，不占等人的讀取名額",
+      "tickets": [
+       "inkstone/Arcrun#897"
+      ]
+     },
+     {
+      "sha": "0d45baf2",
+      "subject": "AHub 0.144.3：搜票窗口讀（只讀這一頁＋1）、看板票標題只讀 key/title/state 三格 (inkstone/Arcrun#960)",
+      "tickets": [
+       "inkstone/Arcrun#960"
+      ]
+     },
+     {
+      "sha": "cf825422",
+      "subject": "merge: kb 1.14.1 宣告需要引擎 1.4.507 以上（#955 名單、#956 打包檢查）",
+      "tickets": [
+       "inkstone/Arcrun#955",
+       "#956"
+      ]
+     },
+     {
+      "sha": "6fe50bfc",
+      "subject": "AHub 畫面：按「送出簽核」直接送出，不再先讀留言清單預檢（inkstone/Arcrun#962）",
+      "tickets": [
+       "inkstone/Arcrun#962"
+      ]
+     },
+     {
+      "sha": "16a7da85",
+      "subject": "Portal 用量電池每開一個畫面只讀一次、被拒靜默保留舊值 (inkstone/Arcrun#961)",
+      "tickets": [
+       "inkstone/Arcrun#961",
+       "#959",
+       "#960",
+       "#962"
+      ]
+     },
+     {
+      "sha": "73b5ff89",
+      "subject": "feat(apps): 安裝／更新／匯入時檢查依賴的 App 版本（requires_apps），不夠新就擋下並說要先更新哪一個（#958）",
+      "tickets": [
+       "#958",
+       "inkstone/Arcrun#897"
+      ]
+     },
+     {
+      "sha": "b408e0c5",
+      "subject": "feat(kb): kb 升 1.14.1，宣告需要引擎 1.4.507 以上（由打包檢查算出），畫面不變，並用測試證明舊引擎安裝與更新都被擋（#956）",
+      "tickets": [
+       "inkstone/Arcrun#956"
+      ]
+     },
+     {
+      "sha": "bba5674c",
+      "subject": "feat(app-market): 打包時檢查畫面跨 App 動作（引擎白名單＋目標 App 提供），最低引擎版本與所需目標版本由檢查算出（#956）",
+      "tickets": [
+       "#956",
+       "#955",
+       "inkstone/Arcrun#897"
+      ]
+     },
+     {
+      "sha": "eb6bbba5",
+      "subject": "重編 .worker-builds：整合分支 c08df308（只有 cypher-executor 成品位元組改變，其餘 27 顆位元組不變）(inkstone/Arcrun#955)",
+      "tickets": [
+       "inkstone/Arcrun#955"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "1.4.509／小幫手 0.18.142／安裝器 1.0.158": {
+  "stage": {
+   "results": [
+    {
+     "id": "preflight",
+     "title": "對齊目標（打錯目標打不進去）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "unmerged-fixes",
+     "title": "點名已交回卻沒進這一版來源的分支（緊急或放太久的不處理就切不了版）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "public-docs",
+     "title": "掃公開樹：說明這一版的東西還成不成立（README／安裝手冊／Portal 導覽…）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-sync",
+     "title": "把本機最新已發佈的 daemon 產物搬進 bundle",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-check",
+     "title": "查證這一版的 daemon 真的在成品裡（逐檔算 sha256，不是比版號字串）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-source-check",
+     "title": "核對 changelog 宣告的那一版，成品就是照這份源碼打的（比指紋，不查歷史）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "fetch-artifacts",
+     "title": "向 Arcrun 取用編好的零件（這一站不編任何東西）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "no-local-build",
+     "title": "確認這些零件不是我們自己編的（D91：成品只有一個產地）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "parity",
+     "title": "核對 bundle 內容＝唯一真相源（stage 與 prod 因此必然一一對應）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "notes",
+     "title": "產生更新畫面那一行（來源＝changelog）",
+     "status": "skip",
+     "note": "已是最新：小幫手的「版本與更新」兩個平台都有按得動的「更新」鈕，最新版本看得到數字"
+    },
+    {
+     "id": "version",
+     "title": "算版本並過機械閘（內容一變版本一定變；跨目標共用同一個號碼）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "docs-changelog",
+     "title": "確認這版已經寫進說明文件（缺了就中止，不安靜跳過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "visa-gate",
+     "title": "海關：這一版有沒有有效的意圖完成簽證（只 prod 查；缺了退回並列出缺哪些票）",
+     "status": "skip",
+     "note": "stage 沒宣告 visaGate（不是 prod）：測試版不查簽證"
+    },
+    {
+     "id": "readme",
+     "title": "bundle repo 的 README 由零件清單算出來（不留會過期的手寫數字）",
+     "status": "skip",
+     "note": "README 已是最新（零件清單與版本都沒變）"
+    },
+    {
+     "id": "commit",
+     "title": "把產物寫進 bundle repo 的版控",
+     "status": "skip",
+     "note": "工作區乾淨——這一版的產物已經在版控裡了"
+    },
+    {
+     "id": "push",
+     "title": "推上 bundle repo",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "pin",
+     "title": "換安裝器釘子（真身是 wrangler.toml 的 vars）",
+     "status": "skip",
+     "note": "釘子沒動（built 2027-01-01）；安裝器原始碼指紋 df7540f4d617（烙在 version.mjs，不寫這裡）"
+    },
+    {
+     "id": "deploy",
+     "title": "部署安裝器（帳號由登錄簿釘死）",
+     "status": "skip",
+     "note": "線上已是 1.4.509／pin bde3403／安裝器原始碼 df7540f4d617 未變，且釘子沒動 ⇒ 不重複部署"
+    },
+    {
+     "id": "docs",
+     "title": "建＋部署說明文件站（並驗它真的是這份原始碼建的）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "mail-relay",
+     "title": "部署郵差（忘記密碼代寄），並驗證它真的接得起來",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "purge",
+     "title": "讓送貨管道拿到新版並確認它真的收斂了",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "verify",
+     "title": "驗收（用戶端視角，不是部署訊息）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "release-record",
+     "title": "在這個環境對應的 repo 留一份使用者點得到的版本發佈（每條版本線各一筆）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "release-check",
+     "title": "回頭查證：每條版本線在產品 repo 都真的有版本發佈（不聽上一站說）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "user-path-update",
+     "title": "走使用者那條路更新 youlin（安裝頁認得已授權帳號＋Portal「立即更新」＋讀回版號與耗時）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "instance-update",
+     "title": "讓 youlin 實例真的換到這一版（acr update＋讀回 /health 版號與 commit）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "front-door",
+     "title": "正門：從 MCP 走一遍寫意圖到跑起一條工作流（任何一環斷＝這版不算 stage 驗過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "stage-record",
+     "title": "把這一版寫進 AHub 的 stage 現況（只在出貨那一下寫一次）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "prod-record",
+     "title": "把這一版寫進 AHub 的 prod 現況（出 prod 那一下寫一次）",
+     "status": "skip",
+     "note": "不是 prod 目標：不寫 prod 現況"
+    }
+   ],
+   "sourceCommit": "Arcrun@419409bb5246",
+   "machine": "b603c18c637e",
+   "ts": 1798803149494,
+   "queue": {
+    "status": "descendant",
+    "live": "1becc565f5d4",
+    "carriedTickets": [
+     "inkstone/Arcrun#968",
+     "inkstone/Arcrun#959",
+     "inkstone/Arcrun#876",
+     "#934",
+     "#935",
+     "#960"
+    ],
+    "carriedCommits": [
+     {
+      "sha": "bfc1cc74",
+      "subject": "重編 .worker-builds：main 419409bb（manifest 帶 do_migrations asset-cache-959 new_sqlite_classes；三顆 worker.mjs 位元組不變）(inkstone/Arcrun#968)",
+      "tickets": [
+       "inkstone/Arcrun#968"
+      ]
+     },
+     {
+      "sha": "419409bb",
+      "subject": "fix(inkstone/Arcrun#959): ASSET_CACHE 的 Durable Object migration 改 new_sqlite_classes，出貨線才帶得進 binding（免費方案只能建 SQLite 型；測試站 1.4.508 實測 binding 沒建起來）",
+      "tickets": [
+       "inkstone/Arcrun#959",
+       "inkstone/Arcrun#968"
+      ]
+     },
+     {
+      "sha": "e42ebb60",
+      "subject": "fix(inkstone/Arcrun#876): 整張讀總帳改用穩定鍵、掃描器認 URLSearchParams 條件、新增整張讀沒複核就失敗；重產 main 過期的 read-inventory",
+      "tickets": [
+       "inkstone/Arcrun#876",
+       "#934",
+       "#935",
+       "#960"
+      ]
+     },
+     {
+      "sha": "ce20eab2",
+      "subject": "重編 .worker-builds：main 1becc565（cypher-executor／kbdb／rag-ui；位元組與 48706a09 那份相同，sha256 一致）(inkstone/Arcrun#968)",
+      "tickets": [
+       "inkstone/Arcrun#968"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "1.4.510／小幫手 0.18.142／安裝器 1.0.158": {
+  "stage": {
+   "results": [
+    {
+     "id": "preflight",
+     "title": "對齊目標（打錯目標打不進去）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "unmerged-fixes",
+     "title": "點名已交回卻沒進這一版來源的分支（緊急或放太久的不處理就切不了版）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "public-docs",
+     "title": "掃公開樹：說明這一版的東西還成不成立（README／安裝手冊／Portal 導覽…）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-sync",
+     "title": "把本機最新已發佈的 daemon 產物搬進 bundle",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-check",
+     "title": "查證這一版的 daemon 真的在成品裡（逐檔算 sha256，不是比版號字串）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "daemon-source-check",
+     "title": "核對 changelog 宣告的那一版，成品就是照這份源碼打的（比指紋，不查歷史）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "fetch-artifacts",
+     "title": "向 Arcrun 取用編好的零件（這一站不編任何東西）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "no-local-build",
+     "title": "確認這些零件不是我們自己編的（D91：成品只有一個產地）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "parity",
+     "title": "核對 bundle 內容＝唯一真相源（stage 與 prod 因此必然一一對應）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "notes",
+     "title": "產生更新畫面那一行（來源＝changelog）",
+     "status": "skip",
+     "note": "已是最新：小幫手的「版本與更新」兩個平台都有按得動的「更新」鈕，最新版本看得到數字"
+    },
+    {
+     "id": "version",
+     "title": "算版本並過機械閘（內容一變版本一定變；跨目標共用同一個號碼）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "docs-changelog",
+     "title": "確認這版已經寫進說明文件（缺了就中止，不安靜跳過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "visa-gate",
+     "title": "海關：這一版有沒有有效的意圖完成簽證（只 prod 查；缺了退回並列出缺哪些票）",
+     "status": "skip",
+     "note": "stage 沒宣告 visaGate（不是 prod）：測試版不查簽證"
+    },
+    {
+     "id": "readme",
+     "title": "bundle repo 的 README 由零件清單算出來（不留會過期的手寫數字）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "commit",
+     "title": "把產物寫進 bundle repo 的版控",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "push",
+     "title": "推上 bundle repo",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "pin",
+     "title": "換安裝器釘子（真身是 wrangler.toml 的 vars）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "deploy",
+     "title": "部署安裝器（帳號由登錄簿釘死）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "docs",
+     "title": "建＋部署說明文件站（並驗它真的是這份原始碼建的）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "mail-relay",
+     "title": "部署郵差（忘記密碼代寄），並驗證它真的接得起來",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "purge",
+     "title": "讓送貨管道拿到新版並確認它真的收斂了",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "verify",
+     "title": "驗收（用戶端視角，不是部署訊息）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "release-record",
+     "title": "在這個環境對應的 repo 留一份使用者點得到的版本發佈（每條版本線各一筆）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "release-check",
+     "title": "回頭查證：每條版本線在產品 repo 都真的有版本發佈（不聽上一站說）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "user-path-update",
+     "title": "走使用者那條路更新 youlin（安裝頁認得已授權帳號＋Portal「立即更新」＋讀回版號與耗時）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "instance-update",
+     "title": "讓 youlin 實例真的換到這一版（acr update＋讀回 /health 版號與 commit）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "front-door",
+     "title": "正門：從 MCP 走一遍寫意圖到跑起一條工作流（任何一環斷＝這版不算 stage 驗過）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "stage-record",
+     "title": "把這一版寫進 AHub 的 stage 現況（只在出貨那一下寫一次）",
+     "status": "done",
+     "note": null
+    },
+    {
+     "id": "prod-record",
+     "title": "把這一版寫進 AHub 的 prod 現況（出 prod 那一下寫一次）",
+     "status": "skip",
+     "note": "不是 prod 目標：不寫 prod 現況"
+    }
+   ],
+   "sourceCommit": "Arcrun@c24d568067db",
+   "machine": "b603c18c637e",
+   "ts": 1798814622784,
+   "queue": {
+    "status": "off-main",
+    "live": "419409bb5246",
+    "carriedTickets": [
+     "inkstone/Arcrun#968",
+     "inkstone/Arcrun#980",
+     "inkstone/Arcrun#985",
+     "inkstone/Arcrun#984",
+     "inkstone/Arcrun#964",
+     "#960"
+    ],
+    "carriedCommits": [
+     {
+      "sha": "381deb0d",
+      "subject": "build: 重編 arcrun-kbdb 條目（source_commit 對到現在 HEAD；成品位元組不變）",
+      "tickets": [
+       "inkstone/Arcrun#968"
+      ]
+     },
+     {
+      "sha": "c24d5680",
+      "subject": "AHub 0.145.6：併入 #980 畫面搜票 502 修法（畫面拆信封認得帶分頁標頭路由的回應）；重產 ahub.app.json 與 kanban_ahub.app.json (inkstone/Arcrun#980)",
+      "tickets": [
+       "inkstone/Arcrun#980",
+       "#985"
+      ]
+     },
+     {
+      "sha": "c2dfaec8",
+      "subject": "check-release 第 5 節失敗提示改成先查呼叫者、不直接補 caller (inkstone/Arcrun#984)",
+      "tickets": [
+       "inkstone/Arcrun#984"
+      ]
+     },
+     {
+      "sha": "08887e6e",
+      "subject": "build: 重編 arcrun-kbdb 成品（拿掉 #964 write 車道後；其餘 worker 不動）",
+      "tickets": [
+       "inkstone/Arcrun#964"
+      ]
+     },
+     {
+      "sha": "aea41157",
+      "subject": "revert(#964): 把 write 車道整組拿掉，回到只有 #959a 的正門（總管 2027-01-01 第 19 則裁決）",
+      "tickets": [
+       "inkstone/Arcrun#964"
+      ]
+     },
+     {
+      "sha": "f6927fa9",
+      "subject": "Merge remote-tracking branch 'origin/arcrun-hand/984-anon-subgraph-scan' into train-slowfix",
+      "tickets": []
+     },
+     {
+      "sha": "d28b4a15",
+      "subject": "AHub 0.145.5：搜票 state=open 改回整池只掃開著的票、依建立時間新→舊；筆記游標用真 KBDB 程式驗匯入舊筆記 (inkstone/Arcrun#985)",
+      "tickets": [
+       "inkstone/Arcrun#985"
+      ]
+     },
+     {
+      "sha": "e5a84e5a",
+      "subject": "AHub 0.145.4：搜票預設順序說明改正、補查畫面與筆記翻頁測試 (inkstone/Arcrun#985)",
+      "tickets": [
+       "inkstone/Arcrun#985",
+       "#960"
+      ]
+     },
+     {
+      "sha": "433149ac",
+      "subject": "匿名子圖掃描：修動態名字鏈當機（via 最後一個是帶動態名字的那支、不是子圖），補測試 (inkstone/Arcrun#984)",
+      "tickets": [
+       "inkstone/Arcrun#984"
+      ]
+     },
+     {
+      "sha": "6a323fe1",
+      "subject": "AHub 0.145.3：搜票翻頁不重複不漏列——預設排序窗口讀與整池掃描統一用票池順序 (inkstone/Arcrun#985)",
+      "tickets": [
+       "inkstone/Arcrun#985"
+      ]
+     },
+     {
+      "sha": "960694fb",
+      "subject": "出貨前匿名子圖掃描：載入引擎同一份 anonymous-trigger 判準，唯讀掃工作流定義 (inkstone/Arcrun#984)",
+      "tickets": [
+       "inkstone/Arcrun#984"
+      ]
+     },
+     {
+      "sha": "bfc1cc74",
+      "subject": "重編 .worker-builds：main 419409bb（manifest 帶 do_migrations asset-cache-959 new_sqlite_classes；三顆 worker.mjs 位元組不變）(inkstone/Arcrun#968)",
+      "tickets": [
+       "inkstone/Arcrun#968"
+      ]
+     }
+    ],
+    "offMain": {
+     "source": "381deb0d7401",
+     "branch": "claude/af1-slowfix-train",
+     "main": "18a69919feb0",
+     "behind": 13,
+     "ahead": 6,
+     "reason": "inkstone/Arcrun#968 comment 1798813215306000",
+     "aheadTickets": [
+      "inkstone/Arcrun#968",
+      "inkstone/Arcrun#980",
+      "#985",
+      "inkstone/Arcrun#984",
+      "inkstone/Arcrun#964"
+     ]
+    }
+   }
   }
  }
 }

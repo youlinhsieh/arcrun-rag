@@ -2,7 +2,8 @@
   "source": [
     "0001_execution_log_init.sql",
     "0002_execution_log_ai.sql",
-    "0003_execution_log_handoff_result.sql"
+    "0003_execution_log_handoff_result.sql",
+    "0004_accounting_receipts.sql"
   ],
   "statements": [
     "CREATE TABLE IF NOT EXISTS execution_log (\n  id TEXT PRIMARY KEY,\n  workflow_id TEXT NOT NULL,\n  owner_id TEXT,\n  verdict TEXT NOT NULL,           \n  duration_ms INTEGER NOT NULL DEFAULT 0,\n  message TEXT NOT NULL DEFAULT '',\n  target TEXT,\n  kbdb_rows_written INTEGER,       \n  kbdb_rows_read INTEGER,\n  created_at INTEGER NOT NULL      \n)",
@@ -13,11 +14,13 @@
     "ALTER TABLE execution_log ADD COLUMN ai_calls TEXT",
     "ALTER TABLE execution_log ADD COLUMN handoff TEXT",
     "CREATE INDEX IF NOT EXISTS idx_execution_log_handoff ON execution_log (owner_id, created_at DESC) WHERE handoff IS NOT NULL",
-    "ALTER TABLE execution_log ADD COLUMN handoff_result TEXT"
+    "ALTER TABLE execution_log ADD COLUMN handoff_result TEXT",
+    "CREATE TABLE IF NOT EXISTS execution_log_accounting_receipts (\n  batch_id TEXT PRIMARY KEY,\n  digest TEXT NOT NULL,\n  attempted INTEGER NOT NULL,\n  written INTEGER NOT NULL DEFAULT 0\n)"
   ],
   "generationStarts": [
     0,
     5,
-    8
+    8,
+    9
   ]
 }

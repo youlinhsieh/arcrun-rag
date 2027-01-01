@@ -205,13 +205,23 @@ export const INSTALLER_SRC_SHA = '${fingerprint}';
  * 下一個號碼。與 `release.mjs` 的 `nextRelease` 同一套規矩（刻意重複一次而不是共用：
  * 那支的參數順序綁著零件包的語意，共用會讓兩條線的規則被同一次修改牽動）。
  */
-export function nextInstallerVersion(line, prevVersion, prevFingerprint, nextFingerprint) {
+export function nextInstallerVersion(line, prevVersion, prevFingerprint, nextFingerprint, patchFloor = 0) {
   const ok = typeof prevVersion === 'string' && /^\d+\.\d+\.\d+$/.test(prevVersion);
   const [pMajor, pMinor, pPatch] = ok ? prevVersion.split('.') : [];
   const sameLine = ok && `${pMajor}.${pMinor}` === line;
   if (sameLine && prevFingerprint === nextFingerprint) return prevVersion;
   if (!sameLine) return `${line}.0`;
-  return `${line}.${Number(pPatch) + 1}`;
+  // patchFloor：這條線的 PATCH 下限（installer/INSTALLER_PATCH_FLOOR）。被別條分支先佔走的號碼（例：正式站 B 版 1.0.153）
+  // 不准 main 再發出去；只在「內容有變、要 +1」時生效，內容沒變仍不動。
+  return `${line}.${Math.max(Number(pPatch) + 1, Number(patchFloor) || 0)}`;
+}
+
+/** installer/INSTALLER_PATCH_FLOOR：選填，一個整數；沒這個檔＝0（不設下限）。 */
+export function readInstallerPatchFloor(repoRoot) {
+  const p = join(repoRoot, 'installer/INSTALLER_PATCH_FLOOR');
+  if (!existsSync(p)) return 0;
+  const n = Number(readFileSync(p, 'utf8').trim());
+  return Number.isInteger(n) && n >= 0 ? n : 0;
 }
 
 /** 共用版本狀態裡屬於安裝器的那一格。 */
@@ -234,7 +244,7 @@ export function syncInstallerVersion(repoRoot, { quiet = false } = {}) {
   // ——同 release.mjs：這是已經真的在線上跑的東西，接手才不會讓號碼無故倒退。
   const previous = state ? state.version : readInstallerVersion(repoRoot);
   const prevFingerprint = state ? state.fingerprint : null;
-  const version = nextInstallerVersion(line, previous, prevFingerprint, fingerprint);
+  const version = nextInstallerVersion(line, previous, prevFingerprint, fingerprint, readInstallerPatchFloor(repoRoot));
   const changed = version !== previous;
 
   writeInstallerVersion(repoRoot, version, fingerprint);

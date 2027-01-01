@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { syncManifest, readReleaseState, RELEASE_STATE_FILE } from './release.mjs';
+import { syncManifest, readReleaseState, RELEASE_STATE_FILE, contentFingerprint } from './release.mjs';
 
 function tempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -426,6 +426,26 @@ test('孤兒版號：簽核舊版（signed）的號碼由出貨紀錄決定，�
   }
 });
 
+test('🔴 #471 拆開出時 manifest 有 supersedes：被簽的指紋也算了它，候選比對要帶上，否則永遠對不上（1.4.510 正式站班實撞）', async () => {
+  const { contentFingerprint } = await import('./release.mjs');
+  const { writeFileSync } = await import('node:fs');
+  const repoRoot = tempDir('release-test-repo-');
+  const dir = tempDir('release-test-prod-');
+  try {
+    seedDaemonBundle(dir, '0.18.139');
+    syncManifest(dir, { repoRoot, quiet: true });
+    const m = manifestOf(dir); m.supersedes = ['rescue-x'];
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify(m, null, 2));
+    const signedFp = contentFingerprint(m.core, '', '0.18.140', '', ['rescue-x']);
+    const r = syncManifest(dir, { repoRoot, quiet: true, signed: { release: '1.4.461', fingerprint: signedFp, built: 'b', daemonCandidates: ['0.18.140'] } });
+    assert.equal(r.release, '1.4.461');
+    assert.equal(r.signedDaemonSplit.signedDaemon, '0.18.140');
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('🔴 #471 引擎和小幫手拆開出：被簽的引擎在 stage 帶 0.18.140，prod 這班帶 0.18.139 ⇒ 認得是同一份引擎；別的差異照擋', async () => {
   const { contentFingerprint, verifyManifest } = await import('./release.mjs');
   const repoRoot = tempDir('release-test-repo-');
@@ -450,4 +470,44 @@ test('🔴 #471 引擎和小幫手拆開出：被簽的引擎在 stage 帶 0.18.
     rmSync(repoRoot, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('supersedes：沒宣告（空／沒給）指紋與舊式子逐位元相同；宣告了就換指紋（所以版號會跳）', () => {
+  const core = [{ name: 'a', sha256: 'aa' }];
+  const base = contentFingerprint(core, '', '', '');
+  assert.equal(contentFingerprint(core, '', '', '', []), base);
+  assert.equal(contentFingerprint(core, '', '', '', undefined), base);
+  const one = contentFingerprint(core, '', '', '', ['rescue-897-test']);
+  assert.notEqual(one, base);
+  assert.equal(contentFingerprint(core, '', '', '', ['RESCUE-897-test']), one);
+});
+
+// ── inkstone/Arcrun#968：只改 do_migrations／durable_objects 宣告（worker 位元組沒動）也要讓版本前進 ──────
+test('🔴 #968 只改 do_migrations（sha256 相同）⇒ 內容指紋要變', async () => {
+  const { contentFingerprint } = await import('./release.mjs');
+  const base = { name: 'arcrun-cypher-executor', sha256: 'abc123' };
+  const dos = [{ binding: 'ASSET_CACHE', class_name: 'AssetCacheDO' }];
+  const withOld = [{ ...base, requires: { durable_objects: dos, do_migrations: { tag: 'asset-cache-959', new_classes: ['AssetCacheDO'] } } }];
+  const withNew = [{ ...base, requires: { durable_objects: dos, do_migrations: { tag: 'asset-cache-959', new_sqlite_classes: ['AssetCacheDO'] } } }];
+  const none = [{ ...base, requires: {} }];
+  assert.notEqual(contentFingerprint(withOld), contentFingerprint(withNew), '只改 migration 型別，指紋沒變 ⇒ 1.4.508 同版不同內容');
+  assert.notEqual(contentFingerprint(withNew), contentFingerprint(none), '有宣告與沒宣告要不同');
+  // 只改 DO 綁定也要變
+  const renamed = [{ ...base, requires: { durable_objects: [{ binding: 'ASSET_CACHE', class_name: 'OtherDO' }], do_migrations: withNew[0].requires.do_migrations } }];
+  assert.notEqual(contentFingerprint(withNew), contentFingerprint(renamed));
+  // 鍵順序不同、宣告相同 ⇒ 指紋相同（不因序列化順序虛增）
+  const reordered = [{ ...base, requires: { do_migrations: { new_sqlite_classes: ['AssetCacheDO'], tag: 'asset-cache-959' }, durable_objects: [{ class_name: 'AssetCacheDO', binding: 'ASSET_CACHE' }] } }];
+  assert.equal(contentFingerprint(withNew), contentFingerprint(reordered));
+});
+
+test('🔴 #968 沒宣告 DO／migration 的 worker：指紋與改動前逐位元相同', async () => {
+  const { contentFingerprint } = await import('./release.mjs');
+  const { createHash } = await import('node:crypto');
+  const legacy = (core) => createHash('sha256').update([...core].map((c) => `${c.name}:${c.sha256}`).sort().join('|')).digest('hex');
+  const core = [
+    { name: 'a', sha256: '1', requires: { kv: [], d1: [], durable_objects: [], do_migrations: { new_sqlite_classes: [], new_classes: [] } } },
+    { name: 'b', sha256: '2', requires: {} },
+    { name: 'c', sha256: '3' },
+  ];
+  assert.equal(contentFingerprint(core), legacy(core));
 });

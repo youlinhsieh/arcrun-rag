@@ -3599,6 +3599,210 @@
           "kind": "updated"
         }
       ]
+    },
+    {
+      "version": "2026.12.28-535c634",
+      "target": "prod",
+      "at": "2026-12-28T18:22:19.684Z",
+      "ticket": "Arcrun#839",
+      "previous": "2026.12.27-4968287",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.128.1",
+          "to": "0.128.1",
+          "kind": "cards"
+        },
+        {
+          "id": "ai_team",
+          "from": "0.1.14",
+          "to": "0.1.14",
+          "kind": "cards"
+        },
+        {
+          "id": "blog",
+          "from": "1.1.0",
+          "to": "1.1.0",
+          "kind": "cards"
+        },
+        {
+          "id": "company_rules",
+          "from": "0.2.2",
+          "to": "0.2.2",
+          "kind": "cards"
+        },
+        {
+          "id": "flow_canvas",
+          "from": "0.2.1",
+          "to": "0.2.1",
+          "kind": "cards"
+        },
+        {
+          "id": "global_index",
+          "from": "0.2.1",
+          "to": "0.2.1",
+          "kind": "cards"
+        },
+        {
+          "id": "hq",
+          "from": "0.1.0",
+          "to": "0.1.0",
+          "kind": "cards"
+        },
+        {
+          "id": "imbot",
+          "from": "0.1.2",
+          "to": "0.1.2",
+          "kind": "cards"
+        },
+        {
+          "id": "kanban",
+          "from": "0.9.31",
+          "to": "0.9.31",
+          "kind": "cards"
+        },
+        {
+          "id": "kb",
+          "from": "1.11.3",
+          "to": "1.11.3",
+          "kind": "cards"
+        },
+        {
+          "id": "kb_map",
+          "from": "1.2.1",
+          "to": "1.2.1",
+          "kind": "cards"
+        },
+        {
+          "id": "kb_search",
+          "from": "1.1.1",
+          "to": "1.1.1",
+          "kind": "cards"
+        },
+        {
+          "id": "notes",
+          "from": "1.12.1",
+          "to": "1.12.1",
+          "kind": "cards"
+        },
+        {
+          "id": "paper",
+          "from": "0.5.1",
+          "to": "0.5.1",
+          "kind": "cards"
+        },
+        {
+          "id": "releases",
+          "from": "0.1.3",
+          "to": "0.1.3",
+          "kind": "cards"
+        },
+        {
+          "id": "shortlink",
+          "from": "0.1.0",
+          "to": "0.1.0",
+          "kind": "cards"
+        },
+        {
+          "id": "social",
+          "from": "0.2.2",
+          "to": "0.2.2",
+          "kind": "cards"
+        }
+      ]
+    },
+    {
+      "version": "2026.12.29-f836219",
+      "target": "stage",
+      "at": "2026-12-29T16:46:17.066Z",
+      "ticket": "inkstone/Arcrun#850",
+      "previous": "2026.12.29-11bee8f",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.128.3",
+          "to": "0.128.4",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.30-b7152e1",
+      "target": "stage",
+      "at": "2026-12-30T00:29:49.122Z",
+      "ticket": "inkstone/Arcrun#850",
+      "previous": "2026.12.27-22db043",
+      "floor_bundle_version": "1.4.500",
+      "ui_fingerprint": "b7152e1e0cbd73506b5451e186dfe998435d6bf9ca906cebf0b048258ff5a1e7",
+      "source_commit": "f187cfe88a59747e0eb2b9f9271e780b784cf251"
+    },
+    {
+      "kind": "portal",
+      "version": "2026.12.31-65f5e27",
+      "target": "stage",
+      "at": "2026-12-31T23:16:37.954Z",
+      "ticket": null,
+      "previous": "2026.12.30-b7152e1",
+      "floor_bundle_version": "1.4.505",
+      "ui_fingerprint": "65f5e270be1911527bab8d5b0c2e1bca38db8e59e6dfcd2bf071056e8217a5c0",
+      "source_commit": "17d93890d930d65c16851ef3b2058e5dcd62b4bc"
+    },
+    {
+      "kind": "portal",
+      "version": "2027.01.01-c1de728",
+      "target": "stage",
+      "at": "2027-01-01T09:50:01.378Z",
+      "ticket": null,
+      "previous": "2026.12.31-65f5e27",
+      "floor_bundle_version": "1.4.508",
+      "ui_fingerprint": "c1de728449e5569a905a58d75fd0e419c9c3cd7306886f3d574f9af512136b9f",
+      "source_commit": "ce20eab2ce3bd24b07a231914f50a90d906482dd"
+    },
+    {
+      "version": "2027.01.01-7a543b5",
+      "target": "stage",
+      "at": "2027-01-01T10:14:48.031Z",
+      "ticket": null,
+      "previous": "2027.01.01-ca0a6f8",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.144.2",
+          "to": "0.145.2",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "version": "2027.01.01-1a48525",
+      "target": "stage",
+      "at": "2027-01-01T14:46:22.333Z",
+      "ticket": null,
+      "previous": "2027.01.01-7a543b5",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.145.2",
+          "to": "0.145.6",
+          "kind": "updated"
+        }
+      ]
+    },
+    {
+      "version": "2027.01.01-1431665",
+      "target": "stage",
+      "at": "2027-01-01T15:03:24.641Z",
+      "ticket": null,
+      "previous": "2027.01.01-1a48525",
+      "changes": [
+        {
+          "id": "ahub",
+          "from": "0.145.6",
+          "to": "0.145.7",
+          "kind": "updated"
+        }
+      ]
     }
   ]
 }

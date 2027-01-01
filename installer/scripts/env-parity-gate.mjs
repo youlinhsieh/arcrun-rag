@@ -188,6 +188,15 @@ export const COMPANION_VARS = {
 export const WAIVERS = [
   {
     檔案: 'installer/oauth-prototype/wrangler.toml',
+    鍵: 'services',
+    環境: 'youlin-stage',
+    限定新增服務: { binding: 'SUBMISSION_SOURCE', service: 'arcrun-cypher-executor' },
+    到期: '2027-01-07',
+    理由: 'inkstone/Arcrun#806 的 Stage-only 同帳號投稿來源驗證；Leo 2026-12-30 23:34 明確同意限期保留這一個既有 binding。prod 無此 binding 時保持 fail-closed，其他 services 差異照擋。',
+    解除條件: 'R&D 正式審核同一來源驗證在 prod 的服務與權限，或撤下 stage-only 驗證；差異消失即刪除豁免，期限到仍未解決要重新裁定，不自動延長。',
+  },
+  {
+    檔案: 'installer/oauth-prototype/wrangler.toml',
     鍵: 'kv_namespaces',
     到期: '2027-03-17',
     理由:
@@ -410,7 +419,7 @@ export function isIdentityShaped(v) {
 /**
  * 比 `vars`。回 `{ problems, identityDiffs }`。
  */
-export function diffVars(prodVars = {}, stageVars = {}, envName = 'staging') {
+export function diffVars(prodVars = {}, stageVars = {}, envName = 'staging', fileLabel = '') {
   const problems = [];
   const identityDiffs = [];
   const names = [...new Set([...Object.keys(prodVars), ...Object.keys(stageVars)])].sort();
@@ -432,6 +441,14 @@ export function diffVars(prodVars = {}, stageVars = {}, envName = 'staging') {
     const a = prodVars[n];
     const b = stageVars[n];
     if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    // #511: only this landing URL has an explicitly documented empty value meaning request origin.
+    // Preserve stage's existing fallback, without classifying other empty feature values as identity.
+    if (fileLabel === 'landing/wrangler.toml' && n === 'INVITE_BASE' &&
+        ['staging', 'youlin-stage'].includes(envName) &&
+        a === 'https://arcrun.dev' && b === '') {
+      identityDiffs.push('vars.INVITE_BASE：prod 為官方網址、stage 明示空值＝request origin（#511，維持原行為）');
+      continue;
+    }
     if (COMPANION_VARS[n]) {
       identityDiffs.push(`vars.${n}：跟著 ${COMPANION_VARS[n].跟著} 走（見 COMPANION_VARS 的理由）`);
       continue;
@@ -464,6 +481,13 @@ export function diffBindings(section, keyField, prodArr = [], stageArr = [], env
   if (onlyP.length || onlyS.length) {
     problems.push({
       key: section,
+      ...(section === 'services' ? {
+        serviceDelta: {
+          onlyProd: onlyP.map(n => P[n]),
+          onlyStage: onlyS.map(n => S[n]),
+          unique: namesP.length === prodArr.length && namesS.length === stageArr.length,
+        },
+      } : {}),
       detail: `binding 集合不同：只有 prod 有 ${onlyP.length ? onlyP.join('、') : '（無）'}；`
             + `只有 ${envName} 有 ${onlyS.length ? onlyS.join('、') : '（無）'}`,
       why: '資源形狀是行為（D90 明列）——少一顆 binding，另一邊那段程式讀到的就是 undefined。'
@@ -531,7 +555,7 @@ export function compareEnv(raw, envName, fileLabel = '') {
       continue;
     }
     if (k === 'vars') {
-      const r = diffVars(a || {}, b || {}, envName);
+      const r = diffVars(a || {}, b || {}, envName, fileLabel);
       problems.push(...r.problems);
       identityDiffs.push(...r.identityDiffs);
       continue;
@@ -603,11 +627,28 @@ export function applyWaivers(results, waivers = WAIVERS, today = new Date().toIS
         + `       ⇒ 過期不會自動續期。要嘛把差異修掉，要嘛重新評估並寫一個新的到期日。`);
       continue;
     }
+    // Service bindings must never use an unbounded section waiver. Match one exact environment,
+    // one added binding and its exact declared target, with no missing/extra prod service.
+    const serviceScope = w.鍵 === 'services';
+    const wanted = w.限定新增服務;
+    if (serviceScope && (!w.環境 || !isObj(wanted) ||
+        Object.keys(wanted).sort().join(',') !== 'binding,service' ||
+        !String(wanted.binding || '').trim() || !String(wanted.service || '').trim())) {
+      problems.push(`services 豁免必須指定環境與一個確切新增 service binding：${w.檔案}`);
+      continue;
+    }
     let hit = 0;
     for (const r of results) {
-      if (r.file !== w.檔案) continue;
+      if (r.file !== w.檔案 || (serviceScope && r.envName !== w.環境)) continue;
       const before = r.problems.length;
-      r.problems = r.problems.filter((p) => p.key !== w.鍵);
+      r.problems = r.problems.filter((p) => {
+        if (p.key !== w.鍵) return true;
+        if (!serviceScope) return false; // Existing D90 waivers preserve their previous semantics.
+        const d = p.serviceDelta;
+        return !(d?.unique === true && d?.onlyProd?.length === 0 && d?.onlyStage?.length === 1 &&
+          Object.keys(d.onlyStage[0]).sort().join(',') === 'binding,service' &&
+          d.onlyStage[0].binding === wanted.binding && d.onlyStage[0].service === wanted.service);
+      });
       hit += before - r.problems.length;
       if (before !== r.problems.length) r.waived = [...(r.waived || []), `${w.鍵}（到期 ${w.到期}：${w.理由}）`];
     }

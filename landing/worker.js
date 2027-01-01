@@ -879,6 +879,46 @@ async function handleSendNotification(env, request) {
   }
 }
 
+// #806: fixed-purpose confirmation. Reuse the existing central sender,
+// MIME, rate limit, email allowlist and stage mail environment. The relay
+// accepts no caller-provided address, URL, subject or body. The official
+// installer atomically consumes the claim and returns the verified contact.
+export async function handleSubmissionConfirmation(env, request, fetchImpl=fetch, sendImpl=null) {
+  const market='https://arcrun-installer-youlin-stage.arcrun-yuga3bse.workers.dev';
+  const fail=(code,status=400)=>json({ok:false,sent:false,code},status);
+  if(new URL(request.url).origin!=='https://arcrun-landing-staging.uncle6-me.workers.dev')return fail('stage_only',503);
+  if(Number(request.headers.get('content-length')||0)>2048)return fail('invalid_claim');
+  if(await rateLimited(env,request))return fail('rate_limited',429);
+  let p;try{const raw=await request.text();if(raw.length>2048)return fail('invalid_claim');p=JSON.parse(raw)}catch{return fail('invalid_claim')}
+  if(!p||p.market!==market||!['submission_id','proof','confirm_token'].every(k=>typeof p[k]==='string'&&/^[a-f0-9]{64}$/.test(p[k]))||
+      Object.keys(p).some(k=>!['submission_id','proof','confirm_token','market'].includes(k)))return fail('invalid_claim');
+  if(env.EMAIL_ENABLED!=='true')return fail('email_disabled',503);
+  let verified;
+  try{
+    const res=await fetchImpl(market+'/api/market/submissions/mail-verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({submission_id:p.submission_id,proof:p.proof,confirm_token:p.confirm_token}),redirect:'manual'});
+    if(!res.ok)return fail('unverified_submission',403);
+    verified=await res.json();
+  }catch{return fail('official_unreachable',502)}
+  const email=normalizeEmail(verified?.email);
+  if(verified?.success!==true||verified.submission_id!==p.submission_id||!EMAIL_RE.test(email))return fail('unverified_submission',403);
+  if(!mailRecipientAllowed(env,email))return fail('stage_recipient_not_allowed',403);
+  if(await relayQuotaExceeded(env,'submission:'+await sha256Hex(email),5))return fail('rate_limited',429);
+  const link=market+'/api/market/submissions/confirm?id='+p.submission_id+'&token='+p.confirm_token;
+  const short='AR-'+p.submission_id.slice(0,12).toUpperCase();
+  const from=env.EMAIL_FROM||'noreply@arcrun.dev';
+  const subject='Arcrun 投稿已收到';
+  const text=['我們已收到你的投稿。','投稿編號：'+short,'請確認是你本人投稿：',link,'確認後仍需審核，不會立即公開。','若不是你本人投稿，請忽略這封信。'].join('\n');
+  const html='<p>我們已收到你的投稿。</p><p>投稿編號：'+short+'</p><p><a href="'+link+'">確認投稿</a></p><p>確認後仍需審核，不會立即公開。</p><p>若不是你本人投稿，請忽略這封信。</p>';
+  try{
+    const raw=buildAlternativeMime({fromHeader:'Arcrun <'+from+'>',to:email,subject,text,html,domain:from.split('@')[1]||'arcrun.dev'});
+    if(sendImpl)await sendImpl({from,email,raw});else{
+      const {EmailMessage}=await import('cloudflare:email');
+      await env.SEND_EMAIL.send(new EmailMessage(from,email,raw));
+    }
+    return json({ok:true,sent:true,submission_id:p.submission_id});
+  }catch{return json({ok:false,code:'mail_result_unknown'},502)}
+}
+
 /** send() 回的 { messageId } → `<…>` 形式（CF 有時不帶角括號、有時不帶網域）。拿不到就回 ""。 */
 export function sentMessageId(res, domain) {
   const v = String((res && (res.messageId || res.message_id)) || "").trim();
@@ -906,6 +946,8 @@ async function handleRequestCode(env, request, ctx) {
   const emailKey = `email:${email}`;
   const existing = await env.SIGNUPS.get(emailKey, "json");
   const isNew = !(existing && existing.code);
+  // inkstone/arcrun-rag#511：只有「新報名」才記邀請來源；碼打錯、沒帶、自己邀請自己都不算（報名照常成功）
+  const invitedBy = isNew ? await resolveInviter(env, payload.ref, email) : "";
   // 以現有記錄為底維持冪等（同 email → 同碼）
   const record = isNew
     ? {
@@ -914,6 +956,7 @@ async function handleRequestCode(env, request, ctx) {
         created_at: new Date().toISOString(),
         activated: false,
         last_sent_at: null,
+        ...(invitedBy ? { invited_by_code: invitedBy } : {}),
       }
     : existing;
   if (isNew) {
@@ -999,8 +1042,122 @@ async function handleVerifyCode(env, request, ctx) {
     );
     // #360：信箱剛驗證通過 ⇒ 進 Kit（新版通知名單；Kit 端已退訂的人工作流不會加回）
     queueKitSync(env, ctx, email, true);
+    // inkstone/arcrun-rag#511：驗證通過的新用戶自動發邀請碼
+    await ensureInviteCode(env, email);
   }
   return json({ ok: true });
+}
+
+// ═══════════ inkstone/arcrun-rag#511：邀請碼（發碼、記來源、後台統計）═══════════
+//
+// KV 兩條索引（與辨識碼的 `code:` 完全分開，邀請碼不能拿去驗證辨識碼）：
+//   inv:<email>      → 這位用戶的邀請碼（已驗證才有；發了就不換）
+//   invref:<碼>      → 邀請人 email（只在後台入口與歸因時讀，不會出現在任何網址或頁面）
+// 報名紀錄 email:<email> 新增 invited_by_code（邀請人的碼，不是 email）。
+// 「裝好了」＝ activated（辨識碼在安裝器驗證通過）。
+// 連結用 INVITE_BASE（env）＋ `/?ref=<碼>`；沒設就用請求自己的 origin，原始碼不寫死網址。
+// 獎勵先不做：統計回傳的每位邀請人物件預留 `reward: null` 位置。
+// 後台三支入口都要 Bearer SUPPORT_REPLY_KEY（同客服回信的驗身份法；沒設金鑰＝503 關閉）。
+const INVITE_CODE_RE = /^[A-Z0-9]{4,32}$/;
+
+async function ensureInviteCode(env, email) {
+  const existing = await env.SIGNUPS.get(`inv:${email}`);
+  if (existing) return { code: existing, created: false };
+  for (let i = 0; i < 5; i++) {
+    const code = generateCode();
+    if (await env.SIGNUPS.get(`invref:${code}`)) continue; // 撞碼重抽
+    await env.SIGNUPS.put(`invref:${code}`, email);
+    await env.SIGNUPS.put(`inv:${email}`, code);
+    return { code, created: true };
+  }
+  throw new Error("invite code collision");
+}
+
+/** 回邀請人的碼；沒帶／格式錯／查無此碼／邀請自己 → ""（報名不受影響） */
+async function resolveInviter(env, rawRef, selfEmail) {
+  const ref = String(rawRef || "").trim().toUpperCase();
+  if (!INVITE_CODE_RE.test(ref)) return "";
+  const inviter = await env.SIGNUPS.get(`invref:${ref}`);
+  if (!inviter || inviter === selfEmail) return "";
+  return ref;
+}
+
+function inviteLink(env, request, code) {
+  const base = String(env.INVITE_BASE || new URL(request.url).origin).replace(/\/+$/, "");
+  return `${base}/?ref=${encodeURIComponent(code)}`;
+}
+
+async function inviteAdminAuth(env, request) {
+  if (!env.SUPPORT_REPLY_KEY) return json({ ok: false, error: "邀請後台沒有啟用。", code: "not_configured" }, 503);
+  const m = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") || "");
+  if (!m || !(await timingSafeEqualStr(m[1], env.SUPPORT_REPLY_KEY))) return json({ ok: false, error: "沒有權限。" }, 401);
+  return null;
+}
+
+async function listEmailRecords(env) {
+  const out = [];
+  let cursor;
+  do {
+    const page = await env.SIGNUPS.list({ prefix: "email:", cursor });
+    for (const k of page.keys) {
+      const rec = await env.SIGNUPS.get(k.name, "json");
+      if (rec) out.push({ email: k.name.slice(6), rec });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return out;
+}
+
+/** POST：既有已驗證用戶一次補碼，可重跑（已有碼不換）。只回人數。 */
+async function handleInviteBackfill(env, request) {
+  const denied = await inviteAdminAuth(env, request);
+  if (denied) return denied;
+  const all = await listEmailRecords(env);
+  let eligible = 0, had = 0, issued = 0;
+  for (const { email, rec } of all) {
+    if (!rec.activated) continue;
+    eligible++;
+    const r = await ensureInviteCode(env, email);
+    if (r.created) issued++; else had++;
+  }
+  return json({ ok: true, total: all.length, eligible, had_code: had, newly_issued: issued, with_code: had + issued });
+}
+
+/** GET：誰邀請了誰、各帶來幾位、其中幾位裝好了（邀請人用 email 顯示，只給後台）。 */
+async function handleInviteStats(env, request) {
+  const denied = await inviteAdminAuth(env, request);
+  if (denied) return denied;
+  const all = await listEmailRecords(env);
+  const byCode = new Map(); // code → { invited, installed, invitees: [] }
+  for (const { email, rec } of all) {
+    const c = rec.invited_by_code;
+    if (!c) continue;
+    const g = byCode.get(c) || { invited: 0, installed: 0, invitees: [] };
+    g.invited++;
+    if (rec.activated) g.installed++;
+    g.invitees.push({ email, installed: !!rec.activated, created_at: rec.created_at || null });
+    byCode.set(c, g);
+  }
+  const inviters = [];
+  for (const [code, g] of byCode) {
+    const inviter = await env.SIGNUPS.get(`invref:${code}`);
+    inviters.push({ inviter, code, invited: g.invited, installed: g.installed, invitees: g.invitees, reward: null });
+  }
+  inviters.sort((a, b) => b.installed - a.installed || b.invited - a.invited);
+  const invitedTotal = inviters.reduce((n, x) => n + x.invited, 0);
+  const installedTotal = inviters.reduce((n, x) => n + x.installed, 0);
+  return json({ ok: true, inviters, totals: { inviters: inviters.length, invited: invitedTotal, installed: installedTotal } });
+}
+
+/** GET ?email=：取回這位用戶的邀請連結（給更新信、Portal 用）。沒有碼 → 404，不代發。 */
+async function handleInviteLink(env, request) {
+  const denied = await inviteAdminAuth(env, request);
+  if (denied) return denied;
+  const email = normalizeEmail(new URL(request.url).searchParams.get("email"));
+  if (!EMAIL_RE.test(email)) return json({ ok: false, error: "email 格式不對。" }, 400);
+  const code = await env.SIGNUPS.get(`inv:${email}`);
+  if (!code) return json({ ok: false, error: "這位用戶還沒有邀請碼。", code: "no_invite_code" }, 404);
+  return json({ ok: true, code, link: inviteLink(env, request, code) });
 }
 
 export default {
@@ -1071,6 +1228,11 @@ export default {
       return handleVerifyCode(env, request, ctx);
     }
 
+    if(pathname==='/api/submission-confirmation') {
+      if(request.method!=='POST')return json({ok:false,error:'method not allowed'},405);
+      return handleSubmissionConfirmation(env,request);
+    }
+
     // D62：幫用戶自己的實例代寄「修改密碼」連結（我們只是郵差，見 handleSendPasswordReset）
     if (pathname === "/api/send-password-reset") {
       if (request.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
@@ -1083,6 +1245,19 @@ export default {
       if (pic) return pic;
       const page = usecasePage(pathname, { installBase: installBase(env), docsBase: docsBase(env) });
       if (page) return htmlPage(withXnav(page, env));
+    }
+    // inkstone/arcrun-rag#511：邀請碼後台三支（要驗身份）
+    if (pathname === "/api/invite/backfill") {
+      if (request.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
+      return handleInviteBackfill(env, request);
+    }
+    if (pathname === "/api/invite/stats") {
+      if (request.method !== "GET") return json({ ok: false, error: "method not allowed" }, 405);
+      return handleInviteStats(env, request);
+    }
+    if (pathname === "/api/invite/link") {
+      if (request.method !== "GET") return json({ ok: false, error: "method not allowed" }, 405);
+      return handleInviteLink(env, request);
     }
     // inkstone/arcrun-rag#465：客服回信（要驗身份，見 handleSupportReply）
     if (pathname === "/api/support-reply") {
@@ -1512,6 +1687,12 @@ body{margin-top:0 !important}
   var form = document.getElementById("code-form");
   var btn = document.getElementById("submit-btn");
   var result = document.getElementById("form-result");
+  // #511：朋友從邀請連結進來（/?ref=碼）；記在這個分頁，送出報名時一併帶上（網址上不出現任何 email）
+  var inviteRef = "";
+  try {
+    inviteRef = new URLSearchParams(location.search).get("ref") || sessionStorage.getItem("inviteRef") || "";
+    if (inviteRef) sessionStorage.setItem("inviteRef", inviteRef);
+  } catch (e) {}
   form.addEventListener("submit", async function (e) {
     e.preventDefault();
     result.className = "";
@@ -1523,6 +1704,7 @@ body{margin-top:0 !important}
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           email: document.getElementById("email").value,
+          ref: inviteRef,
         }),
       });
       var data = await res.json();

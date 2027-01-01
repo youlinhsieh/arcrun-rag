@@ -1,9 +1,9 @@
 {
- "fingerprint": "1a11370f78aebe1e569130be5324283fed7196243ba8847827370ae3cda36faf",
- "release": "1.4.494",
- "built": "2026-12-25",
+ "fingerprint": "f8d92a12b671fb73604abe7fd9403a0b38725d14090452b8c26cb2624d2fe11a",
+ "release": "1.4.510",
+ "built": "2027-01-01",
  "installer": {
-  "fingerprint": "03185c491a310e1d1ba2575f60fd889d4acf7b86e4db69eab386dd0a5117685e",
-  "version": "1.0.143"
+  "fingerprint": "df7540f4d617e4cf48bbb8e05f3e1b3361174c4a15f9a6f74d96005cf94e8481",
+  "version": "1.0.158"
  }
 }

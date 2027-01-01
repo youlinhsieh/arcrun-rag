@@ -50,6 +50,18 @@ if (!REPO || !existsSync(REPO)) {
   console.error('ARCRUN_REPO_ROOT 未設或不存在:', REPO);
   process.exit(1);
 }
+// 公用元件缺卡就不出包（inkstone/Arcrun#837）：缺了的話每一台實例裝完都得自己用 AI 萃。
+const partCards = join(REPO, 'cypher-executor/scripts/build-part-cards.mjs');
+if (existsSync(partCards)) {
+  const ragRoot = join(import.meta.dirname, '..', '..');
+  try {
+    execSync(`npx vite-node scripts/build-part-cards.mjs -- --check --rag "${ragRoot}"`, { cwd: join(REPO, 'cypher-executor'), stdio: 'inherit' });
+  } catch {
+    console.error('公用元件缺卡（或卡帶實例網址／簡體）。在 Arcrun 跑 scripts/build-part-cards.mjs 補齊再打包。');
+    process.exit(1);
+  }
+}
+
 const OUT = (() => {
   const i = process.argv.indexOf('--out');
   return resolve(i >= 0 ? process.argv[i + 1] : 'bundles');
@@ -248,6 +260,18 @@ async function main() {
   // 🔴 2026-08-05（leo 出貨時實撞）：先讀既有 manifest，只覆寫本次重建的欄位，其餘原樣保留
   //    （`daemon` 欄＝桌面 App 版本，不是本腳本產的，被吃掉會讓所有人的「檢查更新」失效）。
   const merged = { ...prevManifest, ...manifest };
+
+  // 🔴 inkstone/arcrun-rag#898／#540：官方版已含某個救援／熱修（CF 版本標籤 rescue-／hold-）的修正時，
+  //   在 `installer/bundle-supersedes.json`（字串陣列，逐個標籤全名，不收萬用字元）宣告它，
+  //   安裝器就不再把掛著那個標籤的線上 worker 當成「單獨換過、保留不動」。
+  //   沒有檔、或是空陣列 ⇒ manifest 不帶這一欄（也不從舊 manifest 沿用，免得變成棘輪）。
+  delete merged.supersedes;
+  try {
+    const supList = JSON.parse(readFileSync(join(RAG_REPO_ROOT, 'installer', 'bundle-supersedes.json'), 'utf8'));
+    const tags = (Array.isArray(supList) ? supList : []).map((x) => String(x).trim()).filter(Boolean);
+    if (tags.some((t) => /[*?]/.test(t))) throw new Error('bundle-supersedes.json 不收萬用字元，只能寫標籤全名');
+    if (tags.length) merged.supersedes = [...new Set(tags)].sort();
+  } catch (e) { if (e && e.code !== 'ENOENT') throw e; }
 
   // 🔴 2026-08-24（leo 推 1.4.53 到 prod 時實撞）：**棘輪的第二個入口，在 daemon 區塊裡。**
   //    `ce3faae`（arcrun-rag#27）拆掉的是 `core` 條目那一支，立的哲學是

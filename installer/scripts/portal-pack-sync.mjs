@@ -156,6 +156,16 @@ export async function checkPortalQueue({ repo, sourceCommit, packedLive, readLiv
   };
 }
 
+/** 單一 Stage 班車的前置檢查：引擎祖先已過閘，仍要在重編／出貨前確認現行畫面包來源。
+ * 使用原 publish 閘的 ancestry 判準；這個階段還沒算下次引擎版號，floor 只在正式 publish 閘再次核對。
+ * 保留原本的 no-live／舊指標無來源處理，不另造第二套判準。候選未包含現行畫面包時直接拒絕。
+ */
+export async function checkStagePortalSource({ repo, sourceCommit, installerBase, ledger, readLive = readLivePortal }) {
+  const packedLive = await readLive({ installerBase });
+  return checkPortalQueue({ repo, sourceCommit, packedLive, readLive, installerBase, ledger,
+    floor: packedLive?.floor_bundle_version });
+}
+
 /** 目標要不要簽核畫面包（與 ship-portal 同一條判準）。 */
 export const portalNeedsSignoff = (targetName, T) => targetName === 'prod' || (T && T.market && T.market.requiresSignoff === true);
 

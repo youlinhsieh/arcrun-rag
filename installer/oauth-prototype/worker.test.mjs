@@ -93,6 +93,25 @@ import worker, {
   readProgress,
 } from './worker.js';
 
+// ── 預期值的來源：安裝器自己的設定（wrangler.toml），不在測試檔裡寫死網址 ─────────────
+// 測試要驗的是「env 給什麼、cypher 就拿到什麼」與「env 沒給時退回 prod 設定值」；
+// 網址本身是設定，不是測試的一部分。prod 的 [vars] 與 worker.js 的 DEFAULT_* 必須相同
+// （wrangler.toml 註解寫明），所以「沒給 env → 拿到 prod [vars] 的值」仍然是在驗預設值，沒有變弱。
+function tomlVars(section) {
+  const text = readFileSync(new URL('./wrangler.toml', import.meta.url), 'utf8');
+  const start = text.indexOf('\n[' + section + ']');
+  if (start < 0) throw new Error('wrangler.toml 找不到區段 [' + section + ']');
+  const rest = text.slice(start + 1);
+  const next = rest.slice(1).search(/\n\[/);
+  const body = next < 0 ? rest : rest.slice(0, next + 1);
+  const out = {};
+  for (const m of body.matchAll(/^([A-Z_]+)\s*=\s*"([^"]*)"/gm)) out[m[1]] = m[2];
+  return out;
+}
+const PROD = tomlVars('vars');
+const STAGING = tomlVars('env.staging.vars');
+
+
 // arcrun-rag#215：真 kbdb migrations.json，模組層級載入一次給多個測試共用
 // （P0-2 那條測試維持自己讀一份局部變數，不動它既有寫法）。
 const MIGRATIONS = JSON.parse(await readFile(new URL('./migrations.json', import.meta.url), 'utf8'));
@@ -473,7 +492,24 @@ test('P0-2 MIGRATION_SQL：真 kbdb schema 對真 SQLite 連跑兩次＝冪等�
       tolerated.push(i);
     }
   }
-  assert.equal(tolerated.length, 3, `只該有 0007 那三句加欄位需要容錯，實際 ${tolerated.length} 句`);
+  // 0007、0017、0018 的唯一定義：15 個 ALTER 欄位逐名驗，不能只容忍任何 duplicate。
+  assert.deepEqual(tolerated.map(i => MIGRATIONS.statements[i].trim()), [
+    'ALTER TABLE entries ADD COLUMN src_id TEXT',
+    'ALTER TABLE entries ADD COLUMN rel_id TEXT',
+    'ALTER TABLE entries ADD COLUMN dst_id TEXT',
+    'ALTER TABLE entries ADD COLUMN props TEXT',
+    'ALTER TABLE entries ADD COLUMN tpl_id TEXT',
+    'ALTER TABLE entries ADD COLUMN fmt INTEGER',
+    'ALTER TABLE templates ADD COLUMN card_format INTEGER',
+    'ALTER TABLE templates ADD COLUMN fields_json TEXT',
+    'ALTER TABLE templates ADD COLUMN card_state TEXT',
+    'ALTER TABLE templates ADD COLUMN card_cursor TEXT',
+    'ALTER TABLE templates ADD COLUMN card_verify_cursor TEXT',
+    'ALTER TABLE entries ADD COLUMN sort_key TEXT',
+    'ALTER TABLE entries ADD COLUMN origin TEXT',
+    'ALTER TABLE entries ADD COLUMN created_by TEXT',
+    'ALTER TABLE entries ADD COLUMN perm_class TEXT',
+  ]);
 
   // 冪等的另一半：seed 不得長重複資料（全部 INSERT OR IGNORE）
   assert.equal(countRows('entries'), before.entries, '重跑不得多長 entries');
@@ -482,7 +518,8 @@ test('P0-2 MIGRATION_SQL：真 kbdb schema 對真 SQLite 連跑兩次＝冪等�
   // KBDB 只有 entries／templates 兩張核心表——0006 併掉 credentials、0007 把
   // entry_values 收進 entries 的樹模型（migrations.json 第 21／40 句就是那兩句清除）。
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((r) => r.name); // kbdb-sql-ok
-  assert.deepEqual(tables, ['entries', 'templates'], `KBDB 只該有兩張核心表，實際 ${tables.join(',')}`);
+  // 0010 的 FTS5 及 0016 的欄位值索引是衍生表，保留精確清單，舊 credentials/entry_values 仍不得出現。
+  assert.deepEqual(tables, ['entries','entries_fts','entries_fts_config','entries_fts_data','entries_fts_docsize','entries_fts_idx','field_value_index','field_value_index_spec','templates']);
 
   // 真 entries 是 kbdb 形（有 entry_type/page_name），不是舊示範形（title/body）
   const cols = db.prepare("SELECT name FROM pragma_table_info('entries')").all().map((r) => r.name); // kbdb-sql-ok
@@ -593,13 +630,11 @@ test('#215 applyMigrations：真 kbdb migrations.json 對真 SQLite——全新�
     const runSql = makeRunSql(db);
     const wrapped = async (sql) => { calls.push(sql); return runSql(sql); };
     const { tolerated } = await applyMigrations(wrapped, MIGRATIONS.statements);
-    // 整批失敗(1) + 安全批(1) + 逐句 ALTER×3(3，0007) + 安全批(1) + 逐句 ALTER×8(8，0017) + 安全批(1) = 15 次。
-    // 0017（一張卡一列，inkstone/Arcrun#481）又加了 8 句 ALTER，且後面接著依賴新欄位的語句，
-    // 所以多出一段「逐句 ALTER ＋ 安全批」。每多一代加欄位的 migration，這裡就要照樣加一段（inkstone/arcrun-rag#381）。
+    // 0007 三句、0017 八句、0018 四句；整批1＋三段安全批＋15句ALTER＝19，逐句順序不變。
     const nAlter = MIGRATIONS.statements.filter((s) => MIGRATION_ALTER_ADD_COLUMN.test(s)).length;
-    assert.equal(nAlter, 11, `ALTER ADD COLUMN 共 11 句（0007 三句＋0017 八句），實際 ${nAlter}`);
-    assert.equal(calls.length, 15, `已裝過全部該打 15 次，實際 ${calls.length} 次`);
-    assert.equal(tolerated, 11, '11 句 ALTER 全部容忍（早就套過）');
+    assert.equal(nAlter, 15);
+    assert.equal(calls.length, 19);
+    assert.equal(tolerated, 15);
     db.close();
   }
 
@@ -1330,12 +1365,12 @@ test('arcrun-rag#38/#69/#25 deployBundledWorker：cypher 拿到 PORTAL_MAIL_RELA
   // 這條就是這次修的洞：`grep -rn PORTAL_MAIL_RELAY installer/` 曾是零命中——
   // 安裝器從沒把「郵差在哪」交代給它裝出來的 cypher，導致每一台裝出來的實例
   // 按「忘記密碼」都停在 503「還沒有設定寄信服務」。
-  const env = { BUNDLE_BASE: BASE, LANDING_BASE: 'https://arcrun-landing-staging.uncle6-me.workers.dev' };
+  const env = { BUNDLE_BASE: BASE, LANDING_BASE: STAGING.LANDING_BASE };
   const { captured } = installBundleFetch();
   try {
     await deployBundledWorker(env, 'tok', 'acct-123', baseEntry, baseResources, baseInject);
     const vars = varsOf(captured());
-    assert.equal(vars.PORTAL_MAIL_RELAY_BASE, 'https://arcrun-landing-staging.uncle6-me.workers.dev',
+    assert.equal(vars.PORTAL_MAIL_RELAY_BASE, STAGING.LANDING_BASE,
       'cypher 的 PORTAL_MAIL_RELAY_BASE 應該＝這個環境的 landingBase(env)，不是空的');
   } finally {
     restoreFetch();
@@ -1350,7 +1385,7 @@ test('arcrun-rag#38/#69/#25 deployBundledWorker：env 沒給 LANDING_BASE 時，
   try {
     await deployBundledWorker(env, 'tok', 'acct-123', baseEntry, baseResources, baseInject);
     const vars = varsOf(captured());
-    assert.equal(vars.PORTAL_MAIL_RELAY_BASE, 'https://arcrun-landing.uncle6-me.workers.dev');
+    assert.equal(vars.PORTAL_MAIL_RELAY_BASE, PROD.LANDING_BASE);
   } finally {
     restoreFetch();
   }
@@ -1360,13 +1395,13 @@ test('arcrun-rag#38 deployBundledWorker：env.MAIL_RELAY_BASE 有給時，cypher
   const env = {
     BUNDLE_BASE: BASE,
     LANDING_BASE: 'https://arcrun-landing-youlin-stage.arcrun-yuga3bse.workers.dev',
-    MAIL_RELAY_BASE: 'https://arcrun-landing-staging.uncle6-me.workers.dev/',
+    MAIL_RELAY_BASE: STAGING.LANDING_BASE + '/',
   };
   const { captured } = installBundleFetch();
   try {
     await deployBundledWorker(env, 'tok', 'acct-123', baseEntry, baseResources, baseInject);
     const vars = varsOf(captured());
-    assert.equal(vars.PORTAL_MAIL_RELAY_BASE, 'https://arcrun-landing-staging.uncle6-me.workers.dev');
+    assert.equal(vars.PORTAL_MAIL_RELAY_BASE, STAGING.LANDING_BASE);
     assert.equal(landingBase(env), 'https://arcrun-landing-youlin-stage.arcrun-yuga3bse.workers.dev');
   } finally {
     restoreFetch();
@@ -1375,7 +1410,7 @@ test('arcrun-rag#38 deployBundledWorker：env.MAIL_RELAY_BASE 有給時，cypher
 
 test('arcrun-rag#38/#69/#25 deployBundledWorker：非 cypher 的顆（如 UI）不灌 PORTAL_MAIL_RELAY_BASE', async () => {
   // cypher-executor/src/types.ts 的 Bindings 只有這一顆宣告這個欄位；灌給別顆是死變數。
-  const env = { BUNDLE_BASE: BASE, LANDING_BASE: 'https://arcrun-landing-staging.uncle6-me.workers.dev' };
+  const env = { BUNDLE_BASE: BASE, LANDING_BASE: STAGING.LANDING_BASE };
   const { captured } = installBundleFetch();
   try {
     const uiEntry = { ...baseEntry, name: 'arcrun-rag-ui' };
@@ -1391,12 +1426,12 @@ test('arcrun-rag#218 deployBundledWorker：cypher 拿到 INSTALLER_ORIGIN（＝i
   // inkstone/Arcrun#98 c11358：portal 以前把「版本檢查」與「前往安裝精靈」兩處都寫死
   // install.arcrun.dev，stage 裝的實例因此把用戶帶去 prod 安裝器。Arcrun 647f174 已讓
   // cypher 讀 env.INSTALLER_ORIGIN；這一半是安裝器部署時要把「自己的 origin」交代給它。
-  const env = { BUNDLE_BASE: BASE, INSTALLER_ORIGIN: 'https://arcrun-rag-installer-staging.uncle6-me.workers.dev' };
+  const env = { BUNDLE_BASE: BASE, INSTALLER_ORIGIN: STAGING.INSTALLER_ORIGIN };
   const { captured } = installBundleFetch();
   try {
     await deployBundledWorker(env, 'tok', 'acct-123', baseEntry, baseResources, baseInject);
     const vars = varsOf(captured());
-    assert.equal(vars.INSTALLER_ORIGIN, 'https://arcrun-rag-installer-staging.uncle6-me.workers.dev',
+    assert.equal(vars.INSTALLER_ORIGIN, STAGING.INSTALLER_ORIGIN,
       'cypher 的 INSTALLER_ORIGIN 應該＝這個環境的 installerOrigin(env)，不是空的');
   } finally {
     restoreFetch();
@@ -1411,7 +1446,7 @@ test('arcrun-rag#218 deployBundledWorker：env 沒給 INSTALLER_ORIGIN 時，cyp
   try {
     await deployBundledWorker(env, 'tok', 'acct-123', baseEntry, baseResources, baseInject);
     const vars = varsOf(captured());
-    assert.equal(vars.INSTALLER_ORIGIN, 'https://install.arcrun.dev');
+    assert.equal(vars.INSTALLER_ORIGIN, PROD.INSTALLER_ORIGIN);
   } finally {
     restoreFetch();
   }
@@ -1419,7 +1454,7 @@ test('arcrun-rag#218 deployBundledWorker：env 沒給 INSTALLER_ORIGIN 時，cyp
 
 test('arcrun-rag#218 deployBundledWorker：非 cypher 的顆（如 UI）不灌 INSTALLER_ORIGIN', async () => {
   // cypher-executor/src/types.ts 的 Bindings 只有這一顆宣告這個欄位；灌給別顆是死變數。
-  const env = { BUNDLE_BASE: BASE, INSTALLER_ORIGIN: 'https://arcrun-rag-installer-staging.uncle6-me.workers.dev' };
+  const env = { BUNDLE_BASE: BASE, INSTALLER_ORIGIN: STAGING.INSTALLER_ORIGIN };
   const { captured } = installBundleFetch();
   try {
     const uiEntry = { ...baseEntry, name: 'arcrun-rag-ui' };
@@ -1849,6 +1884,60 @@ test('t20④d-3 setup-account：首次 setup 成功 → bootstrap 帶 Bearer；�
   }
 });
 
+test('#464 setup-account：session 已驗過信箱 → 管理員 Email 一律用它，前端傳別的也忽略', async () => {
+  const seen = [];
+  const realFetch2 = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    seen.push({ url: String(url), body: JSON.parse(init.body) });
+    if (String(url).endsWith('/console/setup')) return new Response(JSON.stringify({ session_token: 'tok' }), { status: 200 });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+  try {
+    const env = { INSTALLER_KV: makeKV() };
+    await seedDoneInstall(env, 'sid-464');
+    await env.INSTALLER_KV.put('sess:sid-464', JSON.stringify({ access_token: 't', inviteVerified: true, inviteEmail: 'Good@Example.com', expires_at: Date.now() + 9_999_999 }));
+    const res = await worker.fetch(reqSetupAccount('sid-464', { email: 'typo@exmaple.com', password: 'longenough' }), env, { waitUntil() {} });
+    assert.equal(res.status, 200);
+    assert.equal(seen[0].body.email, 'good@example.com');
+    assert.equal(seen[1].body.email, 'good@example.com');
+  } finally {
+    globalThis.fetch = realFetch2;
+  }
+});
+
+test('#464 GET /api/setup-account/email：驗過回信箱並鎖定；未驗過回 null；無 session 401', async () => {
+  const env = { INSTALLER_KV: makeKV() };
+  const get = (sid) => worker.fetch(new Request('https://inst.test/api/setup-account/email', { headers: sid ? { cookie: `arcrun_sid=${sid}` } : {} }), env, { waitUntil() {} });
+  assert.equal((await get(null)).status, 401);
+  await env.INSTALLER_KV.put('sess:v', JSON.stringify({ inviteVerified: true, inviteEmail: 'A@B.com' }));
+  const ok = await (await get('v')).json();
+  assert.deepEqual([ok.email, ok.locked], ['a@b.com', true]);
+  await env.INSTALLER_KV.put('sess:u', JSON.stringify({ inviteVerified: false, inviteEmail: 'a@b.com' }));
+  const no = await (await get('u')).json();
+  assert.deepEqual([no.email, no.locked], [null, false]);
+});
+
+test('#464 畫面照 Stitch 稿：信箱鎖定列「登入帳號」無輸入框無說明句、完成頁主按鈕「開啟管理後台」、用戶看得到的字不出現 Console', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('<span class="ar-k">登入帳號</span>'));
+  assert.ok(!src.includes('就是你剛才驗證過的那個信箱'), '稿裡沒有說明句');
+  assert.ok(src.includes('id="open-admin-btn"') && src.includes('開啟管理後台'));
+  assert.ok(src.includes('id="acct-submit">繼續</button>'));
+  // 整頁版面（稿 01／03）：頂列 Arcrun、卡頭「安裝 AR」、CF → AR → 管理員步驟條、「Cloudflare 帳號 已連結」列、完成頁「管理員」「網址」列
+  for (const needle of ['<header class="ar-top"><span>Arcrun</span></header>', '安裝 AR', 'arBar(2)', 'setArStep(4)',
+    '<span class="ar-k">Cloudflare 帳號</span>', '✓ 已連結', '<span class="ar-k">管理員</span>', '<span class="ar-k">網址</span>']) {
+    assert.ok(src.includes(needle), `稿裡有「${needle}」`);
+  }
+  // 舊版面不留：網址大卡、複製鈕、深色全螢幕遮罩
+  for (const gone of ['url-box', 'copy-btn', 'rgba(0,0,0,.72)']) assert.ok(!src.includes(gone), `舊版面「${gone}」不留`);
+  // 第 24 則：順利裝完時，主按鈕下面沒有帳號名小字、沒有「細節」摺疊
+  assert.ok(!src.includes("'☁ '"), '帳號名小字不留');
+  assert.ok(src.includes('if (internal.length || r.healthWarning || !r.url) {'), '「細節」只在出狀況時印');
+  // 新加的畫面字串不能有 Console
+  for (const k of ['開啟管理後台', '登入帳號']) assert.ok(!/console/i.test(k));
+});
+
 test('t20④d-3 setup-account：setup 409（已設定過）→ 改走 login；bootstrap 409 視為冪等成功', async () => {
   const seen = [];
   const realFetch2 = globalThis.fetch;
@@ -1940,16 +2029,14 @@ test('🔴 t20④d-3 setup-account（inkstone/arcrun-rag#217 comment 11275）：
  * ⇒ 這不是 t79 的 revert：t79 拔掉的三類卡（下載小幫手／MCP 密碼／config.json，這些是
  *   「之後才要做的事」）依然不准回到完成頁；`/api/setup-account` 只是換了個容器重新掛回來。
  */
-test('t79 完成頁腳本：只給網址（網址卡＋複製鈕＋這次安裝的結果）', async () => {
+test('t79 完成頁腳本：只給網址（網址列＋這次安裝的結果；#464 起照 Stitch 稿，複製鈕不留）', async () => {
   const env = { INSTALLER_KV: makeKV() };
   const res = await worker.fetch(new Request('https://inst.test/install.js'), env, { waitUntil() {} });
   assert.equal(res.status, 200);
   const src = await res.text();
   for (const needle of [
     "id=\"inst-url\"",          // 專屬網址本體
-    "id=\"copy-btn\"",          // 複製鈕
-    '☁ ',                       // #45：裝到哪個帳號要看得見（#240：符號加名字，不放句子）
-    '<summary>細節</summary>',   // 收合區
+    '<summary>細節</summary>',   // 收合區（#464 起只有出狀況才印）
   ]) {
     assert.ok(src.includes(needle), `完成頁腳本應含「${needle}」`);
   }
@@ -3093,7 +3180,7 @@ test('#45 選擇頁與相關路由已整個拆掉（leo：不要保留，避免�
     env, { waitUntil() {} });
   assert.equal(res.status, 404, '/accounts 不該再存在');
   const body = await res.text();
-  assert.match(body, /找不到這個頁面/, '要落到既有的 404 頁');
+  assert.match(body, /市集裡沒有這個 App/, '單段未知路徑現由 App 入口接住，仍是真 404 而非已拆選擇頁');
   const post = await worker.fetch(
     new Request('https://inst.test/api/choose-account', {
       method: 'POST', headers: { cookie: 'arcrun_sid=sid-gone-route' }, body: 'accountId=x',
@@ -3804,7 +3891,7 @@ test('inkstone/Arcrun#190 前端實跑：有東西沒裝起來時，完成頁必
   assert.match(els.result.innerHTML, /沒有對外開通/, '被空 catch 吞掉的那條也要畫出來');
   assert.match(els.result.innerHTML, /var\(--warn\)/, '要用警示樣式，不能混在正常內容裡');
   // 網址仍是主角（t79：完成頁只給網址），警告排在它後面
-  assert.ok(els.result.innerHTML.indexOf('url-box') < els.result.innerHTML.indexOf('⚠'),
+  assert.ok(els.result.innerHTML.indexOf('id="inst-url"') < els.result.innerHTML.indexOf('⚠'),
     '網址要排在警告前面（t79：完成頁的主角是網址）');
 });
 
@@ -3939,7 +4026,11 @@ test('#208 seed 逾時但已核實 triplet 底稿還在 ⇒ 不示警（誤報�
   // 真的缺（探測回報不在）⇒ 仍要示警，且要講得出用戶該怎麼辦（驗收條款②）
   const miss = installWarnings({ seedError: 'timeout', seedTripletPresent: false });
   assert.equal(miss.length, 1, 'triplet 底稿真的不在時仍要示警');
-  assert.match(miss[0].body, /再跑一次|重新|回報/, '真的缺時要講得出用戶該怎麼辦');
+  // #464 完成頁只列「這次結果」及技術細節；不在此引導重裝（下一步在 Portal）。
+  assert.equal(miss[0].title, '知識圖譜的基本設定沒有種進去');
+  assert.equal(miss[0].body, '關係圖可能是空白的');
+  assert.equal(miss[0].audience, 'user');
+  assert.match(miss[0].detail, /seed: timeout/, '技術細節仍可定位');
 
   // 沒有核實資訊（舊行為 / seedTripletPresent 未設）⇒ 維持示警，不因新欄位缺席而漏報
   assert.equal(installWarnings({ seedError: 'timeout' }).length, 1,
@@ -3979,7 +4070,8 @@ test('#191 前端實跑：清查挖出來的四條警告，也要真的畫到完
   // 技術原文要進得了摺疊區，回報問題時附得上
   assert.match(els.result.innerHTML, /connect timeout/, '技術細節要附在摺疊區裡');
   // 而且不准把「你自己去弄」寫進去
-  assert.ok(!/後台|dash\.cloudflare\.com/.test(els.result.innerHTML),
+  // #464：完成頁主按鈕「開啟管理後台」（Stitch 稿）本身是按鈕不是警告內容，檢查時先拿掉
+  assert.ok(!/後台|dash\.cloudflare\.com/.test(els.result.innerHTML.replace(/<a class="in-btn" id="open-admin-btn"[^>]*>[^<]*<\/a>/, '')),
     '警告卡是告知，不是丟給用戶的待辦清單');
 });
 
@@ -5407,6 +5499,19 @@ test('#246 常駐 token：只要 Workers Scripts Write／限本帳號；驗過�
   assert.ok(!JSON.stringify(out).includes(SECRET_VALUE), '🔴 回傳值不含 token 值');
 });
 
+test('#898 回復窗：keepPrevious=1 ⇒ 最近的一把舊 token 留著，只刪更舊的；順序仍是 驗過→寫 secret→才刪', async () => {
+  const { log } = installFetchSecretsToken({ existing: [
+    { id: 'tok-a', name: `${SECRETS_TOKEN_PREFIX}-20260901000000` },
+    { id: 'tok-b', name: `${SECRETS_TOKEN_PREFIX}-20261201000000` },
+    { id: 'tok-c', name: `${SECRETS_TOKEN_PREFIX}-20261101000000` },
+  ] });
+  let out;
+  try { out = await ensureInstanceSecretsToken('oauth-tok', 'acct-1', { sleep: async () => {}, keepPrevious: 1 }); } finally { restoreFetch(); }
+  const dels = log.filter((c) => c.method === 'DELETE').map((c) => c.url.split('/').pop()).sort();
+  assert.deepEqual(dels, ['tok-a', 'tok-c'], '最近的 tok-b 是上一代，留著當回復窗');
+  assert.deepEqual(out, { tokenId: 'tok-new', retired: 2, retireFailed: 0 });
+});
+
 test('#246 常駐 token：新 token 驗證不過 ⇒ 刪掉剛建的、不碰 secret、不刪舊的，且錯誤訊息不含值', async () => {
   const { log } = installFetchSecretsToken({ existing: [{ id: 'tok-old-1', name: `${SECRETS_TOKEN_PREFIX}-x` }], verifyOk: false });
   let caught;
@@ -5442,7 +5547,7 @@ test('#246 常駐 token 沒種成 ⇒ 警告卡給用戶（有出路），且 ru
   assert.equal(c.audience, 'user');
   assert.ok(!installWarnings({ secretsTokenSeeded: true }).some((x) => /再授權一次/.test(x.title)), '種成了就不示警');
   const src = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
-  assert.ok(src.indexOf('await ensureInstanceSecretsToken(token, accountId)') > src.indexOf("progress.result.secretsSynced = true"),
+  assert.ok(src.indexOf('await ensureInstanceSecretsToken(token, accountId') > src.indexOf("progress.result.secretsSynced = true"),
     '呼叫點要在 secretsSynced 之後（cypher 部署完才寫得進 secret）');
 });
 
@@ -5966,13 +6071,24 @@ const d1Sqls = (calls, uuid) => calls
   .filter((c) => c.method === 'POST' && c.url.includes(`/d1/database/${uuid}/query`))
   .map((c) => JSON.parse(c.body).sql);
 
-test('#222 出貨檔：exec-log-migrations.json 有帶、且就是執行紀錄那幾張表', () => {
-  assert.deepEqual(EXEC_LOG_SHIPPED.source, ['0001_execution_log_init.sql']);
+test('#222 出貨檔：exec-log-migrations.json 有帶、且就是執行紀錄那幾張表', async () => {
+  assert.deepEqual(EXEC_LOG_SHIPPED.source, ['0001_execution_log_init.sql','0002_execution_log_ai.sql','0003_execution_log_handoff_result.sql','0004_accounting_receipts.sql']);
   const all = EXEC_LOG_SHIPPED.statements.join('\n');
   for (const t of ['execution_log', 'execution_log_usage', 'execution_log_retention_config']) {
     assert.match(all, new RegExp(`CREATE TABLE IF NOT EXISTS ${t}\\b`), `少了 ${t}`);
   }
-  assert.ok(EXEC_LOG_SHIPPED.statements.every((x) => /IF NOT EXISTS/i.test(x)), '每句都要冪等（每次更新都整批重送）');
+  // 0002/0003 三個欄位經 applyMigrations 專一容錯，其他語句仍須本身冪等。
+  const alters=EXEC_LOG_SHIPPED.statements.filter(s=>MIGRATION_ALTER_ADD_COLUMN.test(s));
+  assert.deepEqual(alters.map(s=>s.trim()),['ALTER TABLE execution_log ADD COLUMN ai_calls TEXT','ALTER TABLE execution_log ADD COLUMN handoff TEXT','ALTER TABLE execution_log ADD COLUMN handoff_result TEXT']);
+  assert.ok(EXEC_LOG_SHIPPED.statements.filter(s=>!MIGRATION_ALTER_ADD_COLUMN.test(s)).every(s=>/IF NOT EXISTS/i.test(s)));
+  const db=new DatabaseSync(':memory:');
+  const first=await applyExecLogMigrations(async sql=>db.exec(sql),'fixture-log',EXEC_LOG_SHIPPED.statements);
+  assert.equal(first.tolerated,0);
+  const second=await applyExecLogMigrations(async sql=>db.exec(sql),'fixture-log',EXEC_LOG_SHIPPED.statements);
+  assert.equal(second.tolerated,3,'只容錯已存在的三欄；其餘錯誤不吞');
+  const cols=db.prepare("SELECT name FROM pragma_table_info('execution_log')").all().map(r=>r.name);
+  for(const col of ['ai_calls','handoff','handoff_result'])assert.ok(cols.includes(col));
+  db.close();
 });
 
 test('#222 applyExecLogMigrations：有庫 → 整批一次送；沒庫（舊 manifest）→ 一句都不送、不報錯', async () => {

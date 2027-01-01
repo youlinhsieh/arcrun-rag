@@ -58,13 +58,13 @@ test('本案：過期連結回來，但實例其實已是最新版 ⇒ 顯示「
   e.INSTALLER_KV.s.set('resume:sid1', JSON.stringify({ email: 'a@b.co', hadCode: false }));
   e.INSTALLER_KV.s.set(await mail('a@b.co'), 'acc1');
   e.INSTALLER_KV.s.set('grant:acc1', JSON.stringify({ refresh_token: 'r' }));
-  e.INSTALLER_KV.s.set('instance:acc1', JSON.stringify({ bundleBase: BASE, result: { url: 'https://arcrun-rag-ui.x.workers.dev/portal/' } }));
+  e.INSTALLER_KV.s.set('instance:acc1', JSON.stringify({ bundleBase: BASE, result: { url: 'https://arcrun-rag-ui.x.example/portal/' } }));
   globalThis.fetch = async (u) => String(u).endsWith('manifest.json') ? new Response(JSON.stringify({ release: '1.4.270', core: [] })) : new Response('x', { status: 404 });
   try {
     const t = await (await call(e, '/?error=state', { cookie: 'arcrun_sid=sid1' })).text();
     assert.match(t, /data-recovery="state_done"/);
     assert.match(t, /已經更新好了/);
-    assert.match(t, /href="https:\/\/arcrun-rag-ui\.x\.workers\.dev\/portal\/"/);
+    assert.match(t, /href="https:\/\/arcrun-rag-ui\.x\.example\/portal\/"/);
     assert.match(t, /回到我的 Arcrun/);
     assert.ok(!/等太久/.test(t));
   } finally { globalThis.fetch = realFetch; }

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   planDaemonObjects, ensureLocalExclude, publishDist, r2PutArgs, distUrl, assertDistDeclared, contentTypeOf,
-  planBundleObjects, bundleDir, bundleDirUrl, isBundleObject,
+  planBundleObjects, bundleDir, bundleDirUrl, isBundleObject, verifyRetainedStageDaemon,
 } from './stage-dist.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -233,4 +233,23 @@ test('planAppsFeed：sha 不符／包缺檔／空目錄 一律丟，不放半套
   assert.throws(() => planAppsFeed(feed({ badSha: true })), /sha256/);
   assert.throws(() => planAppsFeed(feed({ noPkg: true })), /沒有這個檔/);
   assert.throws(() => planAppsFeed(feed({ empty: true })), /沒有任何 App/);
+});
+
+test('retain stage daemon only if live installer, R2 and local hash agree; never prod', async () => {
+  const {dir,manifest} = fixture();
+  const releaseApi = 'https://stage.example.workers.dev/api/latest';
+  const live = {daemon:{version:'1.0.0',downloads:{mac:DIST.publicBase+'/'+manifest.daemon.mac.file,win:DIST.publicBase+'/'+manifest.daemon.win.file}}};
+  const mock = async url => new Response(
+    url===releaseApi ? JSON.stringify(live) :
+    url===DIST.publicBase+'/manifest.json' ? JSON.stringify(manifest) :
+    url===live.daemon.downloads.mac ? 'mac-bytes' : 'win-bytes', {status:200});
+
+  const args = {targetName:'stage',dist:DIST,releaseApi,expectedVersion:'1.0.0',manifest,bundlesDir:dir,fetchImpl:mock};
+  assert.equal((await verifyRetainedStageDaemon(args)).objects.length,2);
+  await assert.rejects(verifyRetainedStageDaemon({...args,targetName:'prod'}),/只限/);
+  await assert.rejects(verifyRetainedStageDaemon({...args,expectedVersion:'1.0.1'}),/版號/);
+  await assert.rejects(verifyRetainedStageDaemon({...args,fetchImpl:async url=>url===live.daemon.downloads.win?new Response('wrong remote'):mock(url)}),/下載 hash/);
+  writeFileSync(join(dir,manifest.daemon.win.file),'changed');
+  await assert.rejects(verifyRetainedStageDaemon(args),/sha256/);
+  rmSync(dir,{recursive:true,force:true});
 });

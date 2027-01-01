@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { writeFileSync, mkdtempSync, readFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,7 @@ import {
   deriveFromWorkflows,
   firstInstallSet,
   loadInstallerPlaceholders,
+  loadRecipeIds,
   canonicalToWorkerName,
   CREDENTIAL_RESOLVER,
 } from './first-install-set.mjs';
@@ -119,4 +120,25 @@ test('出貨的 workflows.json 對出貨安裝器的代換表零警告（#237）
   const workflows = JSON.parse(readFileSync(join(root, 'workflows.json'), 'utf8'));
   const { warnings } = deriveFromWorkflows(workflows, { placeholders });
   assert.deepEqual(warnings, []);
+});
+
+test('seeded JSON recipe is not an external Worker; unseeded declaration is not exempt', () => {
+  const root = mkdtempSync(join(tmpdir(), 'seed-recipe-'));
+  const lib = join(root, 'cypher-executor/src/lib');
+  mkdirSync(lib, {recursive:true});
+  mkdirSync(join(root, 'workflows'), {recursive:true});
+  writeFileSync(join(root,'workflows/added.recipe.json'), JSON.stringify({canonical_id:'added_recipe'}));
+  writeFileSync(join(root,'workflows/unseeded.recipe.json'), JSON.stringify({canonical_id:'not_registered'}));
+  writeFileSync(join(lib,'api-recipe-seeds.ts'), [
+    "import added from '../../../workflows/added.recipe.json';",
+    "import unused from '../../../workflows/unseeded.recipe.json';",
+    "export const API_RECIPE_SEEDS: ApiRecipeSeed[] = [",
+    '  added,',
+    "  { canonical_id: 'existing_recipe' },",
+    '];',
+  ].join('\n'));
+  assert.deepEqual([...loadRecipeIds(root)].sort(), ['added_recipe','existing_recipe']);
+  const wf=[{name:'recipe',config:{n:{component:'added_recipe'}}}];
+  assert.deepEqual(deriveFromWorkflows(wf,{placeholders:PLACEHOLDERS,library:[],recipes:loadRecipeIds(root)}).required,[]);
+  assert.throws(()=>deriveFromWorkflows([{name:'missing',config:{n:{component:'not_registered'}}}],{placeholders:PLACEHOLDERS,library:[],recipes:loadRecipeIds(root)}),/公庫/);
 });

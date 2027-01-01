@@ -386,7 +386,7 @@ for (const [label, configured, wantCf] of [
     await env.INSTALLER_KV.put('sess:sa', JSON.stringify({
       access_token: 'at', refresh_token: 'rt', inviteEmail: 'noadmin@test.example' }));
     await adoptGrant(env, 'sa', 'acct-na', 'noadmin@test.example');
-    await env.INSTALLER_KV.put('instance:acct-na', JSON.stringify({ result: { apiUrl: 'https://arcrun-cypher-executor.x.workers.dev' } }));
+    await env.INSTALLER_KV.put('instance:acct-na', JSON.stringify({ result: { apiUrl: 'https://arcrun-cypher-executor.x.example' } }));
     installFetch(instanceWithAuth(configured));
     let res;
     try {
@@ -409,7 +409,7 @@ for (const [label, configured, wantCf] of [
 async function doneSessionEnv(sid) {
   const env = { INSTALLER_KV: makeKV() };
   await env.INSTALLER_KV.put(`sess:${sid}`, JSON.stringify({ access_token: 'at', refresh_token: 'rt', inviteEmail: 'back@test.example', inviteVerified: true }));
-  await env.INSTALLER_KV.put(`prog:${sid}`, JSON.stringify({ state: 'done', result: { apiUrl: 'https://arcrun-cypher-executor.y.workers.dev', accountId: 'acct-back' } }));
+  await env.INSTALLER_KV.put(`prog:${sid}`, JSON.stringify({ state: 'done', result: { apiUrl: 'https://arcrun-cypher-executor.y.example', accountId: 'acct-back' } }));
   await adoptGrant(env, sid, 'acct-back', 'back@test.example');
   return env;
 }
@@ -421,7 +421,7 @@ for (const [label, path, configured, cookie, want] of [
 ]) {
   test(`#289 回訪：${label}`, async () => {
     const env = await doneSessionEnv('sb');
-    await env.INSTALLER_KV.put('instance:acct-back', JSON.stringify({ result: { apiUrl: 'https://arcrun-cypher-executor.y.workers.dev' } }));
+    await env.INSTALLER_KV.put('instance:acct-back', JSON.stringify({ result: { apiUrl: 'https://arcrun-cypher-executor.y.example' } }));
     installFetch(instanceWithAuth(configured));
     let res;
     try {
@@ -604,12 +604,18 @@ test('#163 存量授權會被補上索引——這張票對「早就裝好的人
     result: {}, bundleBase: 'https://cdn.test/x@same' }));
 
   assert.equal(await liveGrantForEmail(env, 'legacy@test.example'), null, '補之前查不到');
-  await sweepUpdates(env, 5);
-  assert.equal(await liveGrantForEmail(env, 'legacy@test.example'), 'acct-legacy', '補之後查得到');
+  // #289 實例存在與授權探測也用既有離線測試替身，不能打真網路使假 grant 被清掉。
+  const calls=installFetch(instanceEndpoint(200));
+  try {
+    await sweepUpdates(env, 5);
+    assert.equal(await liveGrantForEmail(env, 'legacy@test.example'), 'acct-legacy', '補之後查得到');
+    const res = await worker.fetch(
+      new Request('https://i.test/auth/start?email=legacy%40test.example&code=&agree=1'), env, {waitUntil(){}});
+    assert.equal(res.status,200,'已驗證假實例仍存在，回到既有已裝好提示');
+    assert.match(await res.text(),/你已經裝好了/);
+    assert.equal(calls.filter(c=>c.url.includes('/deployments')&&c.method==='POST').length,0,'提示路徑不得部署');
+  } finally {restoreFetch();}
 
-  const res = await worker.fetch(
-    new Request('https://i.test/auth/start?email=legacy%40test.example&code=&agree=1'), env, { waitUntil() {} });
-  assert.equal(res.status, 200, '補完索引後，老用戶也不該再被送去 Cloudflare');
 });
 
 
@@ -1044,4 +1050,158 @@ test('#668 接力中途撞 busy 只一次：同一棒等一下重試就繼續，
     fetchImpl: async () => { throw new Error('不該交棒'); } });
   assert.equal(r.done, true);
   assert.equal(r.ok, true);
+});
+
+// ---------------------------------------------------------------------------
+// inkstone/Arcrun#898：問不到實例版號時的三種處理（協調者 2026-12-31 13:27Z）
+//   已裝過＋連不上 ⇒ 停；很舊（有回應沒版號欄位）⇒ 照常；比官方新 ⇒ 擋
+// ---------------------------------------------------------------------------
+async function updateWith({ health, snapRelease }) {
+  const env = { INSTALLER_KV: makeKV() };
+  const tok = await ensureUpdateToken(env, 'acct-898');
+  await env.INSTALLER_KV.put('instance:acct-898', JSON.stringify({ result: { subdomain: 'iso-898', ...(snapRelease ? { release: snapRelease } : {}) } }));
+  const calls = installFetch((url) => {
+    if (url.includes('/manifest.json')) return { status: 200, json: { release: '1.4.498', workers: [] } };
+    if (url.includes('iso-898.workers.dev/health')) return health();
+    return { status: 404, json: {} };
+  });
+  try {
+    const res = await worker.fetch(new Request('https://i.test/api/instance/update', {
+      method: 'POST', headers: { authorization: 'Bearer ' + tok },
+      body: JSON.stringify({ accountId: 'acct-898' }) }), env, { waitUntil() {} });
+    return { body: await res.json(), calls };
+  } finally { restoreFetch(); }
+}
+
+test('#898 已裝過、health 連不上：停下來請稍後再試，不換版、不動金鑰', async () => {
+  const { body, calls } = await updateWith({ health: () => { throw new Error('timeout'); } });
+  assert.equal(body.ok, false);
+  assert.equal(body.reason, 'unverified_retry');
+  assert.match(body.message, /稍後|過幾分鐘/);
+  assert.equal(body.secretsToken, 'skipped');
+  assert.ok(!calls.some((c) => c.method === 'PUT' || c.method === 'POST'), '什麼都沒有被寫');
+});
+
+test('#898 實例比官方新（1.4.502 > 1.4.498）：按更新被擋下，說明白話', async () => {
+  const { body } = await updateWith({ health: () => ({ status: 200, json: { bundle_version: '1.4.502' } }) });
+  assert.equal(body.ok, false);
+  assert.equal(body.reason, 'downgrade_blocked');
+  assert.match(body.message, /比官方公開版新/);
+});
+
+test('#898 很舊的實例（有回應、沒有版號欄位）：不被擋，照常往下升級', async () => {
+  const { body } = await updateWith({ health: () => ({ status: 200, json: { ok: true } }) });
+  assert.notEqual(body.reason, 'unverified_retry');
+  assert.notEqual(body.reason, 'downgrade_blocked');
+});
+
+test('#898 複核：health 回 403／429／非 JSON 都算問不到，停下來請稍後再試（不當成沒有版號欄位）', async () => {
+  for (const h of [() => ({ status: 403, json: {} }), () => ({ status: 429, json: {} }), () => ({ status: 200, json: null })]) {
+    const { body } = await updateWith({ health: h });
+    assert.equal(body.reason, 'unverified_retry');
+  }
+});
+
+test('#898 複核：health 連不上、快照寫著落後的 1.4.498 ⇒ 不拿快照放行，停下請稍後再試', async () => {
+  const { body } = await updateWith({ health: () => { throw new Error('timeout'); }, snapRelease: '1.4.498' });
+  assert.equal(body.reason, 'unverified_retry');
+});
+
+test('#898 複核：health 連不上、但快照寫著比官方新 ⇒ 擋下（降版）', async () => {
+  const { body } = await updateWith({ health: () => { throw new Error('timeout'); }, snapRelease: '1.4.502' });
+  assert.equal(body.reason, 'downgrade_blocked');
+});
+
+test('#898 複核：health 回 404（本來就沒有版號端點的舊實例）⇒ 不被擋', async () => {
+  const { body } = await updateWith({ health: () => ({ status: 404, json: {} }) });
+  assert.notEqual(body.reason, 'unverified_retry');
+  assert.notEqual(body.reason, 'downgrade_blocked');
+});
+
+test('#898 同版號、內容不同（救援版 vs 官方同號）：按更新被擋，不覆蓋', async () => {
+  const env = { INSTALLER_KV: makeKV() };
+  const tok = await ensureUpdateToken(env, 'acct-898');
+  await env.INSTALLER_KV.put('instance:acct-898', JSON.stringify({ result: { subdomain: 'iso-898' } }));
+  installFetch((url) => {
+    if (url.includes('/manifest.json')) return { status: 200, json: { release: '1.4.502', source: 'arcrun@e7525dc1aaaa', workers: [] } };
+    if (url.includes('iso-898.workers.dev/health')) return { status: 200, json: { bundle_version: '1.4.502', bundle_commit: 'dd3bdd667759' } };
+    return { status: 404, json: {} };
+  });
+  try {
+    const res = await worker.fetch(new Request('https://i.test/api/instance/update', {
+      method: 'POST', headers: { authorization: 'Bearer ' + tok }, body: JSON.stringify({ accountId: 'acct-898' }) }), env, { waitUntil() {} });
+    const b = await res.json();
+    assert.equal(b.reason, 'same_version_different_content');
+    assert.match(b.message, /分不出哪個比較新/);
+  } finally { restoreFetch(); }
+});
+
+// #898：單獨換過的 worker（KBDB／Executor／App）以版本標籤認出來
+// 版本清單的形狀來自 2026-12-31 在 stage 實跑的真實回應：items[].{id,number,annotations{workers/tag,workers/triggered_by}}；
+// 寫 secret 會建一個 triggered_by=secret、沒有標籤的新版本，所以要往前找最近一次非 secret 的版本。
+test('#898 findHeldWorkers：標籤保留；secret 版本不洗掉標籤；讀不到／缺欄位＝unknown；supersedes 後恢復', async () => {
+  const { findHeldWorkers, isHeldTag } = await import('./worker.js');
+  const mk = (n, by, tag) => ({ id: 'v' + n, number: n, annotations: { 'workers/triggered_by': by, ...(tag ? { 'workers/tag': tag } : {}) } });
+  const lists = {
+    // 標籤版本 2，之後兩次 secret（3、4），現役是 4
+    'arcrun-kbdb': { live: 'v4', items: [mk(4, 'secret'), mk(3, 'secret'), mk(2, 'version_upload', 'rescue-897'), mk(1, 'upload')] },
+    // 標籤版本之後安裝器自己上傳了新碼（無標籤）＝不再保留
+    'arcrun-cypher-executor': { live: 'v3', items: [mk(3, 'version_upload'), mk(2, 'version_upload', 'rescue-897'), mk(1, 'upload')] },
+    'app-x': { live: 'v2', items: [mk(2, 'version_upload', 'hold-app-x'), mk(1, 'upload')] },
+    'noann': { live: 'v1', items: [{ id: 'v1', number: 1 }] },
+    'onlysecret': { live: 'v2', items: [mk(2, 'secret'), mk(1, 'secret')] },
+    // 設定／綁定變更產生的版本（非上傳、非 secret、沒標籤）不能把保留洗掉
+    'cfgchg': { live: 'v4', items: [mk(4, 'settings'), mk(3, 'secret'), mk(2, 'version_upload', 'rescue-897'), mk(1, 'upload')] },
+    // 標籤版本之後累積 60 次 secret（超過一頁 50 筆）
+    'manysecrets': { live: 'v62', items: [...Array.from({ length: 60 }, (_, i) => mk(62 - i, 'secret')), mk(2, 'version_upload', 'rescue-897'), mk(1, 'upload')] },
+    // 漸進式部署：兩個版本分流，其中一個是標籤版本
+    'split': { live: ['v3', 'v2'], items: [mk(3, 'version_upload'), mk(2, 'version_upload', 'hold-split'), mk(1, 'upload')] },
+  };
+  installFetch((url) => {
+    const m = url.match(/scripts\/([^/]+)\/(deployments|versions)/);
+    if (!m) return { status: 404, json: { success: false, errors: [{ code: 1, message: 'x' }] } };
+    if (m[1] === 'gone') return { status: 404, json: { success: false, errors: [{ code: 10007, message: 'not found' }] } };
+    if (m[1] === 'flaky') return { status: 500, json: { success: false, errors: [{ code: 1, message: 'boom' }] } };
+    const L = lists[m[1]];
+    if (m[2] === 'deployments') return { status: 200, json: { success: true, result: { deployments: [{ versions: [].concat(L.live).map((v) => ({ version_id: v })) }] } } };
+    const q = new URL(url).searchParams;
+    const per = Number(q.get('per_page') || 10); const pg = Number(q.get('page') || 1);
+    return { status: 200, json: { success: true, result: { items: L.items.slice((pg - 1) * per, pg * per) } } };
+  });
+  try {
+    const r = await findHeldWorkers('t', 'acct', ['arcrun-kbdb', 'arcrun-cypher-executor', 'app-x', 'gone', 'cfgchg', 'manysecrets', 'split'], {});
+    assert.deepEqual(r.held, ['app-x', 'arcrun-kbdb', 'cfgchg', 'manysecrets', 'split']);
+    assert.deepEqual(r.unknown, []);
+    const r2 = await findHeldWorkers('t', 'acct', ['flaky', 'noann', 'onlysecret'], {});
+    assert.deepEqual(r2.unknown, ['flaky', 'noann', 'onlysecret']);
+    const r3 = await findHeldWorkers('t', 'acct', ['arcrun-kbdb'], { supersedes: ['RESCUE-897'] });
+    assert.deepEqual(r3.held, []);
+    assert.equal(isHeldTag('v1.0', {}), false);
+  } finally { restoreFetch(); }
+});
+
+// #898 接力：被保留的元件不重讀、不進快照（結構檢查——整趟安裝的行為測試在 worker.test.mjs 的安裝流程假回應裡做不乾淨，這裡鎖住不能被改回去的幾件事）
+test('#898 接力：保留清單在游標檢查之前略過；快照不帶放行判決與保留清單；逐顆讀標籤只在要部署時', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+  const skipAt = src.indexOf("(progress.result.heldWorkers || []).includes(entry.name)");
+  const cursorAt = src.indexOf("if (progress.result.deployedNames.includes(entry.name)) {\n          // #179");
+  assert.ok(skipAt > 0 && cursorAt > skipAt, '保留清單的略過要排在 deployedNames 游標檢查之前');
+  const snap = src.slice(src.indexOf('async function saveInstanceSnapshot'), src.indexOf('async function saveInstanceSnapshot') + 900);
+  assert.match(snap, /delete r\.releaseGuard/);
+  assert.match(snap, /delete r\.heldWorkers/);
+  const jitAt = src.indexOf("findHeldWorkers(token, accountId, [entry.name], manifest)");
+  const budgetAt = src.indexOf("if (budget <= 0 || (timeUp && !mustProgress))");
+  assert.ok(jitAt > budgetAt && budgetAt > 0, '讀標籤要在額度判斷之後（略過與暫停的顆不花額度）');
+  assert.ok(!src.includes("findHeldWorkers(token, accountId, (manifest.core"), '不准回到一次讀全部 core');
+});
+
+test('#898 撞到 subrequest 額度要認出來（limited），不能講成讀不到標籤', async () => {
+  const { findHeldWorkers } = await import('./worker.js');
+  globalThis.fetch = async () => { throw new Error('Too many subrequests by single Worker invocation.'); };
+  try {
+    const r = await findHeldWorkers('t', 'acct', ['a'], {});
+    assert.deepEqual(r.limited, ['a']);
+    assert.deepEqual(r.unknown, []);
+  } finally { restoreFetch(); }
 });
